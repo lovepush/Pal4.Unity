@@ -24,10 +24,17 @@ public static class Pal4Build
         var ps = new SerializedObject(Unsupported.GetSerializedAssetInterfaceSingleton("PlayerSettings")); SerializedProperty input = ps.FindProperty("activeInputHandler"); if (input != null && input.intValue != 1) { input.intValue = 1; ps.ApplyModifiedPropertiesWithoutUndo(); }
         Directory.CreateDirectory("Assets/Settings"); const string rp = "Assets/Settings/Pal4 URP.asset", rr = "Assets/Settings/Pal4 Renderer.asset"; var asset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(rp);
         if (asset == null) { var data = ScriptableObject.CreateInstance<UniversalRendererData>(); AssetDatabase.CreateAsset(data, rr); asset = UniversalRenderPipelineAsset.Create(data); asset.supportsHDR = false; asset.msaaSampleCount = 4; asset.shadowDistance = 0; AssetDatabase.CreateAsset(asset, rp); }
-        Picture(asset, AssetDatabase.LoadAssetAtPath<UniversalRendererData>(rr));
+        Picture(asset, AssetDatabase.LoadAssetAtPath<UniversalRendererData>(rr)); Icon();
         GraphicsSettings.defaultRenderPipeline = asset; for (int i = 0; i < QualitySettings.names.Length; i++) { QualitySettings.SetQualityLevel(i, false); QualitySettings.renderPipeline = asset; QualitySettings.vSyncCount = 1; }
         if (!File.Exists(ScenePath)) EditorSceneManager.SaveScene(EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single), ScenePath);
         EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) }; AssetDatabase.SaveAssets();
+    }
+    /// The picture of the program: one for every platform, Unity makes the smaller sizes.
+    static void Icon()
+    {
+        const string path = "Assets/Settings/AppIcons/game-icon-PAL4.png"; if (!(AssetImporter.GetAtPath(path) is TextureImporter t)) { Debug.LogError($"[Pal4Build] no {path}"); return; }
+        if (t.textureCompression != TextureImporterCompression.Uncompressed || !t.alphaIsTransparency || t.mipmapEnabled) { t.textureCompression = TextureImporterCompression.Uncompressed; t.alphaIsTransparency = true; t.mipmapEnabled = false; t.wrapMode = TextureWrapMode.Clamp; t.SaveAndReimport(); }
+        PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { AssetDatabase.LoadAssetAtPath<Texture2D>(path) }, IconKind.Application);
     }
     /// Upscalers, dark corners and lights that throw shadows. The set-up of the upscalers follows the PAL3 version (https://github.com/0x7c13/Pal3.Unity), GPL-3.0.
     static void Picture(UniversalRenderPipelineAsset asset, UniversalRendererData renderer)

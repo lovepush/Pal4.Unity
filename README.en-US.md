@@ -1,0 +1,133 @@
+<p align="center">
+  <img width="128" align="center" src="Assets/Settings/AppIcons/game-icon-PAL4.png">
+</p>
+<h1 align="center">
+  Pal4.Unity
+</h1>
+<p align="center">
+  The Legend of Sword and Fairy 4 re-implementation using C#/Unity
+</p>
+<p align="center">
+  <a href="README.md">简体中文</a> | English
+</p>
+<p align="center">
+  <a style="text-decoration:none">
+    <img src="https://img.shields.io/badge/unity-6-blue?style=flat-square" alt="Unity Version" />
+  </a>
+  <a style="text-decoration:none">
+    <img src="https://img.shields.io/badge/alpha-v0.9.0-yellow?style=flat-square" alt="Version" />
+  </a>
+  <a style="text-decoration:none">
+    <img src="https://img.shields.io/badge/platform-Win%20%7C%20Android-orange?style=flat-square" alt="Platform" />
+  </a>
+  <a style="text-decoration:none" href="LICENSE">
+    <img src="https://img.shields.io/badge/license-GPL--3.0-green?style=flat-square" alt="License" />
+  </a>
+  <a style="text-decoration:none">
+    <img src="https://img.shields.io/github/repo-size/lovepush/Pal4.Unity?style=flat-square" alt="Size" />
+  </a>
+</p>
+
+# Intro
+This is an open-source project that re-implements The Legend of Sword and Fairy 4 (Chinese Paladin 4) using C#/Unity. It is a rewrite, not a port: the game logic is written from scratch, the original assets are loaded from the player's own copy of the game, and the original behavior and effects are recreated. Please refer to the source code to see how it is made. The project follows the approach of [Pal3.Unity](https://github.com/0x7c13/Pal3.Unity); file formats and some of the rules follow [OpenPAL4](https://github.com/betesla/OpenPAL4).
+
+Note: This is a fan project and is not affiliated with the rights holders of The Legend of Sword and Fairy 4. The name, story, artwork, music and everything else in the game belong to their respective owners. This project does not contain any data from the original game; please use a copy you have bought. The project is under the GPL-3.0 license, which covers the code of this project only. Any textures, audio, video or game data related to The Legend of Sword and Fairy 4 are not covered by this license.
+
+## Release Status
+
+There is no download yet. You need to build the game with Unity, see [How to build](#how-to-build).
+
+| Game | Windows x64 | Android |
+| --- | :---: | :---: |
+| Sword and Fairy 4 | v0.9.0, in development, builds and runs | Code and build entry exist; this version has not been built or tested on a device |
+
+## How to run the project
+Open the project with the Unity version specified in [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) (6000.7.0f1). The project uses Unity 6.7 / URP 17.7.
+
+Since the project itself does not contain any game data, you will need a copy of the original game files of The Legend of Sword and Fairy 4.
+  - The first time you open the project, choose `PAL4 → Prepare project` from the menu, then open the scene `Assets/Main` and press Play.
+  - If no game data is found, the import screen opens. Choose “导入数据” (Import data) → “选择目录” (Choose folder) and select the game folder, the one that contains `gamedata`. Its parent folder or `gamedata` itself is accepted too.
+  - The files are read where they are; nothing is copied or changed, so do not move or delete that folder afterwards. If the folder is wrong or files are missing, the game says what is missing and keeps the current setting.
+  - To change the folder later, use “导入数据” at the bottom of the title screen or in the game settings. It takes effect after a restart.
+
+### How to build
+Once the project has been opened in Unity, it can also be built from the command line:
+
+```sh
+Unity.exe -batchmode -quit -projectPath . -buildTarget Win64   -executeMethod Pal4Build.Windows -out <exe>
+Unity.exe -batchmode -quit -projectPath . -buildTarget Android -executeMethod Pal4Build.Android -out <apk>
+```
+
+### HD interface pack
+The HD interface is a separate mod pack, `Pal4.Unity.HD`. It is not part of the program or of this repository, because its pictures come from the original game and its fonts are commercial. Without it, the enhanced mode shows the original interface pictures and the game works as usual.
+  - If you have the pack, import its ZIP in “游戏设置 → 插件管理 → 导入MOD插件” (Game settings → Plugins → Import mod). Imported packs are kept in `mods` next to the program.
+  - To make your own: `<pack name>/gamedatas/ui/sprites.txt` maps “atlas name, picture name → file”, one per line. An optional `pack.json` holds `title`, `version` and `description`.
+
+## Display settings
+
+Open “游戏设置” (Game settings) at the bottom of the title screen, or from the system page of the menu, then “画面” (Graphics):
+
+- **Upscaling**: native, plain scaling, STP, DLSS and FSR 1/2/3/4, with adjustable quality. Only the ones supported by the device are listed. FSR 4 needs a recent AMD card and has not been tried.
+- **V-sync and frame-rate cap**.
+- **Graphics mode**: original or enhanced, applied at once. Ambient occlusion, advanced water and fire shadows can be turned off individually.
+
+The interface adapts to the window size, from 4:3 to 21:9.
+
+A short status line (version, frame rate, resolution, author, QQ group) is shown at the top of the screen by default. It can be moved, extended or turned off in the game settings.
+
+## How to run the game
+  - On start, the program looks for the `gamedata` folder (with `script.cpk`, `PALWorld`, `Music` and so on) in this order:
+    1. The command-line argument `-data <path of gamedata>`
+    2. `data_path.txt` in [Application.persistentDataPath](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Application-persistentDataPath.html) (one line with the path, written by the import), then `PAL4/gamedata` in the same folder
+    3. `data_path.txt` next to the exe, then `PAL4/gamedata` next to the exe
+  - On Windows the import screen opens if nothing is found. Select the folder of the original game.
+  - Android cannot use a game folder directly. It imports a data package (`PAL4.pal4data`, or a ZIP of the game folder) and checks every file while unpacking. You can also copy the data to `Android/data/com.pal4unity.game/files/PAL4/gamedata/`. The package picker for Android has only been written, not built into an APK or tried on a phone.
+
+## Controls
+  - Mouse and keyboard: WASD or the arrow keys to move, or hold the left mouse button to walk forward; R switches between walking, running and fast running, hold Shift to walk slowly; Space, Enter or E to confirm, or click a person or an object directly; click the middle mouse button to keep walking forward; hold the right mouse button or press Z/X to turn the camera, scroll to zoom (during story scenes the wheel changes the music volume); Tab changes the leader, C uses the leader's field skill, V places a signpost, M opens or closes the minimap, Esc opens the menu, F1–F7 open its pages directly.
+  - Gamepad: left stick to move, press it to switch the pace, right stick to turn the camera, bottom button (Xbox A) to confirm, right button (Xbox B) to go back, RB to change the leader, X for the field skill, Y to place a signpost.
+  - Menu: Tab, PageUp and PageDown change the page, F switches the category (on the item page it discards an item).
+  - Battle: click an enemy to attack it, or click an empty spot to attack the selected one; confirm or click when the joint-attack picture appears; R (gamepad Y) repeats the character's last spell or stunt.
+  - Jumping: at a yellow arrow, hold confirm to charge and release to jump; the direction keys aim.
+  - Story: use the buttons at the top right of the dialogue box for auto play and for speeds of 1 / 1.5 / 2 / 3 / 5 / 10; hold anywhere on the screen, or hold confirm, for 3 seconds to skip.
+  - Touchscreen: the stick at the bottom left moves, dragging turns the camera, the buttons at the bottom right confirm (hold to jump) and change the leader; tap the portrait at the top right for the menu and the small button below it for the pace.
+  - These are the defaults. All 25 keyboard and mouse actions can be changed in “游戏设置 → 按键” (Game settings → Keys).
+
+## Project State and Roadmap
+Story, scenes, battles and the system screens are all in place, but the main story has not yet been verified from start to finish, and the result has not been compared with the original frame by frame. A full description is in the [feature list](Docs/features.md) (in Chinese).
+
+Main parts that are implemented:
+  - **Original data**: CPK archives, RenderWare scenes/models/animations, DDS/PNG/TGA textures, CSB scripts, SQLite databases, SMP music and Bink movies.
+  - **Story and scenes**: opening movie, dialogue and portraits, camera work, weather, flashback filters, effects, minimap; chests, stone doors, lifts, floating boards and traps; jumping in mazes; field skills and signposts.
+  - **Battle**: action bar, attacks, spells, stunts, items, defending, escaping, changing members, joint attacks, covering, counterattacks, summons, stealing, automatic and quick battles, rating and level-ups, original battle cameras.
+  - **System screens**: status, items, equipment, spells, forging, quests, settings and 100 save slots on 10 pages, all in the original layout.
+  - **Others**: shops and smiths, world map, puzzle mini-games, quiz, recollections, tips, help, tutorials and poems.
+
+Not done yet, or different from the original:
+  - NPCs do not walk around by themselves.
+  - Mengli's scent confuses enemies for 3 rounds. The number is taken from a similar item, as the reference source does not state it.
+  - Riding the floating boards of Mount Buzhou has not been verified separately.
+  - The camera returns to the full view while choosing a target, and the message shown when enemies end a battle early is our own.
+  - There is no Simplified/Traditional Chinese switch (the original data is Simplified only). The very first import screen has a plain look, as no original pictures are available at that point.
+
+## Code
+  - `Assets/Scripts/Pal4.Core`: file formats and the script virtual machine (plain C#, no Unity)
+  - `Assets/Scripts/Pal4.Game`: scenes, characters, effects, interface, sound and script services
+  - `Assets/Scripts/Pal3.Bink`: movie decoder from Pal3.Unity
+  - `Assets/Editor`: project settings and build entry points
+  - `Tools/ResourceTests`: tests of the resources and scripts that run without Unity
+
+## How to Contribute?
+If you have ideas or suggestions, or have found a bug, please submit an issue. After changing code, run the relevant tests; the [test guide](Docs/testing.md) (in Chinese) describes the resource tests and the unattended play tests. Both need your own copy of the game data and do not touch your saves.
+
+## Community
+  - Author: v依然君v
+  - QQ group: 164489909
+
+## Dependencies
+  - [Pal3.Unity](https://github.com/0x7c13/Pal3.Unity) (GPL-3.0): the movie decoder `Pal3.Bink` by Jiaqi (0x7c13) Liu; the set-up of the upscalers also follows it
+  - [OpenPAL4](https://github.com/betesla/OpenPAL4) (C++, GPL-3.0-or-later): reference for file formats and some of the rules; the source files name their origin
+  - Unity packages: [URP](https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@latest), [Input System](https://docs.unity3d.com/Packages/com.unity.inputsystem@latest), [uGUI](https://docs.unity3d.com/Packages/com.unity.ugui@latest)
+
+## License
+The code of this project is under GPL-3.0, see [LICENSE](LICENSE).
