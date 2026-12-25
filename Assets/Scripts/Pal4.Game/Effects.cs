@@ -1,0 +1,380 @@
+// Pal4.Unity - Copyright (C) 2026. GPL-3.0-or-later.
+// Behaviour follows OpenPAL4 (https://github.com/betesla/OpenPAL4), GPL-3.0-or-later.
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using Pal4.Core;
+using UnityEngine;
+
+namespace Pal4.Game
+{
+    /// Plays effect.cpk script\*.eft: particles, billboards, cylinders, strips, models and sounds driven by a task list.
+    /// Its cameras take over the picture while they run; the newest one shows, and when it stops the one before goes on.
+    public sealed class EffectView : MonoBehaviour
+    {
+        const string Cpk = "effect.cpk"; static readonly ConcurrentDictionary<string, XmlNode> Docs = new ConcurrentDictionary<string, XmlNode>(StringComparer.OrdinalIgnoreCase);
+        static float F(XmlNode n, string k, float d = 0) => n.Float("Attr_" + k, d);
+        static bool On(XmlNode n, string k, int d = 0) => F(n, k, d) > 0;
+        static Vector3 V3(XmlNode n, string k, float d = 0) => new Vector3(F(n, k + "_x", d), F(n, k + "_y", d), F(n, k + "_z", d));
+        static Color C(XmlNode n, string k, float d = 255) => new Color(F(n, k + "_Red", d), F(n, k + "_Green", d), F(n, k + "_Blue", d), F(n, k + "_Alpha", d)) / 255f;
+        static Vector3 Mirror(Vector3 v) { v.x = -v.x; return v; }
+        /// May run on any thread. Null when the package has no such effect.
+        public static XmlNode Document(string name)
+        {
+            return Docs.GetOrAdd(name, n => { byte[] b = GameData.Read(Cpk, $"script\\{n}.eft"); if (b == null) return null; try { return XmlNode.Document(new ByteReader(b)); } catch (Exception e) { Debug.LogWarning($"effect {n}: {e.Message}"); return null; } });
+        }
+        public static void Collect(string name, HashSet<(string, string, string)> to) { XmlNode d = Document(name); if (d != null) Collect(d, to); }
+        static void Collect(XmlNode n, HashSet<(string, string, string)> to)
+        {
+            foreach (var a in n.Attributes) if (a.Value is string s && s.Length > 0 && a.Key.EndsWith("_Texture") && s.IndexOf('.') > 0) to.Add((Cpk, "tex\\", s)); foreach (XmlNode c in n.Children) Collect(c, to);
+        }
+        public static EffectView Create(string name, Transform parent, Vector3 position, Quaternion rotation, float scale, int loops = 0)
+        {
+            XmlNode d = Document(name); if (d == null) { Debug.LogWarning("effect missing: " + name); return null; } var o = new GameObject("effect " + name); o.transform.SetParent(parent, false); o.transform.SetPositionAndRotation(position, rotation); o.transform.localScale = Vector3.one * scale;
+            var v = o.AddComponent<EffectView>(); v._loops = loops; v.Build(d); v.Restart(); return v;
+        }
+
+        // ---- things that can be drawn
+        abstract class Item
+        {
+            public Transform T; public Color Tint = Color.white; protected Color Start0; Vector3 _p, _s; Quaternion _r; public bool Shown; public float Fade = 1, FadeSpeed; public virtual void Show(bool on) { Shown = on; T.gameObject.SetActive(on); } public abstract void Tick(float dt, Camera cam);
+            /// Turning adds up in degrees per axis; what a revolution has added stays apart from it.
+            public Vector3 Degrees; Vector3 _d; Quaternion _spun = Quaternion.identity; public void Turn(Vector3 degrees) { Degrees = degrees; T.localRotation = _spun * Space.Euler(new Vec3(degrees.x, degrees.y, degrees.z)); }
+            protected void Hold(Quaternion q) { _spun = q; Degrees = Vector3.zero; T.localRotation = q; }
+            public void Revolve(Quaternion q, Vector3 center) { T.localPosition = center + q * (T.localPosition - center); _spun = q * _spun; T.localRotation = q * T.localRotation; }
+            protected void Pose(Vector3 position, Vector3 degrees, Vector3 scale, Color c) { T.localPosition = _p = Mirror(position); _d = Degrees = degrees; T.localRotation = _r = Space.Euler(new Vec3(degrees.x, degrees.y, degrees.z)); T.localScale = _s = scale; Tint = Start0 = c; }
+            public virtual void Reset() { T.localPosition = _p; T.localRotation = _r; Degrees = _d; _spun = Quaternion.identity; T.localScale = _s; Tint = Start0; Fade = 1; FadeSpeed = 0; Show(false); }
+            public virtual void Decrease(float seconds) { FadeSpeed = seconds > 0 ? 1 / seconds : 1000; }
+            public virtual void Play(int loops) { Show(true); } public virtual void Stop() { Show(false); }
+        }
+        static Material Blend(LoadedTexture t, bool additive)
+        {
+            Material m = Render.Material(t, null, 0xffffffff, Render.Kind.Glow, SceneLook.Default); m.SetFloat("_DstBlend", additive ? 1 : 10); m.SetFloat("_Cutoff", 0); m.renderQueue = 3100; return m;
+        }
+        static MeshRenderer Shape(GameObject o, Mesh m, Material mat) { o.AddComponent<MeshFilter>().sharedMesh = m; var r = o.AddComponent<MeshRenderer>(); r.sharedMaterial = mat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false; return r; }
+        static Mesh Quad(float w, float h, bool centered, bool flip) { float t = centered ? h / 2 : h, b = centered ? -h / 2 : 0; return Make(new[] { new Vector3(-w / 2, t), new Vector3(-w / 2, b), new Vector3(w / 2, t), new Vector3(w / 2, b) }, new[] { new Vector2(0, flip ? 0 : 1), new Vector2(0, flip ? 1 : 0), new Vector2(1, flip ? 0 : 1), new Vector2(1, flip ? 1 : 0) }, new[] { 0, 2, 1, 1, 2, 3 }); }
+        static Mesh Tube(int sides, float degrees, float bottom, float top, float h, bool centered, bool flip)
+        {
+            sides = Mathf.Clamp(sides, 3, 128); var v = new List<Vector3>(); var uv = new List<Vector2>(); var idx = new List<int>(); float y0 = centered ? -h / 2 : 0;
+            for (int i = 0; i <= sides; i++) { float a = degrees * Mathf.Deg2Rad * i / sides, s = Mathf.Sin(a), c = Mathf.Cos(a), u = (float)i / sides; v.Add(new Vector3(-c * top, y0 + h, s * top)); v.Add(new Vector3(-c * bottom, y0, s * bottom)); /* not quite to the rim: the picture repeats and would show a line there */ uv.Add(new Vector2(u, flip ? 0.01f : 0.99f)); uv.Add(new Vector2(u, flip ? 0.99f : 0.01f)); if (i < sides) { int k = i * 2; idx.AddRange(new[] { k, k + 2, k + 1, k + 1, k + 2, k + 3 }); } }
+            return Make(v.ToArray(), uv.ToArray(), idx.ToArray());
+        }
+        static Mesh Make(Vector3[] v, Vector2[] uv, int[] idx) { var c = new Color32[v.Length]; for (int i = 0; i < c.Length; i++) c[i] = new Color32(255, 255, 255, 255); var m = new Mesh { vertices = v, uv = uv, colors32 = c, triangles = idx }; m.RecalculateBounds(); return m; }
+
+        sealed class Card : Item
+        {
+            readonly Material _m; readonly bool _face, _axis; readonly float _roll;
+            public Card(XmlNode n, Transform t)
+            {
+                T = t; string tex; Mesh mesh; bool add = On(n, "Auto_AlphaBlend", 1), center = On(n, "Center", 1);
+                if (n.Name == "BillBordObject") { tex = n.Text("Attr_BillBord_Texture"); mesh = Quad(F(n, "BillBord_Width", 16), F(n, "BillBord_Height", 16), center, false); _face = true; _axis = On(n, "BillBord_AxisBillbord"); _roll = F(n, "BillBord_Rotate_x"); Pose(V3(n, "BillBord_Position"), Vector3.zero, new Vector3(F(n, "BillBord_Scale_Width", 1), F(n, "BillBord_Scale_Height", 1), 1), C(n, "BillBord_Color")); }
+                else if (n.Name == "CylinderObject") { tex = n.Text("Attr_Cylinder_Texture"); mesh = Tube((int)F(n, "Cylinder_BorderNumb", 12), F(n, "Cylinder_Angel", 360), F(n, "Cylinder_Bottom_Raidus", 10), F(n, "Cylinder_Top_Raidus", 10), F(n, "Cylinder_Height", 10), On(n, "Cylinder_Center", 1), On(n, "Cylinder_FlipUV")); Pose(V3(n, "Cylinder_Position"), V3(n, "Cylinder_Rotate"), V3(n, "Cylinder_Scale", 1), C(n, "Cylinder_Vertex_Col")); }
+                else { tex = n.Text("Attr_Strip_Texture"); bool ring = On(n, "Strip_Cylinder_Creator"); float h = F(n, "Strip_Height", 10); mesh = ring ? Tube((int)F(n, "Strip_Cylinder_Border_Numb", 12), 360, F(n, "Strip_Cylinder_BRadius", 10), F(n, "Strip_Cylinder_TRadius", 10), h, center, On(n, "Strip_FlipUV")) : Quad(F(n, "Strip_Wdith", 10), h, center, On(n, "Strip_FlipUV")); Pose(V3(n, "Strip_Position"), V3(n, "Strip_Rotate"), V3(n, "Strip_Scale", 1), C(n, "Strip_Vertex_Col")); }
+                _m = Blend(Textures.Get(Cpk, "tex\\", tex), add); Shape(t.gameObject, mesh, _m);
+            }
+            public override void Tick(float dt, Camera cam)
+            {
+                Color c = Tint; c.a *= Fade; _m.SetColor("_Color", c); if (!_face) return; Quaternion q = cam.transform.rotation; if (_axis) { Vector3 f = cam.transform.forward; f.y = 0; if (f.sqrMagnitude > 1e-6f) q = Quaternion.LookRotation(f); } T.rotation = q * Quaternion.AngleAxis(-_roll, Vector3.forward);
+            }
+        }
+        sealed class Model : Item
+        {
+            readonly List<(Material m, Color c)> _m = new List<(Material, Color)>();
+            public Model(XmlNode n, Transform t)
+            {
+                T = t; Pose(V3(n, "Clump_Position"), V3(n, "Clump_Rotate"), V3(n, "Clump_Scale", 1), C(n, "Clump_Color")); string f = "clump\\" + n.Text("Attr_Clump_FileName"); int cut = f.LastIndexOf('\\'); byte[] b = GameData.Read(Cpk, f + ".dff"); if (b == null) return;
+                try { string dir = f.Substring(0, cut + 1); GameObject o = Batch.Create(Batch.Clump(RenderWare.ReadClump(b)), "model", t, Cpk, dir, Render.Kind.Object, SceneLook.Default); foreach (MeshRenderer r in o.GetComponentsInChildren<MeshRenderer>()) _m.Add((r.sharedMaterial, r.sharedMaterial.GetColor("_Color"))); } catch (Exception e) { Debug.LogWarning($"effect model {f}: {e.Message}"); }
+            }
+            public override void Tick(float dt, Camera cam) { foreach (var p in _m) { Color c = p.c * Tint; c.a *= Fade; p.m.SetColor("_Color", c); } }
+        }
+        sealed class Noise : Item
+        {
+            readonly string _file; public Noise(XmlNode n, Transform t) { T = t; Pose(Vector3.zero, Vector3.zero, Vector3.one, Color.white); string s = n.Text("Attr_Sound3D_SoundFile"); int d = s.LastIndexOf('.'); _file = d > 0 ? s.Substring(0, d) : s; }
+            public override void Tick(float dt, Camera cam) { } public override void Play(int loops) { base.Play(loops); if (_file.Length > 0 && (cam() - T.position).sqrMagnitude < 1200 * 1200) Main.Instance.Sound.Effect(_file, 1); } static Vector3 cam() => Main.Instance.Rig.transform.position;
+        }
+        sealed class Nested : Item
+        {
+            readonly EffectView _v; public Nested(XmlNode n, Transform t, EffectView up) { T = t; Pose(V3(n, "EffectObject_Position"), V3(n, "EffectObject_Rotate"), V3(n, "EffectObject_Scale", 1), Color.white); XmlNode e = n.Child("Effect"); if (e != null) { _v = t.gameObject.AddComponent<EffectView>(); _v._child = true; _v._above = up; _v.Build(e); } }
+            public bool Paused; public override void Reset() { base.Reset(); Paused = false; } public bool Filming => _v != null && _v.Filming; public void Cut() { if (_v != null) _v.Cut(); } public void Quiet() { if (_v != null) _v.Quiet(); }
+            public override void Tick(float dt, Camera cam) { if (Shown && !Paused && _v != null) _v.Step(dt, cam); } public override void Play(int loops) { base.Play(loops); Paused = false; if (_v != null) { _v._loops = loops; _v.Restart(); } } public override void Show(bool on) { base.Show(on); if (!on && _v != null) _v.Hide(); } public override void Decrease(float s) { if (_v != null) foreach (Item i in _v._items) i?.Decrease(s); }
+        }
+
+        // ---- cameras
+        static readonly List<Eye> Running = new List<Eye>(); static float _slow = 1; static EffectView _slowBy;
+        /// The view of the newest running camera, or false. "Closer" draws the lowest one, the ground view of a battle, nearer to what it looks at.
+        public static bool Seen(out Vector3 eye, out Quaternion turn, float closer = 0) { Running.RemoveAll(e => e.T == null); eye = default; turn = default; if (Running.Count == 0) return false; Running[Running.Count - 1].View(out eye, out turn, Running.Count == 1 ? closer : 0); return true; }
+        public static int Cameras => Running.Count;
+        static void Slow(float to, EffectView by) { if (to <= 0) to = 1; Time.timeScale = Time.timeScale / _slow * to; _slow = to; _slowBy = to == 1 ? null : by; }
+        /// Whether one of its cameras is running.
+        public bool Filming { get { foreach (Item i in _items) if (i is Eye e && Running.Contains(e) || i is Nested n && n.Filming) return true; return false; } }
+        /// Stops the cameras of this effect and brings time back to its usual pace.
+        public void Cut() { foreach (Item i in _items) { if (i is Eye e) Running.Remove(e); (i as Nested)?.Cut(); } if (_slowBy == this) Slow(1, this); }
+        readonly Dictionary<string, Func<Vector3>> _live = new Dictionary<string, Func<Vector3>>(); readonly Dictionary<string, Vector3> _was = new Dictionary<string, Vector3>();
+        /// Tells the effect where one of its named targets is now.
+        public EffectView Target(string name, Func<Vector3> at) { _live[name] = at; return this; } /* played once and forgotten */ public EffectView Loose() { Released = _loops > 0; return this; }
+        /// How far a named target has moved from where the author of the effect had it, in the space of the effect.
+        Vector3 Moved(string name) { for (EffectView v = this; v != null; v = v._above) if (v._live.TryGetValue(name, out Func<Vector3> at)) return transform.InverseTransformPoint(at()) - (_was.TryGetValue(name, out Vector3 w) ? w : Vector3.zero); return Vector3.zero; }
+        sealed class Eye : Item
+        {
+            readonly EffectView _v; readonly bool _add, _locked; public bool Lock; public readonly Vector3 Look; readonly string _target; Vector3 _eye; Quaternion _turn = Quaternion.identity;
+            public Eye(XmlNode n, Transform t, EffectView v)
+            {
+                T = t; _v = v; _add = On(n, "Camera_Inherit_Current"); _locked = Lock = !_add && On(n, "Camera_Lock_LookAt"); Look = V3(n, "Camera_LookAt"); _target = F(n, "Camera_Target_Mode") == 1 ? n.Text("Attr_Camera_Target_Name") : "";
+                Pose(_add ? Vector3.zero : new Vector3(F(n, "Camera_Position_X"), F(n, "Camera_Position_Y"), F(n, "Camera_Position_Z")), _add || Lock ? Vector3.zero : new Vector3(F(n, "Camera_Pitch"), F(n, "Camera_Yaw"), F(n, "Camera_Roll")), Vector3.one, Color.white);
+            }
+            public override void Reset() { base.Reset(); Lock = _locked; Running.Remove(this); } public override void Show(bool on) { base.Show(on); if (!on) Running.Remove(this); } public override void Tick(float dt, Camera cam) { }
+            public override void Play(int loops) { base.Show(true); Transform c = Main.Instance.Rig.transform; _eye = c.position; _turn = c.rotation; Running.Remove(this); Running.Add(this); } public override void Stop() => Running.Remove(this);
+            /// A camera that is turned no longer follows its point, but starts from the direction it has.
+            public void Release() { if (!Lock) return; View(out _, out Quaternion q, 0); Lock = false; Hold(Quaternion.Inverse(T.parent.rotation) * q); }
+            public void View(out Vector3 eye, out Quaternion turn, float closer)
+            {
+                if (_add) { eye = _eye + _v.transform.TransformVector(T.localPosition); turn = _turn * T.localRotation; return; } eye = T.position; turn = T.rotation; if (!Lock) return; Vector3 at = Mirror(Look); if (_target.Length > 0) at += _v.Moved(_target); at = _v.transform.TransformPoint(at); eye = Vector3.Lerp(eye, at, closer); Vector3 d = at - eye; if (d.sqrMagnitude > 1e-4f) turn = Quaternion.LookRotation(d, Vector3.up);
+            }
+        }
+        /// Copies of a moving thing that stay behind it and fade.
+        sealed class Ghosts
+        {
+            readonly List<(GameObject o, Material[] m, Color[] c)> _g = new List<(GameObject, Material[], Color[])>(); readonly List<float> _age = new List<float>(); readonly float _life, _every; float _wait; readonly Item _of;
+            public Ghosts(Item of, float life, float fps, int count)
+            {
+                _of = of; _life = Mathf.Max(0.01f, life); _every = 1 / Mathf.Max(1, fps); for (int i = 0; i < Mathf.Clamp(count, 1, 32); i++)
+                {
+                    GameObject o = Instantiate(of.T.gameObject); o.name = "ghost"; o.SetActive(false); var l = new List<Material>(); foreach (Renderer r in o.GetComponentsInChildren<Renderer>(true)) { r.sharedMaterial = new Material(r.sharedMaterial); l.Add(r.sharedMaterial); } _g.Add((o, l.ToArray(), l.ConvertAll(m => m.GetColor("_Color")).ToArray())); _age.Add(_life);
+                }
+            }
+            public void Step(float dt)
+            {
+                for (int i = 0; i < _age.Count; i++) _age[i] += dt; if ((_wait -= dt) <= 0) { _wait = _every; int last = _g.Count - 1; var g = _g[last]; _g.RemoveAt(last); _age.RemoveAt(last); if (g.o == null) return; g.o.transform.SetPositionAndRotation(_of.T.position, _of.T.rotation); g.o.transform.localScale = _of.T.lossyScale; int k = 0; foreach (Renderer r in _of.T.GetComponentsInChildren<Renderer>(true)) if (k < g.c.Length) g.c[k++] = r.sharedMaterial.GetColor("_Color"); _g.Insert(0, g); _age.Insert(0, 0); }
+                for (int i = 0; i < _g.Count; i++) { var g = _g[i]; if (g.o == null) continue; bool on = _of.Shown && _age[i] < _life; if (g.o.activeSelf != on) g.o.SetActive(on); if (on) for (int k = 0; k < g.m.Length; k++) { Color c = g.c[k]; c.a *= (1 - (float)i / _g.Count) * (1 - _age[i] / _life); g.m[k].SetColor("_Color", c); } }
+            }
+            public void Free() { foreach (var g in _g) { foreach (Material m in g.m) Destroy(m); if (g.o != null) Destroy(g.o); } _g.Clear(); _age.Clear(); }
+        }
+        /// A way through given points: a closed smooth curve, or straight from one to the next.
+        static List<Vector3> Track(XmlNode n)
+        {
+            var p = new List<Vector3>(); foreach (XmlNode c in n.Children) if (c.Name.IndexOf("Track_Position", StringComparison.Ordinal) >= 0) p.Add(Mirror(V3(c, "Task_Track_Position"))); int k = p.Count; if (k < 4 || (int)F(n, "Task_Track_Type") != 2) return p; var c0 = new Vector3[k]; int[] w = { 2, -7, 26, -97, 362, -97, 26, -7, 2, -1 };
+            if (k >= w.Length) for (int i = 0; i < k; i++) { for (int j = 0; j < w.Length; j++) c0[i] += p[(i + k - 4 + j) % k] * (w[j] / 209f); } else { for (int i = 0; i < k; i++) c0[i] = p[i]; for (int turn = 0; turn < 60; turn++) for (int i = 0; i < k; i++) c0[i] = (6 * p[i] - c0[(i + k - 1) % k] - c0[(i + 1) % k]) / 4; }
+            int all = k * (On(n, "Task_Track_Sample", 1) ? Mathf.Clamp((int)F(n, "Task_Track_Sample_Coeff", 4), 0, 32) + 1 : 1); var l = new List<Vector3>(); for (int s = 0; s <= all; s++) { float at = (float)s / all * k; int i = (int)at; float u = at - i, v = 1 - u; l.Add((v * v * v * c0[(i + k - 1) % k] + (3 * u * u * u - 6 * u * u + 4) * c0[i % k] + (-3 * u * u * u + 3 * u * u + 3 * u + 1) * c0[(i + 1) % k] + u * u * u * c0[(i + 2) % k]) / 6); }
+            return l;
+        }
+
+        /// A ribbon in the world that is written anew every frame.
+        abstract class Ribbon : Item
+        {
+            protected readonly List<Vector3> V = new List<Vector3>(); protected readonly List<Color32> Cs = new List<Color32>(); protected readonly List<Vector2> Uv = new List<Vector2>(); readonly List<int> _i = new List<int>(); readonly Mesh _mesh = new Mesh(); GameObject _o;
+            protected void Begin(string texture, bool add) { _mesh.MarkDynamic(); _o = new GameObject("ribbon"); Shape(_o, _mesh, Blend(Textures.Get(Cpk, "tex\\", texture), add)); _o.SetActive(false); }
+            /// Two edges make one piece; the picture runs along it.
+            protected void Piece(Vector3 a0, Vector3 a1, Vector3 b0, Vector3 b1, float u0, float u1, Color c0, Color c1) { int n = V.Count; V.Add(a0); V.Add(a1); V.Add(b0); V.Add(b1); Uv.Add(new Vector2(u0, 1)); Uv.Add(new Vector2(u0, 0)); Uv.Add(new Vector2(u1, 1)); Uv.Add(new Vector2(u1, 0)); Cs.Add(c0); Cs.Add(c0); Cs.Add(c1); Cs.Add(c1); _i.Add(n); _i.Add(n + 2); _i.Add(n + 1); _i.Add(n + 1); _i.Add(n + 2); _i.Add(n + 3); }
+            protected void Write() { _mesh.Clear(); if (V.Count > 0) { _mesh.SetVertices(V); _mesh.SetColors(Cs); _mesh.SetUVs(0, Uv); _mesh.SetTriangles(_i, 0); } V.Clear(); Cs.Clear(); Uv.Clear(); _i.Clear(); }
+            public override void Show(bool on) { base.Show(on); if (_o != null) _o.SetActive(on); }
+            public void Free() { if (_o != null) { Destroy(_o.GetComponent<MeshRenderer>().sharedMaterial); Destroy(_o); } Destroy(_mesh); }
+        }
+        /// The trail of a moving edge.
+        sealed class Trail : Ribbon
+        {
+            struct Edge { public Vector3 A, B; public float Left; } readonly List<Edge> _e = new List<Edge>(); readonly float _life, _half, _every; readonly bool _ends; float _wait;
+            public Trail(XmlNode n, Transform t) { T = t; Pose(V3(n, "StripSystem_Position"), V3(n, "StripSystem_Rotate"), V3(n, "StripSystem_Scale", 1), C(n, "StripSystem_Color")); _life = F(n, "StripSystem_Life"); _half = F(n, "StripSystem_Width") / 2; float fps = F(n, "StripSystem_Fps"); _every = fps > 0 ? 1 / fps : 0; _ends = On(n, "StripSystem_Sample"); Begin(n.Text("Attr_StripSystem_Texture"), On(n, "StripSystem_AlphaBlend")); }
+            public override void Reset() { base.Reset(); _e.Clear(); _wait = 0; } public override void Show(bool on) { base.Show(on); if (!on) _e.Clear(); }
+            public override void Tick(float dt, Camera cam)
+            {
+                if (_life <= 0 || _half <= 0) return; for (int i = _e.Count - 1; i >= 0; i--) { Edge e = _e[i]; e.Left -= dt; if (e.Left <= 0) _e.RemoveAt(i); else _e[i] = e; }
+                _wait += dt; if (_wait >= _every || _e.Count == 0) { _wait = 0; var e = new Edge { A = T.TransformPoint(new Vector3(_half, 0, 0)), B = T.TransformPoint(new Vector3(-_half, 0, 0)), Left = _life }; if (_e.Count == 0 || (e.A - _e[0].A).sqrMagnitude > 1e-6f || (e.B - _e[0].B).sqrMagnitude > 1e-6f) _e.Insert(0, e); }
+                int last = _e.Count - 1; Color Shade(Edge e) { Color c = Tint; c.a *= Fade * e.Left / _life; return c; } if (last > 0 && _ends) Piece(_e[0].A, _e[0].B, _e[last].A, _e[last].B, 0, 1, Shade(_e[0]), Shade(_e[last])); else for (int i = 0; i < last; i++) Piece(_e[i].A, _e[i].B, _e[i + 1].A, _e[i + 1].B, (float)i / last, (i + 1f) / last, Shade(_e[i]), Shade(_e[i + 1])); Write();
+            }
+        }
+        /// Lightning: a crooked band between two points that takes a new shape a few times per second.
+        sealed class Bolt : Ribbon
+        {
+            readonly Vector3 _to; readonly float _every; readonly Vector2 _range, _wide, _step; readonly bool _narrow, _widen, _hold; readonly int _smooth; float _wait; readonly List<(Vector3 a, Vector3 b)> _p = new List<(Vector3, Vector3)>();
+            public Bolt(XmlNode n, Transform t)
+            {
+                T = t; Pose(V3(n, "Thunder_Position"), V3(n, "Thunder_Rotate"), V3(n, "Thunder_Scale", 1), C(n, "Thunder_Color")); _to = V3(n, "Thunder_Target"); float fps = F(n, "Thunder_Fps"); _every = fps > 0 ? 1 / fps : 0; _range = new Vector2(F(n, "Thunder_MinRange"), F(n, "Thunder_MaxRange")); _wide = new Vector2(F(n, "Thunder_Section_Min_Width"), F(n, "Thunder_Section_Max_Width")); _step = new Vector2(F(n, "Thunder_Section_Min_Height"), F(n, "Thunder_Section_Max_Height"));
+                _hold = On(n, "Thunder_Lock_Target"); _narrow = On(n, "Thunder_Size_Gradual"); _widen = On(n, "Thunder_Range_Gradual"); _smooth = On(n, "Thunder_Sample") ? Mathf.Clamp((int)F(n, "Thunder_Sample_Coeff", 4), 0, 16) : 0; Begin(n.Text("Attr_Thunder_Texture"), On(n, "Thunder_AlphaBlend"));
+            }
+            static float R(Vector2 r) => Mathf.Lerp(r.x, r.y, UnityEngine.Random.value);
+            /// All measures are shares of the length. Along Y, from the start to the end.
+            void Grow()
+            {
+                _p.Clear(); float y = 0; for (int guard = 0; guard < 200; guard++)
+                {
+                    float w = (_narrow ? _wide.y : R(_wide)) / 2, r = _widen ? _range.x : R(_range); if (guard == 0) { _p.Add((new Vector3(-w, 0, 0), new Vector3(w, 0, 0))); continue; } float left = 1 - y; if (left <= 1e-4f) break; float s = left >= _step.y ? R(_step) : left; if (s <= 1e-4f) break; y += s; Vector3 c = _hold && y > 1 - 1e-4f ? new Vector3(0, 1, 0) : new Vector3(R(new Vector2(-r, r)), y, R(new Vector2(-r, r))); _p.Add((c - new Vector3(w, 0, 0), c + new Vector3(w, 0, 0)));
+                }
+                int n = _p.Count; if (n < 2) return; float thin = (_wide.y - _wide.x) / (n - 1) / 2, more = (_range.y - _range.x) / (n - 1); for (int i = 0; i < n; i++) { var p = _p[i]; if (_narrow) { p.a.x += i * thin; p.b.x -= i * thin; } if (_widen && i > 0 && !(_hold && i == n - 1)) { var d = new Vector3(UnityEngine.Random.Range(-more, more) * i, 0, UnityEngine.Random.Range(-more, more) * i); p.a += d; p.b += d; } _p[i] = p; }
+                if (_smooth < 2 || n < 4) return; var raw = new List<(Vector3 a, Vector3 b)>(_p); _p.Clear(); int all = Mathf.Min(400, _smooth * n); Vector3 Bend(Vector3 a, Vector3 b, Vector3 c, Vector3 d, float t) => 0.5f * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
+                for (int i = 0; i < all; i++) { float at = (float)i / (all - 1) * (n - 1); int k = Mathf.Min(n - 2, (int)at); float t = at - k; var q0 = raw[Mathf.Max(0, k - 1)]; var q1 = raw[k]; var q2 = raw[k + 1]; var q3 = raw[Mathf.Min(n - 1, k + 2)]; _p.Add((Bend(q0.a, q1.a, q2.a, q3.a, t), Bend(q0.b, q1.b, q2.b, q3.b, t))); }
+            }
+            public override void Reset() { base.Reset(); _wait = 0; _p.Clear(); }
+            public override void Tick(float dt, Camera cam)
+            {
+                _wait -= dt; if (_wait <= 0 || _p.Count == 0) { _wait = _every; Grow(); } Vector3 from = T.position, to = T.TransformPoint(Mirror(_to)), d = to - from; float len = d.magnitude; if (len < 0.01f || _p.Count < 2) { Write(); return; } Vector3 up = d / len, see = (cam.transform.position - from).normalized, right = Vector3.Cross(up, see); if (right.sqrMagnitude < 1e-6f) right = Vector3.right; right.Normalize(); see = Vector3.Cross(right, up);
+                Vector3 W(Vector3 p) => from + (right * p.x + up * p.y + see * p.z) * len; Color c = Tint; c.a *= Fade; for (int i = 0; i + 1 < _p.Count; i++) Piece(W(_p[i].a), W(_p[i].b), W(_p[i + 1].a), W(_p[i + 1].b), 0, 1, c, c); Write();
+            }
+        }
+        /// A picture cut into frames that run from the upper left corner.
+        sealed class Flipbook : Item
+        {
+            readonly Material _m; readonly Mesh _mesh; readonly bool _axis; readonly float _roll, _every, _u = 1, _v = 1; readonly int _columns = 1, _rows = 1; int _at; float _wait; readonly Vector2[] _uv = new Vector2[4];
+            public Flipbook(XmlNode n, Transform t)
+            {
+                T = t; float w = F(n, "SequenceAnim_SubTexWidth", 16), h = F(n, "SequenceAnim_SubTexHeight", 16); Pose(new Vector3(F(n, "SequenceAnim_Position_X"), F(n, "SequenceAnim_Position_Y"), F(n, "SequenceAnim_Position_Z")), Vector3.zero, new Vector3(F(n, "SequenceAnim_Scale_SubTexWidth", 1), F(n, "SequenceAnim_Scale_SubTexHeight", 1), 1), C(n, "SequenceAnim_Color")); _axis = On(n, "SequenceAnim_AxisBillbord"); _roll = F(n, "SequenceAnim_Rotate_x"); float fps = F(n, "SequenceAnim_FPS", 60); _every = fps > 0 ? 1 / fps : 0;
+                LoadedTexture x = Textures.Get(Cpk, "tex\\", n.Text("Attr_SequenceAnim_Texture")); if (x != null && x.Texture != null && w > 0 && h > 0) { _columns = Mathf.Max(1, (int)(x.Texture.width / w)); _rows = Mathf.Max(1, (int)(x.Texture.height / h)); _u = Mathf.Min(1, w / x.Texture.width); _v = Mathf.Min(1, h / x.Texture.height); } _mesh = Quad(w, h, On(n, "Center", 1), false); _m = Blend(x, On(n, "Auto_AlphaBlend", 1)); Shape(t.gameObject, _mesh, _m); Turn();
+            }
+            void Turn() { int c = _at % _columns, r = _rows - 1 - _at / _columns % _rows; float u = c * _u, v = r * _v; _uv[0] = new Vector2(u, v + _v); _uv[1] = new Vector2(u, v); _uv[2] = new Vector2(u + _u, v + _v); _uv[3] = new Vector2(u + _u, v); _mesh.uv = _uv; }
+            public override void Reset() { base.Reset(); _at = 0; _wait = 0; Turn(); }
+            public override void Tick(float dt, Camera cam)
+            {
+                if (_every > 0) { _wait += dt; bool step = false; while (_wait >= _every) { _wait -= _every; _at = (_at + 1) % (_columns * _rows); step = true; } if (step) Turn(); } Color c = Tint; c.a *= Fade; _m.SetColor("_Color", c); Quaternion q = cam.transform.rotation; if (_axis) { Vector3 f = cam.transform.forward; f.y = 0; if (f.sqrMagnitude > 1e-6f) q = Quaternion.LookRotation(f); } T.rotation = q * Quaternion.AngleAxis(-_roll, Vector3.forward);
+            }
+        }
+
+        /// The original emitter: birth in a box, tube or ball, straight flight with a pull along Y, linear colour and size.
+        sealed class Particles : Item
+        {
+            struct P { public float Age, Life, Spin, Angle, Ph; public Vector3 At, V; public Color C0, C1; public Vector2 S0, S1; }
+            readonly List<P> _p = new List<P>(); readonly XmlNode _n; readonly Mesh _mesh = new Mesh(); readonly GameObject _o; readonly int _max, _emit, _emitBias, _shape; readonly float _gap, _gapBias, _fall, _pull, _life, _lifeBias, _speed, _speedBias, _angle; readonly bool _fadeOut, _colors, _sizes, _spins, _local, _flat, _axis; readonly Vector3 _pullTo, _dir, _dirBias, _size;
+            readonly Color _flatColor, _c0, _c0b, _c1, _c1b; readonly Vector2 _flatSize; readonly Vector4 _sz, _szb; readonly float _r0, _r0b, _r1, _r1b, _early; float _wait, _limit; readonly List<Vector3> _v = new List<Vector3>(); readonly List<Color32> _c = new List<Color32>(); readonly List<Vector2> _uv = new List<Vector2>(); readonly List<int> _i = new List<int>();
+            public Particles(XmlNode n, Transform t)
+            {
+                T = t; _n = n; Pose(V3(n, "Prt_Atomic_Position"), V3(n, "Prt_Atomic_Rotate"), V3(n, "Prt_Atomic_Scale", 1), Color.white); _max = Mathf.Clamp((int)F(n, "Prt_MaxPrt", 100), 0, 2000); _emit = (int)F(n, "Prt_PrtEmit"); _emitBias = Mathf.Abs((int)F(n, "Prt_PrtEmit_Bias")); _gap = F(n, "Prt_EmitGap"); _gapBias = F(n, "Prt_EmitGap_Bias"); _fadeOut = On(n, "Prt_Alpha_AutoGradual", 1);
+                _angle = F(n, "Prt_2DRotate"); _life = F(n, "Prt_PrtLife"); _lifeBias = F(n, "Prt_PrtLife_Bias"); _speed = F(n, "Prt_InitVel"); _speedBias = F(n, "Prt_initVel_Bias"); _dir = V3(n, "Prt_InitDir"); _dirBias = V3(n, "Prt_InitDir_Bias"); _fall = F(n, "Prt_Force_x"); _pull = F(n, "Prt_Gravitate"); _pullTo = V3(n, "Prt_Gravitate_Pos");
+                _flatColor = C(n, "Prt_Color"); _colors = On(n, "Prt_ColorGradual", 1); _c0 = C(n, "Prt_StartCol"); _c0b = C(n, "Prt_StartColBias", 0); _c1 = C(n, "Prt_EndCol"); _c1b = C(n, "Prt_EndColBias", 0); _flatSize = new Vector2(F(n, "PrtSize_x", 4), F(n, "PrtSize_y", 4)); _sizes = On(n, "Prt_SizeGradual", 1);
+                _sz = new Vector4(F(n, "Prt_StartSize_x"), F(n, "Prt_StartSize_y"), F(n, "Prt_EndSize_x"), F(n, "Prt_EndSize_y")); _szb = new Vector4(F(n, "Prt_StartSizeBias_x"), F(n, "Prt_StartSizeBias_y"), F(n, "Prt_EndSizeBias_x"), F(n, "Prt_EndSizeBias_y")); _spins = On(n, "Prt_2DRotateGradual"); _r0 = F(n, "Prt_Start2DRotate"); _r0b = F(n, "Prt_Start2DRotateBias"); _r1 = F(n, "Prt_End2DRotate"); _r1b = F(n, "Prt_End2DRotateBias");
+                string e = n.Text("Attr_Prt_EmitterType"); _shape = e.StartsWith("圆") ? 1 : e.StartsWith("球") ? 2 : 0; _size = V3(n, "Prt_Size"); _local = On(n, "prt_Inherit_Frame"); _flat = On(n, "Prt_Strip"); _axis = On(n, "Prt_Axis_XZ"); _early = Mathf.Min(10, F(n, "PreRender_Time"));
+                _mesh.MarkDynamic(); _o = new GameObject("particles"); _o.transform.SetParent(null); Shape(_o, _mesh, Blend(Textures.Get(Cpk, "tex\\", n.Text("Attr_Prt_Texture")), !On(n, "Prt_AlphaBlend_off"))); _limit = _max;
+            }
+            static float R(float c, float b) => c + UnityEngine.Random.Range(-1f, 1f) * b; static Color R(Color c, Color b) => new Color(R(c.r, b.r), R(c.g, b.g), R(c.b, b.b), R(c.a, b.a));
+            P Birth()
+            {
+                var p = new P { Life = R(_life, _lifeBias), Angle = _angle }; p.V = Mirror(new Vector3(R(_dir.x, _dirBias.x), R(_dir.y, _dirBias.y), R(_dir.z, _dirBias.z)).normalized * R(_speed, _speedBias));
+                if (_shape == 0) p.At = new Vector3(R(0, _size.x / 2), R(0, _size.z / 2), R(0, _size.y / 2)); else if (_shape == 1) { float a = UnityEngine.Random.value * Mathf.PI * 2, r = Mathf.Lerp(_size.x, _size.y, UnityEngine.Random.value) / 2; p.At = new Vector3(Mathf.Sin(a) * r, R(0, _size.z / 2), Mathf.Cos(a) * r); } else p.At = UnityEngine.Random.insideUnitSphere * _size.x / 2;
+                if (!_local) p.At = T.TransformPoint(p.At); if (_colors) { p.C0 = R(_c0, _c0b); p.C1 = R(_c1, _c1b); } else p.C0 = p.C1 = _flatColor; if (_sizes) { p.S0 = new Vector2(R(_sz.x, _szb.x), R(_sz.y, _szb.y)); p.S1 = new Vector2(R(_sz.z, _szb.z), R(_sz.w, _szb.w)); } else p.S0 = p.S1 = _flatSize; if (_spins) { p.Angle = R(_r0, _r0b); p.Spin = R(_r1, _r1b) - p.Angle; } return p;
+            }
+            void Simulate(float dt)
+            {
+                for (int i = _p.Count - 1; i >= 0; i--)
+                {
+                    P p = _p[i]; p.Age += dt; if (p.Age >= p.Life) { _p[i] = _p[_p.Count - 1]; _p.RemoveAt(_p.Count - 1); continue; } p.At += _local ? p.V * dt : T.TransformVector(p.V * dt); p.V.y -= _fall * dt;
+                    if (Mathf.Abs(_pull) > 1e-4f) { Vector3 to = _local ? Mirror(_pullTo) : T.TransformPoint(Mirror(_pullTo)); p.At += (to - p.At).normalized * _pull * dt; } p.Angle += p.Spin * dt; _p[i] = p;
+                }
+                if (FadeSpeed > 0) _limit = Mathf.Max(0, _limit - _max * FadeSpeed * dt); _wait -= dt; if (_wait > 0) return; _wait = Mathf.Max(0, R(_gap, _gapBias)); int n = _emit + (_emitBias > 0 ? UnityEngine.Random.Range(-_emitBias, _emitBias + 1) : 0); if (_p.Count < _limit) n = Mathf.Max(n, 1); for (; n > 0 && _p.Count < (int)_limit; n--) _p.Add(Birth());
+            }
+            public override void Reset() { base.Reset(); _p.Clear(); _wait = 0; _limit = _max; }
+            public override void Show(bool on) { bool was = Shown; base.Show(on); if (!on) { _p.Clear(); if (_o != null) _o.SetActive(false); } else if (!was) { _limit = _max; FadeSpeed = 0; if (_o != null) _o.SetActive(true); for (float t = 0; t < _early; t += 0.1f) Simulate(0.1f); } }
+            public override void Tick(float dt, Camera cam)
+            {
+                Simulate(dt); _v.Clear(); _c.Clear(); _uv.Clear(); _i.Clear(); Vector3 cr = cam.transform.right, cu = cam.transform.up; if (_flat) { cr = -T.right; cu = T.up; } else if (_axis) cu = Vector3.up;
+                foreach (P p in _p)
+                {
+                    float k = p.Age / Mathf.Max(1e-4f, p.Life); Color c = Color.LerpUnclamped(p.C0, p.C1, k) * Tint; if (_fadeOut) c.a *= 1 - k; Vector2 s = Vector2.LerpUnclamped(p.S0, p.S1, k) / 2; float cs = Mathf.Cos(p.Angle), sn = Mathf.Sin(p.Angle); Vector3 r = (cr * cs + cu * sn) * s.x, u = (cu * cs - cr * sn) * s.y, at = _local ? T.TransformPoint(p.At) : p.At; int b = _v.Count;
+                    _v.Add(at - r + u); _v.Add(at - r - u); _v.Add(at + r + u); _v.Add(at + r - u); Color32 q = c; for (int i = 0; i < 4; i++) _c.Add(q); _uv.Add(new Vector2(0, 1)); _uv.Add(new Vector2(0, 0)); _uv.Add(new Vector2(1, 1)); _uv.Add(new Vector2(1, 0)); _i.Add(b); _i.Add(b + 2); _i.Add(b + 1); _i.Add(b + 1); _i.Add(b + 2); _i.Add(b + 3);
+                }
+                _mesh.Clear(); if (_v.Count == 0) return; _mesh.SetVertices(_v); _mesh.SetColors(_c); _mesh.SetUVs(0, _uv); _mesh.SetTriangles(_i, 0);
+            }
+            public void Free() { if (_o != null) { Destroy(_o.GetComponent<MeshRenderer>().sharedMaterial); Destroy(_o); } Destroy(_mesh); }
+        }
+
+        // ---- the task list
+        sealed class Job
+        {
+            public XmlNode N; public EffectView Owner; public Item Target; public int Mode; public float Wait, Length, Ran, Finished = -1; public bool Running, Stuck; public bool Endless => Length < 0 || _back; Vector3 _rate, _rate1, _to, _from; bool _result, _grow, _back; Color _c0, _c1; Ghosts _ghosts; List<Vector3> _way; float[] _far; float _leg, _rest, _speed, _pull; int _side;
+            public void Reset() { Running = Stuck = false; Ran = 0; Finished = -1; Free(); } public void Free() { _ghosts?.Free(); _ghosts = null; }
+            public void Begin()
+            {
+                Running = true; Ran = 0; _side = 0; _rest = 0; _leg = Length > 0 ? Length : 1; _grow = _back = _result = false; if (N.Name == "MessageTask") Owner.Say(N.Text("Attr_Task_Message_What")); Item i = Target; if (i == null) return;
+                switch (N.Name)
+                {
+                    case "ShowobjTask": i.Show(true); break; case "HideobjTask": i.Show(false); break; case "PlayEffectTask": i.Play(On(N, "Task_PlayEffect_Loop") ? 0 : 1); break; case "StopEffectTask": i.Stop(); break; case "PauseEffectTask": if (i is Nested p) p.Paused = true; break; case "PlaySound3DTask": i.Play(1); break; case "DecressTask": i.Decrease(On(N, "Task_Decress_Decress") ? F(N, "Task_Decress_Time", 1) : 0); break;
+                    case "StartCameraTask": if (i is Eye) i.Play(1); break; case "StopCameraTask": if (i is Eye) i.Stop(); break; case "SlowMotionTask": Slow(F(N, "Task_SlowMotion_ScaleTime"), Owner); break;
+                    case "ScaleTask": Rate("Task_Scale", i.T.localScale); break; case "PositionTask": Rate("Task_Position", Mirror(i.T.localPosition)); break; case "RotateTask": (i as Eye)?.Release(); Rate("Task_Rotate", i.Degrees); break;
+                    case "RevoluteTask": _rate = V3(N, "Task_Revolute_Angle"); Growth(); _to = i is Eye c && c.Lock && On(N, "Task_Revolute_Camera_Target") ? c.Look : V3(N, "Task_Revolute_OriginPos"); _from = V3(N, "Task_Revolute_Center_Vel"); break;
+                    case "RumpShahdowTask": if (i is Card || i is Model || i is Flipbook) _ghosts = new Ghosts(i, F(N, "Task_RumpShadow_Life", 0.5f), F(N, "Task_RumpShadow_Fps", 24), (int)F(N, "Task_RumpShadow_MaxCount", 5)); break;
+                    case "TrackTask": _way = Track(N); if (_way.Count < 2) { _way = null; break; } _far = new float[_way.Count]; for (int k = 1; k < _way.Count; k++) _far[k] = _far[k - 1] + Vector3.Distance(_way[k - 1], _way[k]); { float all = _far[_far.Length - 1], least = F(N, "Task_Track_Min_Time"); _speed = all / Mathf.Max(0.01f, F(N, "Task_Track_Time", 5)); _pull = least <= 0 ? 0 : On(N, "Task_Track_Result") ? (all / least - _speed) / (all / ((all / least + _speed) / 2)) : 2 * (all - _speed * least) / (least * least); } i.T.localPosition = _way[0]; break;
+                    case "ChangeColorTask": Color d = i.Tint * 255; _c0 = new Color(F(N, "Task_ChangeColor_Start_Red", d.r), F(N, "Task_ChangeColor_Start_Green", d.g), F(N, "Task_ChangeColor_Start_Blue", d.b), F(N, "Task_ChangeColor_Start_Alpha", d.a)) / 255; _c1 = new Color(F(N, "Task_ChangeColor_End_Red", d.r), F(N, "Task_ChangeColor_End_Green", d.g), F(N, "Task_ChangeColor_End_Blue", d.b), F(N, "Task_ChangeColor_End_Alpha", d.a)) / 255; i.Tint = _c0; break;
+                }
+            }
+            static Vector3 Any(Vector3 b) => new Vector3(b.x * UnityEngine.Random.Range(-1f, 1f), b.y * UnityEngine.Random.Range(-1f, 1f), b.z * UnityEngine.Random.Range(-1f, 1f));
+            /// The speed may change evenly to a second one until the end of the task.
+            void Growth() { _grow = On(N, "Add_Vel"); _rate1 = _grow ? V3(N, "Add_Vel") : _rate; }
+            /// Without "result" the value is a speed per second, with it the value to arrive at. "Rollback" goes to and fro without end.
+            void Rate(string k, Vector3 now)
+            {
+                _from = now; _to = V3(N, k); _result = On(N, k + "_Result"); _back = On(N, k + "_Rollback"); if (_result && k == "Task_Position") _to += Any(V3(N, "Task_Position_Pos_Bias")); if (_back) _leg = Mathf.Max(0.01f, _leg + UnityEngine.Random.Range(-1f, 1f) * F(N, k + "_Time_Bias")); _rate = _result ? (_to - now) / _leg : _to; if (_result) _rate1 = _rate; else Growth();
+            }
+            Vector3 Change(float t0, float dt) { float k = Mathf.Clamp01((t0 + dt / 2) / _leg); return (_grow ? Vector3.LerpUnclamped(_rate, _rate1, k) : _rate) * dt; }
+            void Put(Item i, Vector3 v) { if (N.Name == "ScaleTask") i.T.localScale = v; else if (N.Name == "RotateTask") i.Turn(v); else i.T.localPosition = Mirror(v); }
+            Vector3 Now(Item i) => N.Name == "ScaleTask" ? i.T.localScale : N.Name == "RotateTask" ? i.Degrees : Mirror(i.T.localPosition);
+            public void Step(float dt)
+            {
+                float t0 = Ran; Ran += dt; Item i = Target; bool end = Length >= 0 && Ran >= Length; float part = end ? Mathf.Max(0, Length - t0) : dt; if (i != null) switch (N.Name)
+                {
+                    case "ScaleTask": case "PositionTask": case "RotateTask":
+                        if (_back) { end = false; if (_rest > 0) { _rest -= dt; Ran = 0; break; } Vector3 d = Change(_side == 0 ? t0 : Mathf.Max(0, _leg - Ran), dt); Put(i, Now(i) + (_side == 0 ? d : -d)); if (Ran >= _leg) { if (_side == 1) Put(i, _from); _rest = F(N, _side == 0 ? "Time_Interval" : "Time_Interval2"); _side = 1 - _side; Ran = 0; } break; }
+                        Put(i, end && _result ? _to : Now(i) + Change(t0, part)); if (end && N.Name == "RotateTask" && i is Eye e && On(N, "Task_Rotate_LockedLookAt")) e.Lock = true; break;
+                    case "RevoluteTask": { Vector3 a = Change(t0, part), o = Mirror(_to); i.Revolve(Space.Euler(new Vec3(a.x, a.y, a.z)), o); Vector3 p = i.T.localPosition; for (int k = 0; k < 3; k++) p[k] = Mathf.MoveTowards(p[k], o[k], Mathf.Abs(_from[k]) * part); i.T.localPosition = p; break; }
+                    case "WobbleTask": { float fps = F(N, "Task_Wobble_Fps"); i.T.localPosition += Vector3.up * (Mathf.Sin(Ran * (fps <= 0 ? 10 : fps)) * F(N, "Task_Wobble_Range") * dt * 60); break; }
+                    case "RumpShahdowTask": _ghosts?.Step(dt); if (end) Free(); break;
+                    case "TrackTask": if (_way == null) break; { float all = _far[_far.Length - 1], s = _speed * Ran + _pull * Ran * Ran / 2; if (all < 0.01f) break; s = On(N, "Task_Track_Loop") ? Mathf.Repeat(s, all) : Mathf.Clamp(s, 0, all); int k = 1; while (k < _far.Length - 1 && _far[k] < s) k++; i.T.localPosition = Vector3.Lerp(_way[k - 1], _way[k], Mathf.InverseLerp(_far[k - 1], _far[k], s)); if (On(N, "Task_Track_Autoface") && (_way[k] - _way[k - 1]).sqrMagnitude > 1e-4f) i.T.localRotation = Quaternion.LookRotation(_way[k] - _way[k - 1]); break; }
+                    case "ChangeColorTask": i.Tint = Color.Lerp(_c0, _c1, Length > 0 ? Ran / Length : 1); break;
+                }
+                if (end) Running = false;
+            }
+        }
+        readonly List<Item> _items = new List<Item>(); readonly List<Job> _jobs = new List<Job>(); float _time; int _loops, _played; bool _child, _clip; public bool Finished { get; private set; } /* only tasks without an end are left */ public bool Idle { get; private set; } /* nobody holds this effect any more: it goes as soon as it is idle */ public bool Released; float _born = -1; public float Age => _born < 0 ? 0 : Time.time - _born; public bool Ends => _loops > 0;
+        /// Called with the text of every message task; "ATK" is the moment of the blow.
+        /* what an effect inside another one says stays there */ public Action<string> Message; EffectView _above; void Say(string what) => Message?.Invoke(what);
+        /// How often an effect strikes by its own task list.
+        public static int Strikes(string name) { XmlNode l = string.IsNullOrEmpty(name) ? null : Document(name)?.Child("TaskParamList"); int n = 0; if (l != null) foreach (XmlNode t in l.Children) if (t.Name == "MessageTask" && t.Text("Attr_Task_Message_What").Equals("ATK", StringComparison.OrdinalIgnoreCase)) n++; return n; }
+        void Build(XmlNode d)
+        {
+            _clip = d.Float("DistanceClip", 1) > 0; var templates = new Dictionary<string, XmlNode>(); XmlNode l = d.Child("OxnList"), objects = d.Child("ObjectList"), ids = d.Child("TaskList"), pars = d.Child("TaskParamList"); if (l != null) foreach (XmlNode n in l.Children) templates[n.Text("Attr_Label")] = n; if (objects == null || ids == null || pars == null) return;
+            foreach (XmlNode o in objects.Children)
+            {
+                if (!templates.TryGetValue(o.Text("ObjectId"), out XmlNode n)) { _items.Add(null); continue; } var g = new GameObject(n.Name); g.transform.SetParent(transform, false); Item i = null;
+                switch (n.Name) { case "RtkPrtStdAtomicObject": i = new Particles(n, g.transform); break; case "BillBordObject": case "CylinderObject": case "StripObject": i = new Card(n, g.transform); break; case "DynamicStripObject": i = new Trail(n, g.transform); break; case "ThunderObject": i = new Bolt(n, g.transform); break; case "SequnceAnimObject": case "SequenceAnimObject": i = new Flipbook(n, g.transform); break; case "ClumpObject": if (!On(n, "Dumy")) i = new Model(n, g.transform); break; case "Sound3DObject": i = new Noise(n, g.transform); break; case "EffectObject": i = new Nested(n, g.transform, this); break; case "CameraObject": i = new Eye(n, g.transform, this); break; } _items.Add(i);
+            }
+            XmlNode marks = d.Child("TargetList"); if (marks != null) foreach (XmlNode m in marks.Children) { string name = m.Text("TargetName"); if (name.Length > 0) _was[name] = Mirror(new Vector3(m.Float("TargetPosX"), m.Float("TargetPosY"), m.Float("TargetPosZ"))); }
+            for (int k = 0; k < ids.Children.Count && k < pars.Children.Count; k++) { int t = (int)ids.Children[k].Float("TaskId"); XmlNode n = pars.Children[k]; _jobs.Add(new Job { N = n, Owner = this, Target = t >= 0 && t < _items.Count ? _items[t] : null, Mode = (int)F(n, "Task_Wait_Mode", 2), Wait = F(n, "Task_Wait_Time"), Length = F(n, "Task_Expect_Time") }); }
+        }
+        void Restart() { if (_born < 0) _born = Time.time; _time = 0; Finished = Idle = false; _played = 0; Again(); }
+        void Again() { _time = 0; foreach (Item i in _items) i?.Reset(); foreach (Job j in _jobs) j.Reset(); }
+        /// Takes an effect away whose tasks would never end; a sound may still ring out.
+        public void End() { if (Finished) return; Finished = true; Quiet(); Destroy(gameObject, 3); }
+        void Quiet() { Cut(); foreach (Job j in _jobs) j.Free(); foreach (Item i in _items) if (i is Nested n) n.Quiet(); else if (i != null && !(i is Noise)) i.Show(false); }
+        void Hide() { Cut(); foreach (Item i in _items) i?.Show(false); foreach (Job j in _jobs) j.Free(); }
+        void Step(float dt, Camera cam)
+        {
+            if (!Finished)
+            {
+                _time += dt; bool all = true, live = false;
+                for (int k = 0; k < _jobs.Count; k++)
+                {
+                    Job j = _jobs[k]; if (j.Finished >= 0) continue; if (!j.Running) { bool go = j.Mode == 1 && k > 0 ? _jobs[k - 1].Finished >= 0 && _time - _jobs[k - 1].Finished >= j.Wait : j.Mode == 3 || _time >= j.Wait; if (!go) { all = false; j.Stuck = j.Mode == 1 && k > 0 && _jobs[k - 1].Stuck; live |= !j.Stuck; continue; } j.Begin(); }
+                    j.Step(dt); if (!j.Running) j.Finished = _time; else { all = false; j.Stuck = j.Endless; live |= !j.Stuck; }
+                }
+                if (all) { _played++; if (_loops > 0 && _played >= _loops || _time < 0.02f) { Finished = true; Cut(); foreach (Job j in _jobs) j.Free(); if (!_child) { Destroy(gameObject, 3); } } else Again(); }
+                Idle = !all && !live; if (Released && Idle && !_child && _loops > 0) End();
+            }
+            foreach (Item i in _items) if (i != null && i.Shown) { if (i.FadeSpeed > 0 && !(i is Particles)) i.Fade = Mathf.Max(0, i.Fade - i.FadeSpeed * dt); i.Tick(dt, cam); }
+        }
+        void OnEnable() { if (!_child && _jobs.Count > 0) Restart(); }
+        void OnDisable() { if (!_child) Hide(); }
+        void LateUpdate() { if (_child) return; Camera c = Main.Instance.Rig.Camera; if (_clip && (c.transform.position - transform.position).sqrMagnitude > 4000f * 4000f) return; Step(Mathf.Min(0.1f, Time.deltaTime), c); }
+        void OnDestroy() { Cut(); foreach (Job j in _jobs) j.Free(); foreach (Item i in _items) { (i as Particles)?.Free(); (i as Ribbon)?.Free(); } }
+    }
+
+    /// The backdrop of the title window: ui.cpk uiWorld\zjm with its effect.
+    public sealed class TitleView : MonoBehaviour
+    {
+        public static TitleView Create()
+        {
+            const string cpk = "ui.cpk", dir = "uiWorld\\zjm\\"; byte[] b = GameData.Read(cpk, dir + "ZJM.bsp"); if (b == null) return null; var v = new GameObject("title").AddComponent<TitleView>();
+            try
+            {
+                Batch.Create(Batch.World(RenderWare.ReadWorld(b)), "world", v.transform, cpk, dir, Render.Kind.World, SceneLook.Default); foreach (string k in new[] { "water", "trans" }) { byte[] d = GameData.Read(cpk, $"{dir}ZJM_{k}.dff"); if (d != null) Batch.Create(Batch.Clump(RenderWare.ReadClump(d)), k, v.transform, cpk, dir, k == "water" ? Render.Kind.Water : Render.Kind.Layer, SceneLook.Default); }
+                EffectView.Create("ZJM", v.transform, Space.V(16, 209, -70), Quaternion.identity, 1.2f); Vector3 look = Space.V(10.133f, 420, -515.763f); Main.Instance.Rig.Fix(look + CameraRig.Offset(181, 353.5f, 1126), look); return v;
+            }
+            catch (Exception e) { Debug.LogWarning("title scene: " + e.Message); Destroy(v.gameObject); return null; }
+        }
+    }
+}

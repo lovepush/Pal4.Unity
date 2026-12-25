@@ -1,0 +1,31 @@
+# Unity
+/Library/
+/Temp/
+/Obj/
+/Logs/
+/UserSettings/
+/Build/
+/Builds/
+/MemoryCaptures/
+/*.csproj
+/*.sln
+/*.slnx
+.vs/
+.idea/
+.vscode/
+bin/
+obj/
+
+# built programs
+*.apk
+*.aab
+
+# never publish data of the original game, saves or local settings
+/PAL4/
+gamedata/
+*.cpk
+*.pal4data
+data_path.txt
+save*.json
+*.keystore
+*.jks

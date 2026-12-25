@@ -1,0 +1,1 @@
+{ "name": "Pal4.Editor", "references": [ "Pal4.Game", "Unity.RenderPipelines.Universal.Runtime", "Unity.RenderPipelines.Core.Runtime", "Unity.RenderPipelines.Universal.Editor" ], "includePlatforms": [ "Editor" ], "excludePlatforms": [], "autoReferenced": true }
