@@ -41,7 +41,7 @@ To build the game yourself, see [How to build](#how-to-build).
 
 | Game | Windows x64 | Android |
 | --- | :---: | :---: |
-| Sword and Fairy 4 | [Download v0.9.0](https://github.com/lovepush/Pal4.Unity/releases/download/v0.9.0/Pal4.Unity-v0.9.0-Windows-x64.zip) | Code and build entry exist; this version has not been built or tested on a device |
+| Sword and Fairy 4 | [Download v0.9.1](https://github.com/lovepush/Pal4.Unity/releases/download/v0.9.1/Pal4.Unity-v0.9.1-Windows-x64-IL2CPP.zip) | Code and build entry exist; this version has not been built or tested on a device |
 
 ## How to run the project
 Open the project with the Unity version specified in [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) (6000.7.0f1). The project uses Unity 6.7 / URP 17.7.
@@ -57,8 +57,10 @@ Once the project has been opened in Unity, it can also be built from the command
 
 ```sh
 Unity.exe -batchmode -quit -projectPath . -buildTarget Win64   -executeMethod Pal4Build.Windows -out <exe>
+Unity.exe -batchmode -quit -projectPath . -buildTarget Win64   -executeMethod Pal4Build.WindowsIl2Cpp -out <exe>
 Unity.exe -batchmode -quit -projectPath . -buildTarget Android -executeMethod Pal4Build.Android -out <apk>
 ```
+The IL2CPP build also needs the Unity module "Windows Build Support (IL2CPP)" and the C++ tools of Visual Studio.
 
 ### HD interface pack
 The HD interface is a separate mod pack, `Pal4.Unity.HD`. It is not part of the program or of this repository, because its pictures come from the original game and its fonts are commercial. Without it, the enhanced mode shows the original interface pictures and the game works as usual.
@@ -127,8 +129,9 @@ If you have ideas or suggestions, or have found a bug, please submit an issue. A
   - QQ group: 164489909
 
 ## Dependencies
-  - [Pal3.Unity](https://github.com/0x7c13/Pal3.Unity) (GPL-3.0): the movie decoder `Pal3.Bink` by Jiaqi (0x7c13) Liu; the set-up of the upscalers also follows it
+  - [Pal3.Unity](https://github.com/0x7c13/Pal3.Unity) (GPL-3.0): the movie decoder `Pal3.Bink` by Jiaqi (0x7c13) Liu; the startup pages and the set-up of the upscalers also follow it
   - [OpenPAL4](https://github.com/betesla/OpenPAL4) (C++, GPL-3.0-or-later): reference for file formats and some of the rules; the source files name their origin
+  - [LXGW WenKai](https://github.com/lxgw/LxgwWenKai) (OFL 1.1): the font of the startup pages, cut down to the common characters and renamed; its license is `Assets/Resources/Fonts/NoticeKai-OFL.txt`
   - Unity packages: [URP](https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@latest), [Input System](https://docs.unity3d.com/Packages/com.unity.inputsystem@latest), [uGUI](https://docs.unity3d.com/Packages/com.unity.ugui@latest)
 
 ## License

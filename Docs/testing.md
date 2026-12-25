@@ -16,5 +16,6 @@
   `-fixes Q01/Q01 [-things 1,2] [-left MN002,MN003] [-parts things,fights,saves]` = 爬藤、遗留的人物、进战斗的画面、R 键、战后免疫、导出存档；
   `-returns Q02/Q02 -parts arrive [-doors func1001,func1002]` = 过门和读档后镜头在人物身后；`-parts chest [-from Q02/N02]` = 开箱、拾取、离开再回来；`-parts dark -entry func2002 [-pace 10]` = 跳过（或高倍速放完）剧情后战斗画面正常；`-parts map` = 黑幕下打开大地图；`-parts aim` = 逐个敌人出手时的朝向；
   `-mends M02/1 [-parts sky,theft,purse,revive,crit,click,end]` = 天空、偷窃、失去金钱、复活的血条、暴击特效、点空白处攻击、战后结算；`-parts stunts [-stunts 5501,5502] [-garb 1] [-team 123]` = 特技放完身上不留特效；`-mends Q02/Q02 -parts music,wheel,walk,notes` = 音乐切换、滚轮、自动行走、提示框；`-tale … -listen 1` = 剧情结束后接回场景曲
+  `-notice 1`（或 `-notice pad`，用手柄按最后一下）= 启动时的两页说明：五种画面比例、翻页的按键、进入标题；其他测试都跳过这两页
 
 - 不提问直接导入数据包（Windows 上只剩这个命令行方式）：`-import <数据包>`；再加 `-installto <文件夹>` 则解到那里，只在这一次使用

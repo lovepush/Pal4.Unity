@@ -41,7 +41,7 @@
 
 | 游戏版本 | Windows x64 | Android |
 | --- | :---: | :---: |
-| 仙剑奇侠传四 | [v0.9.0 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v0.9.0/Pal4.Unity-v0.9.0-Windows-x64.zip) | 有代码和编译入口，当前版本没有编译和真机测试 |
+| 仙剑奇侠传四 | [v0.9.1 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v0.9.1/Pal4.Unity-v0.9.1-Windows-x64-IL2CPP.zip) | 有代码和编译入口，当前版本没有编译和真机测试 |
 
 ## 如何运行项目
 使用 [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) 指定的 Unity 版本（6000.7.0f1）打开项目。项目使用 Unity 6.7 / URP 17.7。
@@ -57,8 +57,10 @@
 
 ```sh
 Unity.exe -batchmode -quit -projectPath . -buildTarget Win64   -executeMethod Pal4Build.Windows -out <exe>
+Unity.exe -batchmode -quit -projectPath . -buildTarget Win64   -executeMethod Pal4Build.WindowsIl2Cpp -out <exe>
 Unity.exe -batchmode -quit -projectPath . -buildTarget Android -executeMethod Pal4Build.Android -out <apk>
 ```
+IL2CPP 版还需要 Unity 的 “Windows Build Support (IL2CPP)” 模块和 Visual Studio 的 C++ 工具。
 
 ### 高清界面插件包
 高清界面是单独的插件包 `Pal4.Unity.HD`，不在程序和本仓库里：里面的图片出自原版游戏，字体是商业字体，不能随源码发布。没有它时，增强版显示原版界面图片，不影响游戏。
@@ -127,8 +129,9 @@ Unity.exe -batchmode -quit -projectPath . -buildTarget Android -executeMethod Pa
   - Q群讨论：164489909
 
 ## 项目依赖
-  - [Pal3.Unity](https://github.com/0x7c13/Pal3.Unity)（GPL-3.0）：影片解码 `Pal3.Bink`，作者 Jiaqi (0x7c13) Liu；超分辨率等做法也参照它
+  - [Pal3.Unity](https://github.com/0x7c13/Pal3.Unity)（GPL-3.0）：影片解码 `Pal3.Bink`，作者 Jiaqi (0x7c13) Liu；启动页面、超分辨率等做法也参照它
   - [OpenPAL4](https://github.com/betesla/OpenPAL4)（C++，GPL-3.0-or-later）：文件格式和部分规则的参照，各源文件开头写明了出处
+  - [霞鹜文楷](https://github.com/lxgw/LxgwWenKai)（OFL 1.1）：启动页面的字体，只保留常用字并另起了名字，授权书在 `Assets/Resources/Fonts/NoticeKai-OFL.txt`
   - Unity 官方包：[URP](https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@latest)、[Input System](https://docs.unity3d.com/Packages/com.unity.inputsystem@latest)、[uGUI](https://docs.unity3d.com/Packages/com.unity.ugui@latest)
 
 ## 许可证

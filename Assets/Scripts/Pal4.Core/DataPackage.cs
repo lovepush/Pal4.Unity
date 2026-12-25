@@ -123,6 +123,13 @@ namespace Pal4.Core
         }
     }
 
+    /// Starts another program on Windows. The class Process does not work in a program that was turned into C++.
+    public static class Program
+    {
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "ShellExecuteW")] static extern IntPtr ShellExecute(IntPtr owner, string verb, string file, string words, string folder, int show);
+        public static bool Start(string file, string folder) => ShellExecute(IntPtr.Zero, "open", Path.GetFullPath(file), null, folder, 1).ToInt64() > 32;
+    }
+
     /// The file dialog of Windows. Called on Windows only.
     public static class FileDialog
     {

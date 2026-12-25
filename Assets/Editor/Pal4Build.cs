@@ -12,7 +12,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-/// Batch builds: -executeMethod Pal4Build.Windows|Android -out <path>
+/// Batch builds: -executeMethod Pal4Build.Windows|WindowsIl2Cpp|Android -out <path>
 public static class Pal4Build
 {
     const string ScenePath = "Assets/Main.unity";
@@ -20,7 +20,7 @@ public static class Pal4Build
     [MenuItem("PAL4/Prepare project")]
     public static void Prepare()
     {
-        PlayerSettings.companyName = "Pal4Unity"; PlayerSettings.productName = "Pal4Unity"; PlayerSettings.bundleVersion = "0.9.0"; PlayerSettings.colorSpace = ColorSpace.Gamma; PlayerSettings.runInBackground = true; PlayerSettings.defaultScreenWidth = 1280; PlayerSettings.defaultScreenHeight = 720; PlayerSettings.fullScreenMode = FullScreenMode.Windowed; PlayerSettings.resizableWindow = true; PlayerSettings.gcIncremental = true;
+        PlayerSettings.companyName = "Pal4Unity"; PlayerSettings.productName = "Pal4Unity"; PlayerSettings.bundleVersion = "0.9.1"; PlayerSettings.colorSpace = ColorSpace.Gamma; PlayerSettings.runInBackground = true; PlayerSettings.SplashScreen.show = false; /* the game opens with its own two pages */ PlayerSettings.defaultScreenWidth = 1280; PlayerSettings.defaultScreenHeight = 720; PlayerSettings.fullScreenMode = FullScreenMode.Windowed; PlayerSettings.resizableWindow = true; PlayerSettings.gcIncremental = true;
         var ps = new SerializedObject(Unsupported.GetSerializedAssetInterfaceSingleton("PlayerSettings")); SerializedProperty input = ps.FindProperty("activeInputHandler"); if (input != null && input.intValue != 1) { input.intValue = 1; ps.ApplyModifiedPropertiesWithoutUndo(); }
         Directory.CreateDirectory("Assets/Settings"); const string rp = "Assets/Settings/Pal4 URP.asset", rr = "Assets/Settings/Pal4 Renderer.asset"; var asset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(rp);
         if (asset == null) { var data = ScriptableObject.CreateInstance<UniversalRendererData>(); AssetDatabase.CreateAsset(data, rr); asset = UniversalRenderPipelineAsset.Create(data); asset.supportsHDR = false; asset.msaaSampleCount = 4; asset.shadowDistance = 0; AssetDatabase.CreateAsset(asset, rp); }
@@ -49,6 +49,12 @@ public static class Pal4Build
         Feature<MetricsFeature>("Metrics"); Feature<SoftFeature>("Soft"); AssetDatabase.SaveAssets(); var r = new SerializedObject(renderer); SerializedProperty map = r.FindProperty("m_RendererFeatureMap"); map.arraySize = renderer.rendererFeatures.Count; for (int i = 0; i < map.arraySize; i++) { AssetDatabase.TryGetGUIDAndLocalFileIdentifier(renderer.rendererFeatures[i], out string _, out long id); map.GetArrayElementAtIndex(i).longValue = id; } r.ApplyModifiedPropertiesWithoutUndo(); renderer.SetDirty(); EditorUtility.SetDirty(renderer);
     }
     public static void Windows() { Prepare(); PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.Mono2x); Build(BuildTarget.StandaloneWindows64, Out("Build/Win/Pal4Unity.exe")); }
+    /// The same program turned into C++: needs the module "Windows Build Support (IL2CPP)" and the C++ tools of Visual Studio.
+    public static void WindowsIl2Cpp()
+    {
+        Prepare(); NamedBuildTarget t = NamedBuildTarget.Standalone; ScriptingImplementation was = PlayerSettings.GetScriptingBackend(t); ManagedStrippingLevel cut = PlayerSettings.GetManagedStrippingLevel(t); PlayerSettings.SetScriptingBackend(t, ScriptingImplementation.IL2CPP); PlayerSettings.SetManagedStrippingLevel(t, ManagedStrippingLevel.Low);
+        try { Build(BuildTarget.StandaloneWindows64, Out("Build/WinIl2Cpp/Pal4Unity.exe")); } finally { PlayerSettings.SetScriptingBackend(t, was); PlayerSettings.SetManagedStrippingLevel(t, cut); AssetDatabase.SaveAssets(); }
+    }
     public static void Android()
     {
         Prepare(); NamedBuildTarget t = NamedBuildTarget.Android; PlayerSettings.SetApplicationIdentifier(t, "com.pal4unity.game"); PlayerSettings.SetScriptingBackend(t, ScriptingImplementation.IL2CPP); PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64; PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26; PlayerSettings.Android.bundleVersionCode = 4; PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
