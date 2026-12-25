@@ -14,8 +14,8 @@
   <a style="text-decoration:none">
     <img src="https://img.shields.io/badge/unity-6-blue?style=flat-square" alt="Unity Version" />
   </a>
-  <a style="text-decoration:none">
-    <img src="https://img.shields.io/badge/alpha-v0.9.0-yellow?style=flat-square" alt="Version" />
+  <a style="text-decoration:none" href="https://github.com/lovepush/Pal4.Unity/releases">
+    <img src="https://img.shields.io/github/v/release/lovepush/Pal4.Unity.svg?label=alpha&style=flat-square&color=yellow" alt="Releases" />
   </a>
   <a style="text-decoration:none">
     <img src="https://img.shields.io/badge/platform-Win%20%7C%20Android-orange?style=flat-square" alt="Platform" />
@@ -35,11 +35,13 @@ Note: This is a fan project and is not affiliated with the rights holders of The
 
 ## Release Status
 
-There is no download yet. You need to build the game with Unity, see [How to build](#how-to-build).
+Click the version to download the ZIP, unpack it, run `Pal4Unity.exe` and select your own game folder on the first start. [Release history](https://github.com/lovepush/Pal4.Unity/releases)
+
+To build the game yourself, see [How to build](#how-to-build).
 
 | Game | Windows x64 | Android |
 | --- | :---: | :---: |
-| Sword and Fairy 4 | v0.9.0, in development, builds and runs | Code and build entry exist; this version has not been built or tested on a device |
+| Sword and Fairy 4 | [Download v0.9.0](https://github.com/lovepush/Pal4.Unity/releases/download/v0.9.0/Pal4.Unity-v0.9.0-Windows-x64.zip) | Code and build entry exist; this version has not been built or tested on a device |
 
 ## How to run the project
 Open the project with the Unity version specified in [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) (6000.7.0f1). The project uses Unity 6.7 / URP 17.7.

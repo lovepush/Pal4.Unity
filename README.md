@@ -14,8 +14,8 @@
   <a style="text-decoration:none">
     <img src="https://img.shields.io/badge/unity-6-blue?style=flat-square" alt="Unity Version" />
   </a>
-  <a style="text-decoration:none">
-    <img src="https://img.shields.io/badge/alpha-v0.9.0-yellow?style=flat-square" alt="Version" />
+  <a style="text-decoration:none" href="https://github.com/lovepush/Pal4.Unity/releases">
+    <img src="https://img.shields.io/github/v/release/lovepush/Pal4.Unity.svg?label=alpha&style=flat-square&color=yellow" alt="Releases" />
   </a>
   <a style="text-decoration:none">
     <img src="https://img.shields.io/badge/platform-Win%20%7C%20Android-orange?style=flat-square" alt="Platform" />
@@ -35,11 +35,13 @@
 
 ## Release Status
 
-目前还没有发布可以直接下载的程序包，需要自己用 Unity 编译，方法见[如何编译](#如何编译)。
+点击版本号下载 ZIP 包，解压后运行 `Pal4Unity.exe`，第一次启动时选择自己的仙剑四游戏目录即可。[发布记录](https://github.com/lovepush/Pal4.Unity/releases)
+
+想自己编译的话，方法见[如何编译](#如何编译)。
 
 | 游戏版本 | Windows x64 | Android |
 | --- | :---: | :---: |
-| 仙剑奇侠传四 | v0.9.0 开发中，可编译运行 | 有代码和编译入口，当前版本没有编译和真机测试 |
+| 仙剑奇侠传四 | [v0.9.0 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v0.9.0/Pal4.Unity-v0.9.0-Windows-x64.zip) | 有代码和编译入口，当前版本没有编译和真机测试 |
 
 ## 如何运行项目
 使用 [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) 指定的 Unity 版本（6000.7.0f1）打开项目。项目使用 Unity 6.7 / URP 17.7。
