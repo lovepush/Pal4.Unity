@@ -1,0 +1,13 @@
+{
+  "twigs": [
+    {"texture": "s02", "area": [0, 0, 1, 1]},
+    {"texture": "s02_1", "area": [0, 0, 1, 1]},
+    {"texture": "s02_2", "area": [0, 0, 1, 1]},
+    {"texture": "t01", "area": [0.42, 0, 1, 1]},
+    {"texture": "t_h3", "area": [0.33, 0, 1, 1]},
+    {"texture": "t_h4", "area": [0.33, 0, 1, 1]},
+    {"texture": "t_h5", "area": [0.33, 0, 1, 1]},
+    {"texture": "t_h6", "area": [0.33, 0, 1, 1]}
+  ],
+  "whole": ["t_01"]
+}

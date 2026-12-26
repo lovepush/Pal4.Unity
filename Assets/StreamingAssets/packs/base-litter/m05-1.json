@@ -1,0 +1,4 @@
+{
+  "ground": ["B-dl_01", "B-dl_02", "B-dl_02X", "B-dl_03", "B-dl_04", "B-dl_05", "B-dl_06", "B-dl_07", "B-dl_08", "B-st_01_1", "B-st_01_1_L01", "B-st_01_2", "B-st_01_3", "N-dl_01", "N-dl_02", "N-dl_03", "N-dl_04", "N-dl_05", "N-dm_01", "N-dm_02", "N-dm_03", "S-dl_01", "S-dl_02", "S-dl_03", "S-dm_01", "S-dm_02", "S-dm_03", "S-dm_04", "S-dm_05", "S-dm_07", "S-dm_x1", "s01_013", "s01_02", "shixiang03"],
+  "trees": ["Pian", "s_sg"]
+}

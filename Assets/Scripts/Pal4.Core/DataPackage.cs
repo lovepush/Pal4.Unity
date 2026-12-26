@@ -72,7 +72,7 @@ namespace Pal4.Core
         }
         static bool Listable(string p) => p.StartsWith("gamedata/", StringComparison.OrdinalIgnoreCase) || Picture(p);
         /* the sharper interface, under its name and under the one it had before */ static bool Picture(string p) => p.StartsWith("mods/Pal4.Unity.HD/", StringComparison.OrdinalIgnoreCase) || p.StartsWith("mods/openpal4/", StringComparison.OrdinalIgnoreCase);
-        static bool Safe(string p)
+        internal static bool Safe(string p)
         {
             if (p.Length > 200) return false; foreach (string part in p.Split('/')) { if (part.Length == 0 || part == "." || part == ".." || part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal)) return false; foreach (char c in part) if (c < 32 || c == 0xfffd || "<>:\"|?*".IndexOf(c) >= 0) return false; string stem = part.Split('.')[0].ToUpperInvariant(); if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal)) && char.IsDigit(stem[3])) return false; } return true;
         }

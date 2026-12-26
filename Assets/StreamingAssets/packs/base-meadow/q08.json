@@ -1,0 +1,5 @@
+{
+  "grass": 1,
+  "flowers": 1.4,
+  "skip": ["jiashan*", "shanbi*", "zhuzi*", "shuye*", "s_sg*"]
+}

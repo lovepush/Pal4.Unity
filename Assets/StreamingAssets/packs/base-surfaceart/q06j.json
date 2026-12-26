@@ -1,0 +1,5 @@
+{
+  "turf": ["zwdm_03", "zwdm_03_01b", "zwdm_03_02", "zwdm_03_03", "zwdm_03_03c", "zwdm_03b"],
+  "cliff": ["zwdm_03_01c", "zwst01"],
+  "stone": ["zwdm_01", "zwdm_01_1", "zwdm_03_01"]
+}

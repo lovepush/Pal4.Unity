@@ -1,0 +1,7 @@
+{
+  "strength": 1,
+  "direction": 35,
+  "plants": [
+    { "texture": "t03_1", "kind": "vine", "root": "top", "sway": 0.6 }
+  ]
+}

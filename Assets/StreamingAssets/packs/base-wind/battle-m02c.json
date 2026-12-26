@@ -1,0 +1,11 @@
+{
+  "strength": 1,
+  "direction": 35,
+  "plants": [
+    { "texture": "cao02", "kind": "grass", "root": "bottom", "area": [0, 0.62, 1, 1] },
+    { "texture": "cao02", "kind": "grass", "area": [0, 0, 0.62, 0.62] },
+    { "texture": "s_cs", "kind": "leaf", "root": "bottom", "area": [0.41, 0, 1, 1] },
+    { "texture": "s_sgyx", "kind": "leaf", "area": [0.42, 0, 1, 1] },
+    { "texture": "shu_2", "kind": "leaf", "root": "bottom", "area": [0.41, 0, 1, 1] }
+  ]
+}

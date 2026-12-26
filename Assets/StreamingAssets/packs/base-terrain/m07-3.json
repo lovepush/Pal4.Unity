@@ -1,0 +1,5 @@
+{
+  "stone": ["diban1", "diban10", "diban11", "diban12", "diban13", "diban14", "diban16", "diban17", "diban18", "diban19", "diban2", "diban20", "diban21", "diban22", "diban23", "diban26", "diban27", "diban28", "diban29", "diban3", "diban5", "diban6", "diban7", "diban8", "diban9", "diban_ma1"],
+  "roof": ["wudingbailian"],
+  "building": ["bihua", "cemian1", "hu", "men", "men2", "neiqiang", "qiang1", "qiang10", "qiang11", "qiang12", "qiang13", "qiang14", "qiang15", "qiang16", "qiang17", "qiang18", "qiang2", "qiang3", "qiang4", "qiang5", "qiang6", "qiang7", "qiang8", "qiang9", "xiepo"]
+}

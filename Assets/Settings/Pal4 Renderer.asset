@@ -45,6 +45,19 @@ MonoBehaviour:
       offset: {x: 0, y: 0, z: 0, w: 0}
       cameraFieldOfView: 60
     depthInputAttachment: 0
+--- !u!114 &-8773539500512109269
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8ed309dc2c34c3a41ac9010d30869cc0, type: 3}
+  m_Name: Clouds
+  m_EditorClassIdentifier: Pal4.Game::Pal4.Game.CloudFeature
+  m_Active: 1
 --- !u!114 &-3053080323087577826
 MonoBehaviour:
   m_ObjectHideFlags: 1
@@ -86,7 +99,9 @@ MonoBehaviour:
   - {fileID: 8899554262825160659}
   - {fileID: -3053080323087577826}
   - {fileID: -8950529504017978557}
-  m_RendererFeatureMap: d3cf013f7391817b1e4da13f9f47a1d543eb5a89d654c983l
+  - {fileID: 4781974995048848210}
+  - {fileID: -8773539500512109269}
+  m_RendererFeatureMap: d3cf013f7391817b1e4da13f9f47a1d543eb5a89d654c98352dbaf08ecfc5c422b1d1ef94e203e86l
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
   m_AssetVersion: 3
   m_PrepassLayerMask:
@@ -117,6 +132,19 @@ MonoBehaviour:
   m_AccurateGbufferNormals: 0
   m_IntermediateTextureMode: 0
   m_TileOnlyMode: 0
+--- !u!114 &4781974995048848210
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9aa1616948194f1439ae85cbe95490b1, type: 3}
+  m_Name: Lens
+  m_EditorClassIdentifier: Pal4.Game::Pal4.Game.LensFeature
+  m_Active: 1
 --- !u!114 &8899554262825160659
 MonoBehaviour:
   m_ObjectHideFlags: 1

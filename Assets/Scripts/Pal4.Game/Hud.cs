@@ -14,13 +14,14 @@ namespace Pal4.Game
     [DefaultExecutionOrder(500)] public sealed class Hud : MonoBehaviour
     {
         sealed class Sheet { public int Scale; public Vec3 Max, Min; public Texture2D Picture; public Color32[] Full, Shown; public string Key; }
-        Main _g; RectTransform _layer, _corner, _map, _icons, _actor; LayoutView _v; readonly List<Sheet> _sheets = new List<Sheet>(); int _level, _now = -1; bool _fog; Vector2 _seen = new Vector2(-999, -999); float _next; string _seconds = ""; RectTransform _right; LayoutView _p; int _face = -1, _gait = -1, _skill = -1; public bool Head => _p != null; public int Pinned { get; private set; } public int Sheets => _sheets.Count; public bool MapShown => _v != null && _corner.gameObject.activeSelf && _now >= 0 && Wanted;
-        bool Mapped { get { foreach (Sheet s in _sheets) if (s.Picture != null) return true; return false; } } static bool Wanted { get => PlayerPrefs.GetInt(Options.Root + "map", 1) != 0; set { PlayerPrefs.SetInt(Options.Root + "map", value ? 1 : 0); PlayerPrefs.Save(); } }
+        Main _g; RectTransform _layer, _corner, _map, _icons, _actor; LayoutView _v; readonly List<Sheet> _sheets = new List<Sheet>(); int _level, _now = -1; bool _fog; Vector2 _seen = new Vector2(-999, -999); float _next; string _seconds = ""; RectTransform _right; LayoutView _p; int _face = -1, _gait = -1, _skill = -1, _hpRing = -1, _rageRing = -1; int _lastCx = int.MinValue, _lastCy = int.MinValue; float _lastDots = -1, _lastYaw = float.NaN, _lastOpen = -1; public bool Head => _p != null; public int Pinned { get; private set; } public int Sheets => _sheets.Count; public bool MapShown => _v != null && _corner.gameObject.activeSelf && _now >= 0 && Wanted;
+        bool Mapped { get { foreach (Sheet s in _sheets) if (s.Picture != null) return true; return false; } } static int _wanted = -1; public static void ClearCache() => _wanted = -1; static bool Wanted { get { if (_wanted < 0) _wanted = PlayerPrefs.GetInt(Options.Root + "map", 1) != 0 ? 1 : 0; return _wanted != 0; } set { _wanted = value ? 1 : 0; PlayerPrefs.SetInt(Options.Root + "map", _wanted); PlayerPrefs.Save(); } }
         public void Look() => _next = 0; // the map is drawn anew
-        public static Hud Create(Main g) { var h = g.gameObject.AddComponent<Hud>(); h._g = g; h._layer = g.Ui.Layer("hud", out _); h._layer.SetSiblingIndex(2); h._corner = Ui.Box("corner", h._layer); Ui.Place(h._corner, 0, 0, 800, 600); h._right = Ui.Box("right", h._layer); h._right.anchorMin = h._right.anchorMax = h._right.pivot = Vector2.one; h._right.anchoredPosition = Vector2.zero; h._right.sizeDelta = new Vector2(800, 600); if (Application.isMobilePlatform) h._right.localScale = Vector3.one * 1.25f; h.Portrait();  return h; }
+        public static Hud Create(Main g) { var h = g.gameObject.AddComponent<Hud>(); h._g = g; h._layer = g.Ui.Layer("hud", out _); h._layer.SetSiblingIndex(2); h._corner = Ui.Box("corner", h._layer); Ui.Place(h._corner, 0, 0, 800, 600); h._corner.gameObject.AddComponent<Canvas>(); h._corner.gameObject.AddComponent<GraphicRaycaster>(); h._right = Ui.Box("right", h._layer); h._right.anchorMin = h._right.anchorMax = h._right.pivot = Vector2.one; h._right.anchoredPosition = Vector2.zero; h._right.sizeDelta = new Vector2(800, 600); if (Fingers.Phone) h._right.localScale = Vector3.one * 1.25f; h._right.gameObject.AddComponent<Canvas>(); h._right.gameObject.AddComponent<GraphicRaycaster>(); h.Portrait();  return h; }
 
         // ---- map: MiniMap.df gives for every floor a scale and the space it covers
-        public void Clear() { foreach (Sheet s in _sheets) if (s.Picture != null) Destroy(s.Picture); _sheets.Clear(); _now = -1; _level = -1; if (_map != null) _map.gameObject.SetActive(false); Weather(-1); }
+        readonly Dictionary<SceneObjectView, int> _pinKinds = new Dictionary<SceneObjectView, int>();
+        public void Clear() { foreach (Sheet s in _sheets) if (s.Picture != null) Destroy(s.Picture); _sheets.Clear(); _pinKinds.Clear(); _now = -1; _level = -1; _lastCx = int.MinValue; _lastYaw = float.NaN; _lastOpen = -1; if (_map != null) _map.gameObject.SetActive(false); Weather(-1); }
         public void Enter(string world, string scene, string variant)
         {
             Clear(); _open = Wanted ? 1 : 0; if (_v == null) Build(); if (_v == null) return; int type = 0; foreach (CombatTables.Row r in _g.Party.Tables.All("Scene")) if (r.S("SCENE").Equals(world, StringComparison.OrdinalIgnoreCase) && r.S("SECTION").Equals(variant, StringComparison.OrdinalIgnoreCase)) type = r.I("TYPE"); _fog = type != 0 && type != 1; _v.Write("StaticScene", _g.State.Place, new Color(1, 0.96f, 0.82f)); if (type == 1) return;
@@ -36,7 +37,7 @@ namespace Pal4.Game
         static void Solid(Texture2D t) { Color32[] c = t.GetPixels32(); foreach (Color32 x in c) if (x.a != 0) return; for (int i = 0; i < c.Length; i++) c[i].a = (byte)(c[i].r + c[i].g + c[i].b == 0 ? 0 : 255); t.SetPixels32(c); t.Apply(false); }
         public void Level(int i) { _level = i; _seen = new Vector2(-999, -999); }
         /// The leader's head with the rings of strength and rage, help and the way of walking.
-        void Portrait() { _p = LayoutView.Open(_g.Ui, _right, "portrait"); if (_p == null) return; _p.On("ImgJumpHint", false); _p.On("StaticTimer", false); _p.Click("BtnSystem", () => _g.PauseMenu()); _p.Click("BtnHelp", () => _g.Help(1)); _p.Click("BtnRun", _g.NextGait); }
+        void Portrait() { _p = LayoutView.Open(_g.Ui, _right, "portrait"); if (_p == null) return; _p.On("ImgJumpHint", false); _p.On("StaticTimer", false); _p.Click("BtnSystem", () => _g.PauseMenu()); _p.Click("BtnHelp", () => _g.Help(1)); _p.Click("BtnRun", _g.NextGait); if (Fingers.Phone) foreach (string n in new[] { "BtnRun", "BtnHelp" }) if (_p.Buttons.TryGetValue(n, out Button b)) b.GetComponent<UnityEngine.UI.Image>().raycastPadding = Vector4.one * -9; }
         static readonly string[] Heads = { "touxianganniu1", "touxianganniua1", "touxianganniuc1", "touxianganniud1" }, Hot = { "touxianganniu2", "touxianganniub2", "touxianganniuc2", "touxianganniud2" }, Down = { "touxianganniu3", "touxianganniub3", "touxianganniuc3", "touxianganniud3" }, Gaits = { "zou", "pao", "kuaipao" };
         static Sprite Own(string n) => Atlas.Get("zhujiemian0", n);
         void Face()
@@ -45,7 +46,8 @@ namespace Pal4.Game
             {
                 bool second = who < 3 && _g.State.Get("garb/" + who, 0) != 0; int k = who * 2 + (second ? 1 : 0); if (k != _face) { _face = k; Sprite S(string n) { Sprite q = second ? Own(n + "_2") : null; return q != null ? q : Own(n); } _p.Art("BtnSystem", S(Heads[who]), S(Hot[who]), S(Down[who])); }
                 if (_gait != _g.Gait) { _gait = _g.Gait; string n = Gaits[_gait]; _p.Art("BtnRun", Own(n), Own(n + "2"), Own(n + "3")); }
-                _p.Image("ImgHpMask", Own("hp" + Mathf.Clamp((int)(10f * _g.Party.Hp(who) / _g.Party.MaxHp(who)), 0, 9))); _p.Image("ImgRageMask", Own("mp" + Mathf.Clamp(_g.Party.Rage(who) / 10, 0, 9)));
+                int hpRing = Mathf.Clamp((int)(10f * _g.Party.Hp(who) / _g.Party.MaxHp(who)), 0, 9); if (hpRing != _hpRing) { _hpRing = hpRing; _p.Image("ImgHpMask", Own("hp" + hpRing)); }
+                int rageRing = Mathf.Clamp(_g.Party.Rage(who) / 10, 0, 9); if (rageRing != _rageRing) { _rageRing = rageRing; _p.Image("ImgRageMask", Own("mp" + rageRing)); }
             }
             if (_v != null && _skill != who) { _skill = who; string n = "dituanniuxiangzi" + Skills[who]; _v.Art("BtnSkill", Own(n), Own(n + "_2"), Own(n)); }
         }
@@ -53,7 +55,7 @@ namespace Pal4.Game
         void Build()
         {
             _v = LayoutView.Open(_g.Ui, _corner, "minimap"); if (_v == null) return; RectTransform frame = _v.At("ImgMinimap"); if (frame == null) return; Turn(); _sheet = Ui.Box("sheet", frame.parent); Ui.Place(_sheet, 0, MapTop, 178, 178); _sheet.SetAsFirstSibling(); _sheet.gameObject.AddComponent<RectMask2D>(); frame.SetParent(_sheet, false); Ui.Place(frame, 0, 0, 176, 176); RectTransform clip = Ui.Box("clip", frame); Ui.Place(clip, 2, 2, Side, Side); clip.SetAsFirstSibling(); /* the frame lies on top of it */ clip.gameObject.AddComponent<RectMask2D>(); UnityEngine.UI.Image dark = _g.Ui.Picture(clip, null, 0, 0, Side, Side); dark.color = Color.black; _map = Ui.Box("map", clip); _map.gameObject.AddComponent<RawImage>().raycastTarget = false; _icons = Ui.Box("icons", _map); Ui.Place(_icons, 0, 0, 10, 10); _pins.Clear();
-            Sprite head = Atlas.File("minimapIcon\\actor.png"); Vector2 size = head != null ? Atlas.Size(head) : new Vector2(16, 16); _actor = _g.Ui.Picture(_map, head, 0, 0, size.x, size.y).rectTransform; _actor.pivot = new Vector2(0.5f, 0.5f); _v.Click("BtnMinimap", Toggle); _v.Click("BtnMarker", () => _g.Skills.Mark()); _v.Click("BtnSkill", () => _g.Skills.Use()); _v.On("dituanniudi1", Application.isMobilePlatform); /* as in OpenPAL4 there is only the bar with the name and the map; the skill and the signs have keys, and a telephone has none */
+            Sprite head = Atlas.File("minimapIcon\\actor.png"); Vector2 size = head != null ? Atlas.Size(head) : new Vector2(16, 16); _actor = _g.Ui.Picture(_map, head, 0, 0, size.x, size.y).rectTransform; _actor.pivot = new Vector2(0.5f, 0.5f); _v.Click("BtnMinimap", Toggle); _v.Click("BtnMarker", () => _g.Skills.Mark()); _v.Click("BtnSkill", () => _g.Skills.Use()); _v.On("dituanniudi1", false); /* as in OpenPAL4 there is only the bar with the name and the map; the skill and the signs have keys, and fingers have larger buttons */ if (Fingers.Phone && _v.Buttons.TryGetValue("BtnMinimap", out Button map)) map.GetComponent<UnityEngine.UI.Image>().raycastPadding = Vector4.one * -14;
         }
         /// The original has the bar under the map in the lower corner of its own window; here it hangs at the top as in OpenPAL4, and the map comes down from under it. The ornament is turned over, the compass and the letters are not.
         const float MapTop = 27;
@@ -72,11 +74,11 @@ namespace Pal4.Game
                 RectTransform r = _v.At(holder); if (r == null || s == null) return; Rect q = s.rect; var cut = Sprite.Create(s.texture, new Rect(q.x + part.x * q.width, q.y + part.y * q.height, part.width * q.width, part.height * q.height), new Vector2(0.5f, 0.5f), s.pixelsPerUnit, 0, SpriteMeshType.FullRect); UnityEngine.UI.Image i = _g.Ui.Picture(r, cut, x, y, w, h); i.name = "turned"; RectTransform t = i.rectTransform; t.pivot = new Vector2(0.5f, 0.5f); t.anchoredPosition = new Vector2(x + w / 2, -y - h / 2); t.localScale = new Vector3(1, -1, 1); t.SetAsFirstSibling();
             }
             foreach (string n in new[] { "zuoxia1", "dituanniudi1" }) { RectTransform r = _v.At(n); if (r != null) foreach (Transform t in r) if (t.name == "image") t.gameObject.SetActive(false); }
-            Sprite plate = Own("dikuang"); Over("zuoxia1", plate, 0, 0, 229, 50, new Rect(0, 0, 1, 50 / 59f)); /* the first rows hold a part of the letter of the compass; the end beside it is free of it */ Over("zuoxia1", plate, 0, 50, 32, 9, new Rect(0, 50 / 59f, 32 / 229f, 9 / 59f)); Over("dituanniudi1", Own("zuoxiaxinanniu"), 0, 0, 114, 40, new Rect(0, 0, 1, 1));
+            Sprite plate = Atlas.Hanging(); RectTransform bar = _v.At("zuoxia1"); if (plate != null && bar != null) { UnityEngine.UI.Image i = _g.Ui.Picture(bar, plate, 0, 0, 229, 59); i.name = "turned"; i.transform.SetAsFirstSibling(); } else Over("zuoxia1", Own("dikuang"), 0, 0, 229, 50, new Rect(0, 0, 1, 50 / 59f)); Over("dituanniudi1", Own("zuoxiaxinanniu"), 0, 0, 114, 40, new Rect(0, 0, 1, 1));
         }
-        void Toggle() { Wanted = !Wanted; _g.Sound.Effect("WA22", 1); }
+        internal void Toggle() { Wanted = !Wanted; _g.Sound.Effect("WA22", 1); }
         /// Puts map and head up again with other pictures.
-        public void Redress() { if (_v != null) { Destroy(_v.gameObject); Build(); _now = -1; if (_v != null) { _v.Write("StaticScene", _g.State.Place, new Color(1, 0.96f, 0.82f)); if (_map != null) _map.gameObject.SetActive(false); } } if (_p != null) { Destroy(_p.gameObject); Portrait(); } _face = _gait = _skill = -1; _next = 0; _seconds = ""; }
+        public void Redress() { if (_v != null) { Destroy(_v.gameObject); Build(); _now = -1; if (_v != null) { _v.Write("StaticScene", _g.State.Place, new Color(1, 0.96f, 0.82f)); if (_map != null) _map.gameObject.SetActive(false); } } if (_p != null) { Destroy(_p.gameObject); Portrait(); } _face = _gait = _skill = _hpRing = _rageRing = -1; _lastCx = int.MinValue; _lastYaw = float.NaN; _lastOpen = -1; _next = 0; _seconds = ""; }
         int Floor(Vec3 p) { if (_level >= 0 && _level < _sheets.Count) return _level; int best = -1; float near = float.MaxValue; for (int i = 0; i < _sheets.Count; i++) { Sheet s = _sheets[i]; if (s.Picture == null) continue; float lo = Mathf.Min(s.Min.Y, s.Max.Y), hi = Mathf.Max(s.Min.Y, s.Max.Y), d = p.Y < lo ? lo - p.Y : p.Y > hi ? p.Y - hi : 0; if (d < near) { near = d; best = i; } } return best; }
         static Vector2 Grid(Sheet s, Vec3 p) => new Vector2((p.X - s.Min.X) / s.Scale, (p.Z - s.Min.Z) / s.Scale);
         /// How much of the map lies on walkable ground: 1 when scale and origin are read correctly.
@@ -92,16 +94,39 @@ namespace Pal4.Game
         static int Pin(XmlNode n) { foreach (var a in n.Attributes) if (a.Key.EndsWith("object-marker", StringComparison.OrdinalIgnoreCase)) { int v = (int)n.Float(a.Key); if (v != 0) return v; } foreach (XmlNode c in n.Children) { int v = Pin(c); if (v != 0) return v; } return 0; }
         /// For tests: the place on the small map and where the tip of the arrow points, both with y downwards.
         public Vector2 MapAt; public Vector2 Points { get { Vector3 v = _actor.localRotation * Vector3.down; return new Vector2(v.x, -v.y); } }
-        void LateUpdate() { Follow(); Film(); }
+        Vector4 _inset; void LateUpdate() { Vector4 i = Ui.Inset; if (i != _inset) { _inset = i; _corner.anchoredPosition = new Vector2(i.x, -i.w); _right.anchoredPosition = new Vector2(-i.z, -i.w); } Follow(); Film(); }
         void Follow()
         {
             _g.Ui.PlaceAside = _g.Windows.Count > 0 || _g.Battle != null; bool free = _g.InGame && !_g.Loading && _g.Battle == null && _g.Windows.Count == 0 && _g.Scene != null && _g.Player != null && !_g.Locked && !_g.Scripts.Busy && _g.Movie.Finished; bool here = free && Mapped; /* rooms have no map, and then nothing is in the corner */ if (_corner.gameObject.activeSelf != here) _corner.gameObject.SetActive(here); bool right = free || _seconds.Length > 0 && _g.Battle == null; if (_right.gameObject.activeSelf != right) _right.gameObject.SetActive(right); if (_p != null && _p.gameObject.activeSelf != free) _p.gameObject.SetActive(free); if (free) Face(); if (_v != null && _v.gameObject.activeSelf != here) _v.gameObject.SetActive(here); Count(); Sky(); if (!here || _map == null) return; if (_g.Input.Map) Toggle();
-            Vec3 p = Space.Back(_g.Player.transform.position); int n = Floor(p); bool on = n >= 0 && _sheets[n].Picture != null; _open = !on ? 0 : Mathf.MoveTowards(_open, Wanted ? 1 : 0, Time.unscaledDeltaTime / 0.25f); on &= _open > 0; float down = 1 - (1 - _open) * (1 - _open); _v.On("ImgMinimap", on); RectTransform sheet = _v.At("ImgMinimap"); if (sheet != null) sheet.anchoredPosition = new Vector2(0, (1 - down) * 176); if (!on) { _now = n; return; } Sheet s = _sheets[n]; Vector2 at = Grid(s, p); if (n != _now) { _now = n; _map.gameObject.SetActive(true); _map.GetComponent<RawImage>().texture = s.Picture; _next = 0; _seen = new Vector2(-999, -999); }
-            float dots = Dots; int side = Across, cx = (int)at.x, cy = (int)at.y, left = cx - side / 2, top = cy - side / 2; Vector2 corner = new Vector2(2, MapTop + 2) * dots, whole = new Vector2(Mathf.Round(corner.x), Mathf.Round(corner.y)) - corner; /* on whole dots of the screen */ Ui.Place(_map, (whole.x - left) / dots, (whole.y - top) / dots, s.Picture.width, s.Picture.height); _map.localScale = new Vector3(1 / dots, 1 / dots, 1); Vector3 f = _g.Player.transform.forward; _actor.anchoredPosition = new Vector2(cx, -cy); _actor.SetAsLastSibling();
-            foreach (var i in _pins) if (i.image != null) { Vector2 z = i.image.rectTransform.sizeDelta; i.image.color = new Color(1, 1, 1, Faint(i.x - left, i.y - top, (int)z.x, (int)z.y, side)); } _actor.localRotation = Quaternion.Euler(0, 0, Mathf.Atan2(f.x, -f.z) * Mathf.Rad2Deg + 180); MapAt = at; /* the picture of the arrow points down */
-            if (_fog && (at - _seen).magnitude > 4) { _seen = at; Uncover(s, at); s.Picture.SetPixels32(s.Shown); s.Picture.Apply(false); int x = (int)at.x / Cell, y = (int)at.y / Cell; if (x >= 0 && y >= 0) { string k = s.Key + y + "/" + x / 32; int bits = _g.State.Get(k, 0) | 1 << x % 32; _g.State.Set(k, bits); } }
-            if (Time.unscaledTime < _next) return; _next = Time.unscaledTime + 0.7f; for (int i = _icons.childCount - 1; i >= 0; i--) Destroy(_icons.GetChild(i).gameObject); _pins.Clear(); Pinned = 0;
-            foreach (SceneObjectView o in _g.Scene.Objects) { if (!o.Visible || o.Uses == 0) continue; int pin = Pin(o.Data.Config); if (pin < 1 || pin >= Pins.Length) continue; bool sought = pin == 1 || pin == 4; if (sought && (!o.Research || !_g.Skills.Seeks(pin == 1 ? 3 : 1))) continue; Vec3 q = Space.Back(o.Position); if (_sheets.Count > 1 && Floor(q) != n) continue; Vector2 g = Grid(s, q); if (sought) Pinned++; Sprite icon = Atlas.File("minimapIcon\\" + Pins[pin]); if (icon == null) continue; Vector2 z = Atlas.Size(icon); int w = (int)z.x, h = (int)z.y, x = (int)g.x - w / 2, y = (int)g.y - h / 2; UnityEngine.UI.Image made = _g.Ui.Picture(_icons, icon, x, y, w, h); made.color = new Color(1, 1, 1, Faint(x - left, y - top, w, h, side)); _pins.Add((made, x, y)); }
+            Vec3 p = Space.Back(_g.Player.transform.position); int n = Floor(p); bool on = n >= 0 && _sheets[n].Picture != null; _open = !on ? 0 : Mathf.MoveTowards(_open, Wanted ? 1 : 0, Time.unscaledDeltaTime / 0.25f); on &= _open > 0; _v.On("ImgMinimap", on);
+            if (_open != _lastOpen) { _lastOpen = _open; float down = 1 - (1 - _open) * (1 - _open); RectTransform sheet = _v.At("ImgMinimap"); if (sheet != null) sheet.anchoredPosition = new Vector2(0, (1 - down) * 176); }
+            /* closed: the picture is put up again when it opens. Without that a map that was closed on entering a place came down without one, all white */ if (!on) { _now = -1; return; } Sheet s = _sheets[n]; Vector2 at = Grid(s, p); bool floorChanged = n != _now; if (floorChanged) { _now = n; _map.gameObject.SetActive(true); _map.GetComponent<RawImage>().texture = s.Picture; _next = 0; _seen = new Vector2(-999, -999); _lastCx = int.MinValue; }
+            float dots = Dots; int side = Across, cx = (int)at.x, cy = (int)at.y, left = cx - side / 2, top = cy - side / 2; MapAt = at;
+            if (floorChanged || cx != _lastCx || cy != _lastCy || !Mathf.Approximately(dots, _lastDots))
+            {
+                _lastCx = cx; _lastCy = cy; _lastDots = dots; Vector2 corner = new Vector2(2, MapTop + 2) * dots, whole = new Vector2(Mathf.Round(corner.x), Mathf.Round(corner.y)) - corner; /* on whole dots of the screen */ Ui.Place(_map, (whole.x - left) / dots, (whole.y - top) / dots, s.Picture.width, s.Picture.height); _map.localScale = new Vector3(1 / dots, 1 / dots, 1); _actor.anchoredPosition = new Vector2(cx, -cy);
+                foreach (var i in _pins) if (i.image != null && i.image.gameObject.activeSelf) { Vector2 z = i.image.rectTransform.sizeDelta; float a = Faint(i.x - left, i.y - top, (int)z.x, (int)z.y, side); if (Mathf.Abs(i.image.color.a - a) > 0.005f) i.image.color = new Color(1, 1, 1, a); }
+            }
+            Vector3 f = _g.Player.transform.forward; float yaw = Mathf.Atan2(f.x, -f.z) * Mathf.Rad2Deg + 180;
+            if (float.IsNaN(_lastYaw) || Mathf.Abs(Mathf.DeltaAngle(_lastYaw, yaw)) > 0.25f) { _lastYaw = yaw; _actor.localRotation = Quaternion.Euler(0, 0, yaw); } /* the picture of the arrow points down */
+            if (_fog && (at - _seen).sqrMagnitude > 16) { _seen = at; Uncover(s, at); s.Picture.SetPixels32(s.Shown); s.Picture.Apply(false); int x = (int)at.x / Cell, y = (int)at.y / Cell; if (x >= 0 && y >= 0) { string k = s.Key + y + "/" + x / 32; int bits = _g.State.Get(k, 0) | 1 << x % 32; _g.State.Set(k, bits); } }
+            if (Time.unscaledTime < _next) return; _next = Time.unscaledTime + 0.7f; int used = 0; Pinned = 0;
+            foreach (SceneObjectView o in _g.Scene.Objects)
+            {
+                if (!o.Visible || o.Uses == 0) continue; if (!_pinKinds.TryGetValue(o, out int pin)) _pinKinds[o] = pin = Pin(o.Data.Config);
+                if (pin < 1 || pin >= Pins.Length) continue; bool sought = pin == 1 || pin == 4; if (sought && (!o.Research || !_g.Skills.Seeks(pin == 1 ? 3 : 1))) continue;
+                Vec3 q = Space.Back(o.Position); if (_sheets.Count > 1 && Floor(q) != n) continue; Vector2 g = Grid(s, q); if (sought) Pinned++;
+                Sprite icon = Atlas.File("minimapIcon\\" + Pins[pin]); if (icon == null) continue; Vector2 z = Atlas.Size(icon); int w = (int)z.x, h = (int)z.y, x = (int)g.x - w / 2, y = (int)g.y - h / 2; float a = Faint(x - left, y - top, w, h, side);
+                if (used < _pins.Count && _pins[used].image != null)
+                {
+                    var old = _pins[used]; UnityEngine.UI.Image img = old.image; if (!img.gameObject.activeSelf) img.gameObject.SetActive(true);
+                    if (img.sprite != icon) img.sprite = icon; if (old.x != x || old.y != y || img.rectTransform.sizeDelta.x != w || img.rectTransform.sizeDelta.y != h) Ui.Place(img.rectTransform, x, y, w, h);
+                    if (Mathf.Abs(img.color.a - a) > 0.005f) img.color = new Color(1, 1, 1, a); _pins[used] = (img, x, y);
+                }
+                else { UnityEngine.UI.Image made = _g.Ui.Picture(_icons, icon, x, y, w, h); made.color = new Color(1, 1, 1, a); if (used < _pins.Count) _pins[used] = (made, x, y); else _pins.Add((made, x, y)); }
+                used++;
+            }
+            for (int i = used; i < _pins.Count; i++) if (_pins[i].image != null && _pins[i].image.gameObject.activeSelf) _pins[i].image.gameObject.SetActive(false);
         }
 
         // ---- a clock that starts a script when it runs out
@@ -124,17 +149,26 @@ namespace Pal4.Game
         // ---- poems: twenty-eight characters appear one after the other, then the page fades
         public IEnumerator Poem(int which, Action done)
         {
+            if (_g.Story.Skipping) { done(); yield break; }
             RectTransform layer = _g.Ui.Layer("poem", out RectTransform s); LayoutView v = LayoutView.Open(_g.Ui, s, "PoetryWindow" + which); if (v != null)
             {
-                var l = new List<CanvasGroup>(); for (int i = 1; i <= 28; i++) { RectTransform r = v.At($"No{i:00}"); if (r == null) continue; var c = r.gameObject.AddComponent<CanvasGroup>(); c.alpha = 0; l.Add(c); } var a = new float[l.Count]; int next = 1; while (l.Count > 0 && a[l.Count - 1] < 1) { for (int i = 0; i < next && i < l.Count; i++) { a[i] = Mathf.Min(1, a[i] + Time.deltaTime); l[i].alpha = a[i]; } if (next < l.Count && a[next - 1] >= (next % 7 == 0 ? 1 : 0.618f)) { if (next % 7 == 0) yield return new WaitForSeconds(1.5f); next++; } yield return null; }
-                yield return new WaitForSeconds(2); var all = v.gameObject.AddComponent<CanvasGroup>(); for (float k = 1; k > 0; k -= Time.deltaTime * 0.3f) { all.alpha = k; yield return null; }
+                var l = new List<CanvasGroup>(); for (int i = 1; i <= 28; i++) { RectTransform r = v.At($"No{i:00}"); if (r == null) continue; var c = r.gameObject.AddComponent<CanvasGroup>(); c.alpha = 0; l.Add(c); } var a = new float[l.Count]; int next = 1;
+                while (l.Count > 0 && a[l.Count - 1] < 1 && !_g.Story.Skipping)
+                {
+                    for (int i = 0; i < next && i < l.Count; i++) { a[i] = Mathf.Min(1, a[i] + Time.deltaTime); l[i].alpha = a[i]; }
+                    if (next < l.Count && a[next - 1] >= (next % 7 == 0 ? 1 : 0.618f)) { if (next % 7 == 0) for (float t = 0; t < 1.5f && !_g.Story.Skipping; t += Time.deltaTime) yield return null; next++; }
+                    yield return null;
+                }
+                for (float t = 0; t < 2f && !_g.Story.Skipping; t += Time.deltaTime) yield return null;
+                var all = v.gameObject.AddComponent<CanvasGroup>();
+                for (float k = 1; k > 0 && !_g.Story.Skipping; k -= Time.deltaTime * 0.3f) { all.alpha = k; yield return null; }
             }
             Destroy(layer.gameObject); done();
         }
 
         // ---- weather hangs around the place the camera looks at
-        static readonly string[] Skies = { "w_rain_S", "w_rain_L", "w_snow_S", "w_fog_S", "w_fog_M", "w_fog_L", "w_sandStorm", "w_snowStorm", "w_flower_rain", "w_fog_l3" }; EffectView _sky;
-        public void Weather(int i) { if (_sky != null) Destroy(_sky.gameObject); _sky = null; if (i < 0 || i >= Skies.Length || _g.Scene == null) return; _sky = EffectView.Create(Skies[i], _g.Scene.transform, _g.Rig.Looked, Quaternion.identity, 1); Sky(); }
+        static readonly string[] Skies = { "w_rain_S", "w_rain_L", "w_snow_S", "w_fog_S", "w_fog_M", "w_fog_L", "w_sandStorm", "w_snowStorm", "w_flower_rain", "w_fog_l3" }; EffectView _sky; int _skyNow = -1; /* rain, snow and sand: birds and butterflies hide */ public bool Storm => _skyNow >= 0 && _skyNow <= 2 || _skyNow == 6 || _skyNow == 7;
+        public void Weather(int i) { if (_sky != null) Destroy(_sky.gameObject); _sky = null; _skyNow = -1; if (i < 0 || i >= Skies.Length || _g.Scene == null) return; _sky = EffectView.Create(Skies[i], _g.Scene.transform, _g.Rig.Looked, Quaternion.identity, 1); _skyNow = i; Sky(); }
         void Sky() { if (_sky == null) return; Transform c = _g.Rig.transform; Vector3 f = c.forward; f.y = 0; _sky.transform.position = _g.Rig.Looked; if (f.sqrMagnitude > 0.01f) _sky.transform.rotation = Quaternion.LookRotation(f); }
 
         // ---- looks of flashbacks and dreams: a second, smaller picture of the scene is changed and laid over it

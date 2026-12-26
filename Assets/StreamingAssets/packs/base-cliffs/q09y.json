@@ -1,0 +1,4 @@
+{
+  "rock": ["s00", "s001", "s01", "s02", "s02_1", "s02_2", "s02_4", "s02_5", "s02_6", "s03_1"],
+  "building": ["01", "CHUAN", "CHUAN1", "diban", "diban-j", "diban-jSS", "diban_02", "guanzi", "louti", "lt01", "q01", "q01_1", "q01_2", "q01_3", "q01_4", "q01A", "qiang", "qiao", "wall_02", "wall_03", "wall_04", "wall_05", "wall_06", "wall_08", "wall_09", "wall_10", "wujian-z", "xianglu", "yao-z"]
+}

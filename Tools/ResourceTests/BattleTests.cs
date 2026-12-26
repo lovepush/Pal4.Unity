@@ -17,7 +17,7 @@ static class BattleTests
     public static Fighter Player(CombatTables t, CombatGrowth g, int who, int level)
     {
         CombatTables.Row role = t.Find("Role", 1001 + who); var f = new Fighter { IsPlayer = true, Id = 1001 + who, Row = role, Name = "P" + who, Level = level, Base = g.Stats(who, level), Race = role.I("RACE"), AttacksAll = role.I("PHYSICAL_ATK_TARGET") == 1, Ranged = role.I("PHYSICAL_ATK_RANGE") != 0 };
-        foreach (int s in g.StuntsAt(who, level)) f.Stunts.Add(s); f.Rebuild(); f.Hp = f.MaxHp; f.Mp = f.MaxMp; return f;
+        foreach (int s in g.StuntsAt(who, level)) { f.Stunts.Add(s); var sr = t.Find("Stunt", s); if (sr != null && sr.I("AI_CMD_TYPE") == 3 && sr.I("ATTACHED_SKILL") != 0) f.Passive.Add(sr.I("ATTACHED_SKILL")); } f.Rebuild(); f.Hp = f.MaxHp; f.Mp = f.MaxMp; return f;
     }
     static CombatTables Load(string root) { using var a = new CpkArchive(Directory.GetFiles(root, "database.cpk", SearchOption.AllDirectories)[0]); return new CombatTables(new GameDatabase(a.Read(a.ListFiles().First(f => f.EndsWith("Pal4db.db", StringComparison.OrdinalIgnoreCase))))); }
     static void State(Battle b, string where)
@@ -41,6 +41,7 @@ static class BattleTests
     public static int Run(string root, int battles)
     {
         var sw = Stopwatch.StartNew(); int won = 0, lost = 0, fled = 0, endless = 0, turns = 0; var ranks = new int[5]; var unknown = new ConcurrentDictionary<int, int>(); CombatTables first = Load(root); int[] monsters = first.Index("Monster").Keys.OrderBy(i => i).ToArray();
+        VerifyFixes(first);
         // Every table row that can be used must run without an error, on both sides.
         var one = new Random(5); foreach (string table in new[] { "Magic", "Stunt", "Property" }) foreach (CombatTables.Row row in first.Index(table).Values) for (int side = 0; side < 2; side++) for (int n = 0; n < 6; n++)
         {
@@ -61,7 +62,7 @@ static class BattleTests
                 {
                     var bag = new Bag { Money = 5000 }; foreach (int i in items) bag.Add(i, 2); foreach (CombatTables.Row s in t.Index("Property").Values) if (bag.Count(s.I("ID")) == 0) bag.Add(s.I("ID"), 1); var b = new Battle(t, r.Next, bag); var score = new BattleScore(t); int level = Math.Max(1, Math.Min(99, t.Find("Monster", id).I("CA_LEVEL") + r.Next(-2, 6)));
                     for (int p = 0, who = r.Next(4); p < 1 + r.Next(1, 3); p++) b.Join(Player(t, g, (who + p) % 4, level)); b.Join(Fighter.Monster(t, id)); for (int n = r.Next(3); n > 0; n--) b.Join(Fighter.Monster(t, id)); b.AsksForJoint = seed % 2 == 0; b.Blows = (f, row, m) => 1 + (f.Slot + (row == null ? 0 : row.I("ID"))) % 5; bool vip = seed % 5 == 0; if (vip) { b.Vip = id; b.VipTurns = 1 + r.Next(6); b.VipResult = r.Next(3); } b.Start(r.Next(3)); State(b, "start"); int count = 0, idle = 0;
-                    while (!b.Over && count < 600) { Fighter f = b.Advance(20); if (f == null) { if (++idle > 100000) { Fail("time stands still, " + at); break; } continue; } idle = 0; count++; if (b.BeginTurn(f)) { if (vip && !f.IsPlayer && f.Id == id && f.TurnCount >= b.VipTurns) Fail("a monster went on after its last turn, " + at); if (f.IsPlayer) Choose(b, f, r, magic, items); else b.Decide(f); } Need(f.Gauge == 0, "gauge kept after a turn"); State(b, "turn"); Drain(b, score); Need(b.Enemies.Count(x => x.Active) <= Battle.MaxEnemies, "too many monsters"); }
+                    while (!b.Over && count < 600) { Fighter f = b.Advance(20); if (f == null) { if (++idle > 100000) { Fail("time stands still, " + at); break; } continue; } idle = 0; count++; if (b.BeginTurn(f)) { if (vip && !f.IsPlayer && f.Id == id && f.TurnCount >= b.VipTurns) Fail("a monster went on after its last turn, " + at); if (f.IsPlayer) Choose(b, f, r, magic, items); else b.Decide(f); } Need(f.Gauge == 0 || f.Defending && Math.Abs(f.Gauge - CombatFormulas.FullGauge * 0.5f) < 0.01f, "gauge kept after a turn"); State(b, "turn"); Drain(b, score); Need(b.Enemies.Count(x => x.Active) <= Battle.MaxEnemies, "too many monsters"); }
                     bool ruled = vip && b.Enemies.Any(x => x.Active) && b.Party.Any(x => x.Active) && b.Enemies.Any(x => x.Id == id && x.TurnCount == b.VipTurns); if (ruled && b.Over) { Need(b.Won == (b.VipResult == 1) && b.Lost == (b.VipResult == 0) || b.Fled, "wrong end after the last turn, " + at); Seen.AddOrUpdate("LastTurn" + b.VipResult, 1, (_, c) => c + 1); } lock (Bad) { turns += count; if (!b.Over) endless++; else if (b.Fled) fled++; else if (b.Won) { won++; int rank = score.Finish(b); ranks[rank]++; int exp = b.ApplyRank(rank, b.CollectLoot()); Need(exp >= 0 && b.LootMoney >= 0, "negative reward, " + at); foreach (int i in b.Loot.Keys) if (t.Find("Property", i) == null && t.Find("Equip", i) == null && t.Find("Prescription", i) == null) Fail("unknown drop " + i + ", " + at); } else lost++; }
                     foreach (int u in b.Skills.Unknown) unknown.AddOrUpdate(u, 1, (_, c) => c + 1);
                 }
@@ -70,5 +71,120 @@ static class BattleTests
         });
         Console.WriteLine($"{battles} battles, {turns} turns: {won} won, {lost} lost, {fled} fled, {endless} undecided after 600 turns; ranks {string.Join("/", ranks)}; rows {rows:0.0}s, all {sw.Elapsed.TotalSeconds:0.0}s"); Console.WriteLine("events " + string.Join(" ", Seen.OrderBy(k => k.Key).Select(k => k.Key + "=" + k.Value)));
         foreach (BattleEventKind k in Enum.GetValues(typeof(BattleEventKind))) if (!Seen.ContainsKey(k.ToString())) Console.WriteLine("never seen: " + k); Console.WriteLine("unknown ids " + string.Join(" ", unknown.OrderBy(k => k.Key).Select(k => k.Key + "x" + k.Value))); Console.WriteLine(Bad.Count + " kinds of error"); foreach (var k in Bad.OrderByDescending(k => k.Value).Take(25)) Console.WriteLine($"  {k.Value,6} {k.Key}"); return Bad.IsEmpty ? 0 : 1;
+    }
+
+    static void VerifyFixes(CombatTables t)
+    {
+        var g = new CombatGrowth(t);
+        Battle Make(int roll = 0, int level = 40)
+        {
+            var bag = new Bag { Money = 100000 };
+            bag.Add(3062, 5); // 烟月神镜
+            bag.Add(3040, 5); // 毒龙胆
+            bag.Add(3035, 5); // 火焰草
+            var b = new Battle(t, () => roll, bag);
+            b.Join(Player(t, g, 0, level)); // 云天河
+            b.Join(Player(t, g, 3, level)); // 慕容紫英
+            b.Join(Fighter.Monster(t, 2505)); // 猿猴
+            b.Party[0].Rage = 100; b.Party[1].Rage = 100;
+            return b;
+        }
+        // 1. 烟月神镜 (Prop 3062 -> S7318, Status[2] == 1): reflects physical attacks back onto attacker, target takes 0 damage
+        {
+            var b = Make(roll: 500);
+            Fighter p = b.Party[0], m = b.Enemies[0];
+            p.Base[Stat.Toughness] = 0; m.Base[Stat.MaxHp] = 5000; m.Base[Stat.Physical] = 300; m.Base[Stat.Speed] = 500; m.Base[Stat.Luck] = 500; p.Base.Rate[1] = 0; p.Rebuild(); m.Rebuild(); m.Hp = m.MaxHp;
+            b.UseItem(p, 3062, p);
+            Need(p.Status[2] == StatusRules.Mirror, "mirror status applied by 3062");
+            int pHp = p.Hp, mHp = m.Hp;
+            b.Attack(m, p);
+            Need(p.Hp == pHp && m.Hp < mHp, $"mirror reflects normal attack: p={pHp}->{p.Hp}, m={mHp}->{m.Hp}");
+            int mHp2 = m.Hp;
+            b.Skills.Run(7401, m, p); // physical stunt 9117
+            Need(p.Hp == pHp && m.Hp < mHp2, $"mirror reflects physical stunt 9117: p={pHp}->{p.Hp}, m={mHp2}->{m.Hp}");
+        }
+        // 2. 火暖魄 (Magic 5007 -> S7507 -> S7563): adds Extra[2]=35 and boosts normal attack damage
+        {
+            var b = Make(roll: 500);
+            Fighter p = b.Party[0], m = b.Enemies[0];
+            float dmgBase = b.Formulas.Normal(p, m, false, false).Main;
+            b.Cast(p, t.Find("Magic", 5007), true, p);
+            Need(p.Stats.Extra[2] >= 35, "huonuanpo adds fire extra: " + p.Stats.Extra[2]);
+            float dmgBuff = b.Formulas.Normal(p, m, false, false).Main;
+            Need(dmgBuff > dmgBase + 50, $"huonuanpo increases normal damage: {dmgBase:0} -> {dmgBuff:0}");
+        }
+        // 3. 9133 trigger enchantment + 9110 extra combo attack (P8070 连击 S7019) & P8088 水之守护 (S7039) & P8160 烛龙之护 (S7066)
+        {
+            var b = Make(roll: 100); // roll 0.1 < 0.3 triggers 9133
+            Fighter p = b.Party[0], m = b.Enemies[0];
+            m.Base[Stat.MaxHp] = 50000; m.Rebuild(); m.Hp = 50000;
+            p.Passive.Add(7019); p.Passive.Add(7066); p.Effects.Add(new Fighter.Effect { Skill = t.Find("Skill", 7019), Source = p }); p.Effects.Add(new Fighter.Effect { Skill = t.Find("Skill", 7066), Source = p }); p.Rebuild();
+            for (int e = 1; e <= 5; e++) Need(p.Stats.Resist[e] >= 0.19f, $"zhulong armor resist[{e}]={p.Stats.Resist[e]}");
+            b.Events.Clear(); b.Attack(p, m);
+            int attacks = b.Events.Count(ev => ev.Kind == BattleEventKind.Attack && ev.Actor == p);
+            Need(attacks >= 2, "combo enchantment 9133->9110 triggers extra attack: count=" + attacks);
+        }
+        // 4. 猎兽 (Stunt 5500 -> S7400) & 四方肃敛 (Stunt 5520 -> S17023)
+        {
+            var b = Make(roll: 500);
+            Fighter tianhe = b.Party[0], ziying = b.Party[1];
+            Need(tianhe.AgainstRace(6) >= 1.49f, "lieshou passive race damage against beast: " + tianhe.AgainstRace(6));
+            float fendBefore = ziying.Stats.FendOff;
+            b.Cast(ziying, t.Find("Stunt", 5520), false, ziying);
+            Need(ziying.Stats.FendOff > fendBefore + 0.01f, $"sifangsulian boosts fendoff: {fendBefore} -> {ziying.Stats.FendOff}");
+        }
+        // 5. 苏合通窍 (Stunt 5516 -> S7432, Status[5]==1): lethal hit triggers instant full-HP auto-revive
+        {
+            var b = Make(roll: 500);
+            Fighter p = b.Party[0], m = b.Enemies[0];
+            b.Skills.Apply(p, 7432, p);
+            Need(p.Status[5] == 1, "auto-revive status applied");
+            b.ChangeHp(m, p, -999999, false, true);
+            Need(!p.Dead && p.Hp == p.MaxHp && p.Status[5] == 0, $"auto-revive full HP: dead={p.Dead} hp={p.Hp}/{p.MaxHp} st5={p.Status[5]}");
+        }
+        // 6. 五毒统一 + 毒龙胆 (Prop 3040 -> S7242 fn=9134) + 雷毒 (TRIGER 14) + 狂暴 (Physical x2)
+        {
+            var b = Make(roll: 500);
+            Fighter p = b.Party[0], m = b.Enemies[0];
+            b.Skills.Apply(p, 17008, m); // 雷毒 (S17008)
+            Need(p.Status[0] == 3, "thunder poison syncs Status[0]=3");
+            int beforeAtk = p.Hp; b.Attack(p, m);
+            Need(p.Hp < beforeAtk, $"thunder poison hurts on attack: {beforeAtk} -> {p.Hp}");
+            b.UseItem(p, 3040, p); // 毒龙胆解毒
+            Need(p.Status[0] == 0 && !p.Dead, "dulongdan cures S17008 poison without killing");
+            b.Skills.Apply(p, 7322, m); // 水毒 (S7322, via P4=39)
+            Need(p.Status[0] == 1 && p.Param[2] == 0, "S7322 water poison blocks healing");
+            b.UseItem(p, 3035, p); // 火焰草 (9131 17006)
+            Need(p.Status[0] == 0, "huoyancao also cures S7322 water poison");
+            float physBefore = p.Stats[Stat.Physical];
+            b.Skills.Apply(p, 7316, m); // 狂暴
+            Need(Math.Abs(p.Stats[Stat.Physical] - physBefore * 2f) < 1f, $"mad doubles physical: {physBefore} -> {p.Stats[Stat.Physical]}");
+        }
+        // 7. 防御返还50%行动条 + 合击抑制反击
+        {
+            var b = Make(roll: 10); // low roll: triggers joint & counter
+            b.AsksForJoint = true;
+            Fighter p0 = b.Party[0], p1 = b.Party[1], m = b.Enemies[0];
+            m.Base.Rate[3] = 1f; m.Base[Stat.MaxHp] = 50000; m.Rebuild(); m.Hp = 50000;
+            p1.Gauge = CombatFormulas.FullGauge;
+            b.Defend(p0);
+            Need(Math.Abs(p0.Gauge - CombatFormulas.FullGauge * 0.5f) < 0.01f, "defend refunds 50% gauge: " + p0.Gauge);
+            b.Events.Clear(); b.Attack(p0, m);
+            BattleEvent offer = b.Events.FirstOrDefault(ev => ev.Kind == BattleEventKind.JointOffer);
+            Need(offer != null, "joint offer emitted");
+            if (offer != null)
+            {
+                b.Events.Clear(); b.JointStrike(offer.Actor, offer.Target);
+                Need(!b.Events.Any(ev => ev.Kind == BattleEventKind.Counter), "accepted joint suppresses counter");
+            }
+            // Declining joint allows counter to roll
+            b.Events.Clear(); b.Attack(p0, m);
+            if (b.Events.Any(ev => ev.Kind == BattleEventKind.JointOffer))
+            {
+                b.Events.Clear(); b.DeclineJoint();
+                Need(b.Events.Any(ev => ev.Kind == BattleEventKind.Counter), "declined joint allows counter");
+            }
+        }
+        Console.WriteLine("VerifyFixes completed");
     }
 }

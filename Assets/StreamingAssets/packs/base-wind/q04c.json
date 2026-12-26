@@ -1,0 +1,15 @@
+{
+  "strength": 1,
+  "direction": 35,
+  "plants": [
+    { "texture": "hehua2", "kind": "grass", "sway": 0.5, "foot": false },
+    { "texture": "pengzai", "kind": "leaf", "root": "bottom", "area": [0, 0.3, 0.38, 1], "sway": 0.6 },
+    { "texture": "pianshu", "kind": "tree", "root": "bottom" },
+    { "texture": "s_cs", "kind": "leaf", "root": "bottom", "area": [0.41, 0, 1, 1] },
+    { "texture": "s_sg", "kind": "leaf", "root": "bottom", "area": [0.41, 0, 1, 1] },
+    { "texture": "s_sg1", "kind": "leaf", "root": "bottom", "area": [0.41, 0, 1, 1] },
+    { "texture": "xinshu", "kind": "leaf", "root": "bottom", "area": [0.39, 0, 1, 1] },
+    { "texture": "xinshu_s", "kind": "leaf", "root": "bottom", "area": [0.39, 0, 1, 1] },
+    { "texture": "yangliu", "kind": "vine", "root": "top" }
+  ]
+}

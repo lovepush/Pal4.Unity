@@ -1,0 +1,5 @@
+{
+  "ground": ["zwdm_03", "zwdm_03_01b", "zwdm_03_02", "zwdm_03_03", "zwdm_03_03c", "zwdm_03b"],
+  "walls": ["qiang_08", "wj01", "zjsi6", "zjsi7-1"],
+  "cliffs": ["zwdm_03_01c", "zwst01"]
+}

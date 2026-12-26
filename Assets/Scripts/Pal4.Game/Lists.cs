@@ -17,7 +17,7 @@ namespace Pal4.Game
         const float Left = 2, Bar = 32, Sign = 104;
         /// Captions: "zi0 image|text when it is missing", or only a text.
         public string[] Header; public float[] Widths = { 0.6f, 0.3f }; public float RowHeight = 27; public bool Plain; public Color Ink = new Color(0.05f, 0.03f, 0.02f), Dim = new Color(0.5f, 0.5f, 0.5f);
-        public readonly List<Row> Rows = new List<Row>(); public int Selected, Top; public Action<int> Pick, Change; int _over = -1; /* the row under the pointer, or -1 */ public int Over { get => _over < Rows.Count ? _over : -1; internal set => _over = value; }
+        public readonly List<Row> Rows = new List<Row>(); public int Selected, Top; public Action<int> Pick, Change, Long; int _over = -1; /* the row under the pointer, or -1 */ public int Over { get => _over < Rows.Count ? _over : -1; internal set => _over = value; }
         Ui _ui; Atlas.Window _look; float _w, _h, _drag, _grip, _up, _track, _length; RectTransform _page, _thumb; readonly List<GameObject> _shown = new List<GameObject>(); readonly Picture[] _knob = new Picture[3];
         bool Ruled => Header != null; float Above => Header != null ? 28 : 6; float Room => _h + 2 - Above; float Inside => _w - Bar - Left;
         public int Visible => Mathf.Max(1, (int)((Room + 1) / RowHeight)); int Most => Mathf.Max(0, Rows.Count - Visible);
@@ -31,7 +31,8 @@ namespace Pal4.Game
         public void Select(int i) { if (i < 0 || i >= Rows.Count || i == Selected) return; Selected = i; Reveal(); Draw(); Change?.Invoke(i); }
         public void Confirm() { if (Current != null) Pick?.Invoke(Selected); }
         public void OnScroll(PointerEventData e) => Shift(e.scrollDelta.y > 0 ? -1 : 1);
-        public void OnDrag(PointerEventData e) { _drag += e.delta.y * Ui.Unit; while (Mathf.Abs(_drag) >= RowHeight) { int d = _drag > 0 ? 1 : -1; _drag -= d * RowHeight; Shift(d); } }
+        public void OnDrag(PointerEventData e) { _drag += e.delta.y * Ui.Unit * Root / transform.lossyScale.y; while (Mathf.Abs(_drag) >= RowHeight) { int d = _drag > 0 ? 1 : -1; _drag -= d * RowHeight; Shift(d); } }
+        /* a window that is drawn larger moves with the finger all the same */ float Root { get { if (_root == null) _root = GetComponentInParent<Canvas>().rootCanvas.transform; return _root.lossyScale.y; } } Transform _root;
         public void Shift(int d) => To(Top + d);
         public void To(int top) { top = Mathf.Clamp(top, 0, Most); if (top == Top) return; Top = top; Draw(); }
         Sprite Skin(string key, string image) { Sprite s = _look == null ? null : Atlas.Named(_look, key); return s != null ? s : Atlas.Get("MultiList0", image); }
@@ -72,8 +73,8 @@ namespace Pal4.Game
             for (int i = Top; i < Rows.Count && i < Top + Visible; i++)
             {
                 int n = i; Row r = Rows[i]; float y = Above + (i - Top) * RowHeight; Sprite bar = i == Selected && marks ? Skin("olHoverRowImage", "xuanzhekuang") ?? Atlas.Get("gy0", "xuanzhekuang") : null; Picture p = _ui.Picture(_page, null, Left, y, Inside, RowHeight); p.color = Color.clear; p.raycastTarget = true;
-                if (bar != null) _ui.Picture(p.transform, bar, 0, 2, Inside, RowHeight); else if (i == Selected && marks) p.color = new Color(0.6f, 0.45f, 0.2f, 0.4f); if (line != null) _ui.Picture(p.transform, line, 0, RowHeight - 4, Inside, 4);
-                var touch = p.gameObject.AddComponent<ListRow>(); touch.List = this; touch.Use = (enter, finger) => { if (n >= Rows.Count) return; if (enter) { _over = n; if (!finger) Select(n); } else if (Selected != n) { Ui.Heard("wa02"); Select(n); } else { if (Pick != null) Ui.Heard(); Pick?.Invoke(n); } }; touch.Leave = () => { if (_over == n) _over = -1; };
+                if (bar != null) _ui.Picture(p.transform, bar, 0, -2, Inside, RowHeight); else if (i == Selected && marks) p.color = new Color(0.6f, 0.45f, 0.2f, 0.4f); if (line != null) _ui.Picture(p.transform, line, 0, RowHeight - 4, Inside, 4);
+                var touch = p.gameObject.AddComponent<ListRow>(); touch.List = this; touch.Index = n; touch.Use = (enter, finger) => { if (n >= Rows.Count) return; if (enter) { _over = n; if (!finger) Select(n); } else if (Selected != n) { Ui.Heard("wa02"); Select(n); } else { if (Pick != null) Ui.Heard(); Pick?.Invoke(n); } }; touch.Leave = () => { if (_over == n) _over = -1; };
                 /* in the middle between two lines */ float top = 0, high = RowHeight - (Plain ? 0 : 4); Color ink = r.Color ?? (r.Usable ? Ink : Dim); for (int c = 0; c < r.Cells.Length && c < Widths.Length; c++) { (float x, float w) = Column(c); if (c == 1 && r.Spin != null) Number(p.transform, r, n, x - Left, w, ink); else Cell(p.transform, r.Cells[c], x - Left + 7, top, w - 14, high, TextAnchor.MiddleLeft, ink); }
                 if (r.Sign != null) { Vector2 s = Atlas.Size(r.Sign); _ui.Picture(p.transform, r.Sign, Sign, (RowHeight - 4 - s.y) / 2, s.x, s.y); }
             }
@@ -81,12 +82,14 @@ namespace Pal4.Game
         void Number(Transform row, Row r, int n, float x, float w, Color ink)
         {
             float gap = 24, wide = 14, at = x + Mathf.Max(0, (w - gap - 2 * wide) / 2); Cell(row, r.Cells[1], at + wide, 0, gap, RowHeight - 4, TextAnchor.MiddleCenter, ink);
-            for (int s = 0; s < 2; s++) { int d = s == 0 ? -1 : 1; string image = s == 0 ? "arrowleft" : "arrowright"; Picture k = _ui.Picture(row, Atlas.Get("maimai0", image), at + s * (gap + wide), 4, wide, 15); if (k.sprite == null) k.color = new Color(0.5f, 0.3f, 0.1f, 0.8f); k.raycastTarget = true; k.gameObject.AddComponent<PressArea>().Up = e => { if (n >= Rows.Count) return; Ui.Heard(); if (Selected != n) Select(n); Rows[n].Spin?.Invoke(d); }; }
+            for (int s = 0; s < 2; s++) { int d = s == 0 ? -1 : 1; string image = s == 0 ? "arrowleft" : "arrowright"; Picture k = _ui.Picture(row, Atlas.Get("maimai0", image), at + s * (gap + wide), (RowHeight - 4 - 15) / 2, wide, 15); if (k.sprite == null) k.color = new Color(0.5f, 0.3f, 0.1f, 0.8f); k.raycastTarget = true; k.gameObject.AddComponent<PressArea>().Up = e => { if (n >= Rows.Count) return; Ui.Heard(); if (Selected != n) Select(n); Rows[n].Spin?.Invoke(d); }; }
         }
     }
-    public sealed class ListRow : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler, IScrollHandler, IDragHandler
+    public sealed class ListRow : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler, IScrollHandler, IDragHandler, IPointerDownHandler, IPointerUpHandler
     {
-        public Action<bool, bool> Use; public ListView List; public Action Leave; public void OnPointerEnter(PointerEventData e) => Use(true, Application.isMobilePlatform); public void OnPointerExit(PointerEventData e) => Leave?.Invoke();
-        public void OnPointerClick(PointerEventData e) { if (!e.dragging && e.button == PointerEventData.InputButton.Left) Use(false, Application.isMobilePlatform); } public void OnScroll(PointerEventData e) => List.OnScroll(e); public void OnDrag(PointerEventData e) => List.OnDrag(e);
+        /// A finger that stays on a row does what the right button of a mouse does.
+        const float Long = 0.55f; float _since = -1; bool _done; public int Index; public void OnPointerDown(PointerEventData e) { _done = false; _since = Fingers.By(e) && List.Long != null ? Time.unscaledTime : -1; } public void OnPointerUp(PointerEventData e) => _since = -1; void Update() { if (_since < 0 || Time.unscaledTime - _since < Long) return; _since = -1; if (Index >= List.Rows.Count) return; _done = true; Ui.Heard(); List.Long(Index); }
+        public Action<bool, bool> Use; public ListView List; public Action Leave; public void OnPointerEnter(PointerEventData e) => Use(true, Fingers.By(e)); public void OnPointerExit(PointerEventData e) => Leave?.Invoke();
+        public void OnPointerClick(PointerEventData e) { if (!_done && !e.dragging && e.button == PointerEventData.InputButton.Left) Use(false, Fingers.By(e)); } public void OnScroll(PointerEventData e) => List.OnScroll(e); public void OnDrag(PointerEventData e) { _since = -1; List.OnDrag(e); }
     }
 }

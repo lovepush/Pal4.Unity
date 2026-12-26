@@ -1,0 +1,7 @@
+{
+  "turf": ["dibian", "dibian 2", "dibian 2_ma", "dibian3", "dibian4", "dibian5", "dm01", "dm01_1", "dm01_2", "dm01_3", "dm01_4", "dm02", "dm03", "dm04", "dm05", "dm06", "dm07", "dm20", "dm21", "dm21_ma", "dm22", "dm23", "dm23_1", "dm23_2", "dm23_2_ma", "dm23_ma", "dm24", "dm25", "dm26", "dm27", "dm28", "dm29", "h01", "h01-2", "h01-3", "h02", "h03"],
+  "cliff": ["s01", "shanbi", "st01", "st02", "st03", "st03_ma", "st03_ma1"],
+  "stone": ["dizhuan"],
+  "wood": ["louti"],
+  "building": ["fangziA", "qiao"]
+}

@@ -1,0 +1,6 @@
+{
+  "turf": ["zwzjt_dm07"],
+  "snow": ["cj1", "cj11", "cj12", "cj13", "cj14", "cj16", "cj1622", "cj3", "cj4", "cj5", "cj6", "dm01", "zwzjt_dm01", "zwzjt_dm07_01", "zwzjt_dm07_02"],
+  "stone": ["dm02", "qiang_01", "taijie"],
+  "building": ["chuang", "diang01", "dm", "dm04", "qiang_02", "qiang_03", "qiang_05", "qiang_08", "rukoumen", "wj01", "wj02", "wj03", "wj04", "wj05", "xuanzhuxinjing", "zwdm_04", "zwzjt_dm03_1", "zwzjt_dm06_4", "zwzjt_tz"]
+}

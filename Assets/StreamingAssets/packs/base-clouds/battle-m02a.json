@@ -1,0 +1,12 @@
+{
+  "cover": 0.55,
+  "sky": [
+    "yun"
+  ],
+  "low": 5,
+  "full": 12,
+  "height": 1.2,
+  "mist": 0.536,
+  "mistto": 90,
+  "mistmost": 0.41
+}

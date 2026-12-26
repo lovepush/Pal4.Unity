@@ -10,6 +10,7 @@ namespace Pal4.Core
     public static class StatusRules
     {
         public const int Bound = 1, Sealed = 2, Forbidden = 3, Asleep = 4, Mad = 5, Disordered = 6;
+        public const int Mirror = 1, Wall = 2, Barrier = 3, Hidden = 4, Absorb = 5;
         public static bool CanAct(Fighter f) => f.Active && f.Status[1] != Bound && f.Status[1] != Asleep;
         /// <summary>A maddened or disordered fighter acts on its own.</summary>
         public static bool ActsAlone(Fighter f) => f.Status[1] == Mad || f.Status[1] == Disordered;
@@ -19,10 +20,12 @@ namespace Pal4.Core
             if (b == Sealed) return c != BattleCommand.Magic && c != BattleCommand.Item; if (b == Forbidden) return c != BattleCommand.Stunt && c != BattleCommand.Item; return true;
         }
         public static bool CanBeHit(Fighter f) => f.Active && !f.Hidden;
+        /// <summary>Mirror (1) reflects physical attacks back onto the attacker without harming the target.</summary>
+        public static bool ReflectsPhysical(Fighter t) => t.Status[2] == Mirror;
         /// <summary>A wall (2) stops normal attacks and a barrier (3) stops magic for as long as they last.</summary>
-        public static bool Blocks(Fighter t, bool magic) => t.Status[2] == (magic ? 3 : 2);
+        public static bool Blocks(Fighter t, bool magic) => t.Status[2] == (magic ? Barrier : Wall);
         /// <summary>A transformed fighter is healed by elemental damage.</summary>
-        internal static int Convert(Fighter t, int delta, bool elemental) => t.Status[2] == 5 && elemental ? -delta : delta;
+        internal static int Convert(Fighter t, int delta, bool elemental) => t.Status[2] == Absorb && elemental ? -delta : delta;
     }
 
     /// <summary>Counts what the party did and turns it into the rank of the ending window.</summary>

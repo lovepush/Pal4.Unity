@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using Pal4.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -23,18 +24,29 @@ namespace Pal4.Game
     [DefaultExecutionOrder(900)] public sealed class Visuals : MonoBehaviour
     {
         public static Visuals Instance { get; private set; } Main _g; UniversalRenderPipelineAsset _asset; UniversalRenderPipeline _pipe; UniversalAdditionalCameraData _data; public Camera Eye { get; private set; }
-        public static Visuals Create(Main g) { var v = g.gameObject.AddComponent<Visuals>(); v._g = g; v.Eye = g.Rig.Camera; v._data = v.Eye.GetUniversalAdditionalCameraData(); v._asset = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset; Instance = v; MetricsFeature.Drawn += v.Seen; RenderPipelineManager.beginCameraRendering += v.Begins; RenderPipelineManager.endCameraRendering += v.Ends; Pace(); return v; }
-        void OnDestroy() { MetricsFeature.Drawn -= Seen; RenderPipelineManager.beginCameraRendering -= Begins; RenderPipelineManager.endCameraRendering -= Ends; if (_mirrorPicture != null) _mirrorPicture.Release(); if (Instance == this) Instance = null; }
+        public static Visuals Create(Main g) { var v = g.gameObject.AddComponent<Visuals>(); v._g = g; v.Eye = g.Rig.Camera; v._data = v.Eye.GetUniversalAdditionalCameraData(); v._asset = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset; Instance = v; Thrift(Thrifty); /* made at the title, so that the first place need not wait for it */ if (Enhanced) CloudNoise.Ready(); MetricsFeature.Drawn += v.Seen; RenderPipelineManager.beginCameraRendering += v.Begins; RenderPipelineManager.endCameraRendering += v.Ends; Pace(); return v; }
+        void OnDestroy() { MetricsFeature.Drawn -= Seen; RenderPipelineManager.beginCameraRendering -= Begins; RenderPipelineManager.endCameraRendering -= Ends; _mirror1.Release(); _mirror2.Release(); if (Instance == this) Instance = null; }
 
+        /// Telephones: what costs much and can hardly be seen on a small screen is left out. A test may ask for it on a computer.
+        public static bool Thrifty = Application.isMobilePlatform || Array.IndexOf(Environment.GetCommandLineArgs(), "-thrifty") >= 0;
+        public static void Thrift(bool on) { Thrifty = on; if (on) Shader.EnableKeyword("_PAL4_THRIFTY"); else Shader.DisableKeyword("_PAL4_THRIFTY"); }
         // ---- original or enhanced
         /// Read while pictures are loaded, also before the first scene.
-        public static bool Enhanced => Options.Enhanced; public bool Occlusion => Enhanced && Options.Occlusion && !Film; public static bool Water => Enhanced && Options.Water; public static bool Fire => Enhanced && Options.Fire; bool Film => _g.Hud != null && _g.Hud.LookNow >= 0;
+        public static bool Enhanced => Options.Enhanced; public bool Occlusion => Enhanced && Options.Occlusion && !Film; public static bool Water => Enhanced && Options.Water; public static bool Fire => Enhanced && Options.Fire; public static bool Sun => Enhanced && Options.Sun; public static bool Lens => Enhanced && Options.Lens != Blur.Off; public readonly Focus Focus = new Focus(); bool Film => _g.Hud != null && _g.Hud.LookNow >= 0;
         /// Takes over a changed choice at once.
-        public void Changed(bool pictures) { if (pictures) { Atlas.Forget(); _g.Redress(); } _dirty = true; SceneView s = SceneView.Live; if (s != null) { foreach (WaterFace w in s.Waters) w.Apply(); s.Shadows(Fire); } }
+        public void Changed(bool pictures) { if (pictures) { Atlas.Forget(); _g.Redress(); } _dirty = true; SceneView s = SceneView.Live; if (s != null) { foreach (WaterFace w in s.Waters) w.Apply(); foreach (FlowFace f in s.Flows) f.Apply(); s.Shadows(Fire); if (s.Shaped != null) s.Shaped.Again(); if (s.Trees != null) s.Trees.Again(); if (s.Wind != null) s.Wind.Again(); if (s.Surfaces != null) s.Surfaces.Again(); if (s.Scatter != null) s.Scatter.Again(); if (s.Life != null) s.Life.Again(); if (s.Plants != null) s.Plants.Again(); if (s.Clouds != null) s.Clouds.Again(); } }
 
         // ---- pace
-        public static readonly int[] Rates = { 0, 30, 60, 90, 120, 144, 165, 240 };
-        public static void Pace() { bool phone = Application.isMobilePlatform; QualitySettings.vSyncCount = Options.VSync && !phone ? 1 : 0; int cap = Options.Rate; double hz = Screen.currentResolution.refreshRateRatio.value; Application.targetFrameRate = cap > 0 ? cap : phone ? 60 : Mathf.Clamp(Mathf.RoundToInt((float)(hz > 1 ? hz : 60)), 30, 360); }
+        public static readonly int[] Rates = { 0, 30, 60, 90, 120, 144, 165, 240, -1 };
+        public static void Pace() { bool phone = Application.isMobilePlatform; bool vsync = Options.VSync && !phone; QualitySettings.vSyncCount = vsync ? 1 : 0; int cap = Options.Rate; double hz = Screen.currentResolution.refreshRateRatio.value; int autoCap = phone ? 60 : hz > 75 && !vsync ? Mathf.FloorToInt((float)hz) - 3 : Mathf.RoundToInt((float)(hz > 1 ? hz : 60)); if (phone) { /* there is no "as many as there are": without a number a telephone gives 30 */ _pace.Set(cap < 0 ? hz : cap > 0 ? cap : autoCap, hz); _from = -1; Application.targetFrameRate = Mathf.RoundToInt((float)_pace.Ask); return; } Application.targetFrameRate = cap < 0 ? -1 : cap > 0 ? cap : Mathf.Clamp(autoCap, 30, 360); }
+        static readonly PaceKeeper _pace = new PaceKeeper(); static float _from = -1; static int _counted; static readonly Easing _ease = new Easing(); public static void Unease() { _ease.Clear(); if (Instance != null) Instance._dirty = true; }
+        /// Telephones: is the wish for a pace what comes out of it?
+        void Update()
+        {
+            if (!Application.isMobilePlatform) return; float now = Time.realtimeSinceStartup; bool still = !_g.Loading && Application.isFocused && Time.unscaledDeltaTime < 0.2f && Application.targetFrameRate == Mathf.RoundToInt((float)_pace.Ask); if (!still || _from < 0) { /* half a second to settle */ _from = now + 0.5f; _counted = 0; return; }
+            if (now < _from) { _counted = 0; return; } _counted++; if (now - _from < 1) return; float got = _counted / (now - _from); _from = now; _counted = 0; if (!_pace.Take(got)) { if (Options.Eased && Now == Scaling.Native && !Film && _ease.Take(got, Math.Min(_pace.Wish, _pace.Screen))) { _dirty = true; _from = -1; Debug.Log($"[pace] {got:0} of {_pace.Wish:0} a second: the scene is drawn at {_ease.Share * 100:0} %"); } return; }
+            Application.targetFrameRate = Mathf.RoundToInt((float)_pace.Ask); _from = -1; Debug.Log($"[pace] {got:0} a second for a wish of {_pace.Wish:0}: now asking for {_pace.Ask:0}");
+        }
 
         // ---- upscaling
         public static string Id(Scaling m) { switch (m) { case Scaling.Stp: return "unity.stp"; case Scaling.Fsr1: return "amd.fsr1"; case Scaling.Dlss: return "nvidia.dlss4"; case Scaling.Fsr2: return "amd.fsr2"; case Scaling.Fsr3: return "amd.fsr3"; case Scaling.Fsr4: return "amd.fsr4"; default: return "unity.bilinear"; } }
@@ -49,9 +61,9 @@ namespace Pal4.Game
         void Look() { Ready.Clear(); foreach (Scaling m in Order) { if (m <= Scaling.Basic) { Ready.Add(m); continue; } if (!UpscalerRegistry.s_RegisteredUpscalers.TryGetValue(Id(m), out var r)) continue; try { if (((IUpscaler)Activator.CreateInstance(r.UpscalerType)).isSupportedOnDevice) Ready.Add(m); } catch (Exception e) { Debug.Log($"[scale] {m}: {e.GetBaseException().Message}"); } } Debug.Log("[scale] ready: " + string.Join(", ", Ready.ConvertAll(Label))); }
         void Choose()
         {
-            if (_asset == null || !(RenderPipelineManager.currentPipeline is UniversalRenderPipeline p)) return; bool other = p != _pipe; if (other) { _pipe = p; Look(); _dirty = true; } if (!_dirty) return; _dirty = false; Scaling want = Film ? Scaling.Native : Options.Method; if (!Ready.Contains(want)) want = want <= Scaling.Basic ? want : Scaling.Basic; Sharpness q = Options.Sharp; float scale = Scale(want, q, Options.Scale); if (_broken.Contains(want)) want = Scaling.Basic;
+            if (_asset == null || !(RenderPipelineManager.currentPipeline is UniversalRenderPipeline p)) return; bool other = p != _pipe; if (other) { _pipe = p; Look(); _dirty = true; } if (!_dirty) return; _dirty = false; Scaling want = Film ? Scaling.Native : Options.Method; if (!Ready.Contains(want)) want = want <= Scaling.Basic ? want : Scaling.Basic; Sharpness q = Options.Sharp; float scale = Scale(want, q, Options.Scale); if (want == Scaling.Native && Application.isMobilePlatform && Options.Eased && !Film) scale = (float)_ease.Share; if (_broken.Contains(want)) want = Scaling.Basic;
             if (!other && want == Now && q == _step && Mathf.Approximately(scale, _asset.renderScale) && !_first) return; _first = false; if (!_pipe.SetUpscaler(Id(want))) { if (want > Scaling.Basic) { _broken.Add(want); Ready.Remove(want); want = Scaling.Basic; _pipe.SetUpscaler(Id(want)); } }
-            Now = want; _step = q; _w = 0; string id = Id(want); UpscalerOptions o = _asset.upscalerOptions.Find(x => x != null && x.upscalerId == id); Step(o, q, scale); _asset.renderScale = scale; /* the ones that gather frames smooth edges themselves */ bool gathers = Temporal(want); _asset.msaaSampleCount = gathers ? 1 : 4; Eye.allowMSAA = !gathers; _data.antialiasing = gathers ? AntialiasingMode.TemporalAntiAliasing : AntialiasingMode.None; _data.renderPostProcessing = want >= Scaling.Stp; Eye.allowDynamicResolution = false; _data.resetHistory = true; Debug.Log($"[scale] {Label(want)} {Label(q)} {scale:0.00}");
+            Now = want; _step = q; _w = 0; string id = Id(want); UpscalerOptions o = _asset.upscalerOptions.Find(x => x != null && x.upscalerId == id); Step(o, q, scale); _asset.renderScale = scale; /* the ones that gather frames smooth edges themselves */ bool gathers = Temporal(want); _asset.msaaSampleCount = gathers ? 1 : Thrifty ? 2 : 4; Eye.allowMSAA = !gathers; _data.antialiasing = gathers ? AntialiasingMode.TemporalAntiAliasing : AntialiasingMode.None; _data.renderPostProcessing = want >= Scaling.Stp; Eye.allowDynamicResolution = false; _data.resetHistory = true; Debug.Log($"[scale] {Label(want)} {Label(q)} {scale:0.00}");
         }
         /// The makers of DLSS and FSR name steps of their own; the rest takes the plain number.
         static void Step(UpscalerOptions o, Sharpness q, float scale)
@@ -78,34 +90,99 @@ namespace Pal4.Game
         // ---- every frame, after the camera has moved
         bool _film; void LateUpdate()
         {
-            if (Film != _film) { _film = Film; _dirty = true; } Choose(); Transform t = Eye.transform; if (Temporal(Now) && (Vector3.Distance(_at, t.position) > 150 || Quaternion.Angle(_turn, t.rotation) > 45)) _data.resetHistory = true; _at = t.position; _turn = t.rotation; SceneView s = SceneView.Live; bool wet = Water && !Film && s != null && s.isActiveAndEnabled && s.Waters.Count > 0; if (_mirror != null) _mirror.enabled = false; if (wet) wet = Mirror(s); if (wet != _wet || _firstWater) { _wet = wet; _firstWater = false; _data.requiresColorOption = wet ? CameraOverrideOption.On : CameraOverrideOption.Off; _data.requiresDepthOption = wet ? CameraOverrideOption.On : CameraOverrideOption.Off; }
-            float far = Fire && s != null && s.Fires.Count > 0 ? 2400 : 0; if (_asset != null && _asset.shadowDistance != far) _asset.shadowDistance = far; if (s != null) s.Burn(Fire && !Film, _g.Player != null && _g.Battle == null ? _g.Player.transform.position : t.position + t.forward * 300);
+            if (Film != _film) { _film = Film; _dirty = true; } Choose(); Transform t = Eye.transform; if (Temporal(Now) && (Vector3.Distance(_at, t.position) > 150 || Quaternion.Angle(_turn, t.rotation) > 45)) _data.resetHistory = true; _at = t.position; _turn = t.rotation; SceneView s = SceneView.Live; bool hasWater = Water && !Film && s != null && s.isActiveAndEnabled && (s.Waters.Count > 0 || s.Flows.Count > 0); /* what only the mirrors see: water that cannot be drawn there as it is here */ if ((Eye.cullingMask & 1 << 3) != 0) Eye.cullingMask &= ~(1 << 3); _mirror1.Disable(); _mirror2.Disable(); if (hasWater) Mirror(s); else { _mirror1.ClearGlobal(); _mirror2.ClearGlobal(); } if (hasWater != _wet || _firstWater) { _wet = hasWater; _firstWater = false; _data.requiresColorOption = hasWater ? CameraOverrideOption.On : CameraOverrideOption.Off; _data.requiresDepthOption = hasWater ? CameraOverrideOption.On : CameraOverrideOption.Off; }
+            Focus.Aim(_g, Eye, Lens && !Film);
+            if (s != null && s.Sun != null) s.Sun.Shine(Sun && !Film);
+            if (s != null) s.Burn(Fire && !Film, _g.Player != null && _g.Battle == null ? _g.Player.transform.position : t.position + t.forward * 300);
+            float far = s != null && s.Sunny ? SceneSun.Far : Fire && !Film && s != null && s.Fires.Count > 0 ? 2400 : 0; if (_asset != null && _asset.shadowDistance != far) _asset.shadowDistance = far;
         }
 
-        // ---- the mirror picture of the nearest water in sight
-        bool _wet, _firstWater = true; Camera _mirror; RenderTexture _mirrorPicture; readonly Plane[] _view = new Plane[6]; public int Mirrored { get; private set; } public float MirrorHeight { get; private set; }
-        static readonly int Picture = Shader.PropertyToID("_MirrorTex"), Matrix = Shader.PropertyToID("_MirrorVP"), Level = Shader.PropertyToID("_MirrorLevel"), See = Shader.PropertyToID("_See");
-        public void Reflect() { if (_mirror != null && _mirror.enabled) _mirror.Render(); }
+        // ---- planar reflection for up to two distinct flat water heights in view (e.g. M03/1 lake + forest stream)
+        sealed class MirrorRig
+        {
+            public Camera Camera;
+            public RenderTexture Picture;
+            public readonly int TexId, VpId, LevelId;
+            public float Height;
+            public MirrorRig(string tex, string vp, string level) { TexId = Shader.PropertyToID(tex); VpId = Shader.PropertyToID(vp); LevelId = Shader.PropertyToID(level); }
+            public void Disable() { if (Camera != null) Camera.enabled = false; }
+            public void ClearGlobal() { Shader.SetGlobalVector(LevelId, Vector4.zero); }
+            public void Release() { if (Picture != null) { Picture.Release(); Picture = null; } }
+        }
+        bool _wet, _firstWater = true; readonly MirrorRig _mirror1 = new MirrorRig("_MirrorTex", "_MirrorVP", "_MirrorLevel"), _mirror2 = new MirrorRig("_MirrorTex2", "_MirrorVP2", "_MirrorLevel2"); readonly Plane[] _view = new Plane[6]; public int Mirrored { get; private set; } public float MirrorHeight { get; private set; } public float MirrorHeight2 => _mirror2.Camera != null && _mirror2.Camera.enabled ? _mirror2.Height : float.NaN;
+        static readonly int See = Shader.PropertyToID("_See");
+        public void Reflect() { if (_mirror1.Camera != null && _mirror1.Camera.enabled) _mirror1.Camera.Render(); if (_mirror2.Camera != null && _mirror2.Camera.enabled) _mirror2.Camera.Render(); }
+        internal bool IsMirror(Camera c) => c != null && (c == _mirror1.Camera || c == _mirror2.Camera);
         /// Nothing stands between the mirror and the player.
-        Vector4 _see; void Begins(ScriptableRenderContext x, Camera c) { if (c != _mirror || c == null) return; _see = Shader.GetGlobalVector(See); Shader.SetGlobalVector(See, Vector4.zero); } void Ends(ScriptableRenderContext x, Camera c) { if (c != _mirror || c == null) return; Shader.SetGlobalVector(See, _see); Mirrored++; }
+        Vector4 _see; void Begins(ScriptableRenderContext x, Camera c) { if (!IsMirror(c)) return; _see = Shader.GetGlobalVector(See); Shader.SetGlobalVector(See, Vector4.zero); } void Ends(ScriptableRenderContext x, Camera c) { if (!IsMirror(c)) return; Shader.SetGlobalVector(See, _see); Mirrored++; }
+        static float WaterScore(Camera eye, Bounds b)
+        {
+            Vector3 at = eye.transform.position, fwd = eye.transform.forward;
+            Vector3 nearest = b.ClosestPoint(at);
+            float distSq = Mathf.Max(25f, (nearest - at).sqrMagnitude);
+            float area = Mathf.Max(100f, b.size.x * b.size.z);
+            float align = Mathf.Max(Vector3.Dot(fwd, (b.center - at).normalized), Vector3.Dot(fwd, (nearest - at).normalized));
+            float dirWeight = Mathf.Lerp(0.35f, 1.4f, Mathf.Clamp01(align * 0.5f + 0.5f));
+            return Mathf.Sqrt(area) * dirWeight / Mathf.Sqrt(distSq);
+        }
+        void RenderMirror(MirrorRig rig, float y, float depth, string label)
+        {
+            if (rig.Camera == null)
+            {
+                rig.Camera = new GameObject(label).AddComponent<Camera>(); rig.Camera.transform.SetParent(transform, false); rig.Camera.enabled = false;
+                rig.Camera.cullingMask = ~(1 << 5 | 1 << 4); rig.Camera.clearFlags = CameraClearFlags.SolidColor; rig.Camera.backgroundColor = Color.clear;
+                rig.Camera.allowHDR = false; rig.Camera.allowMSAA = false;
+                var d = rig.Camera.GetUniversalAdditionalCameraData(); d.renderShadows = false; d.renderPostProcessing = false; d.requiresColorOption = d.requiresDepthOption = CameraOverrideOption.Off;
+            }
+            int high = Mathf.Clamp(Eye.pixelHeight / 2, 240, 540), wide = Mathf.Max(16, Mathf.RoundToInt(high * Eye.aspect));
+            if (rig.Picture == null || rig.Picture.width != wide || rig.Picture.height != high) { rig.Release(); rig.Camera.targetTexture = null; rig.Picture = new RenderTexture(wide, high, 24) { name = label, wrapMode = TextureWrapMode.Clamp }; }
+            Vector3 at = Eye.transform.position;
+            var flip = Matrix4x4.identity; flip.m11 = -1; flip.m13 = 2 * y;
+            Matrix4x4 view = Eye.worldToCameraMatrix * flip;
+            rig.Camera.targetTexture = rig.Picture; rig.Camera.nearClipPlane = Eye.nearClipPlane; rig.Camera.farClipPlane = Eye.farClipPlane; rig.Camera.fieldOfView = Eye.fieldOfView; rig.Camera.aspect = Eye.aspect;
+            Vector3 under = at; under.y = 2 * y - at.y; rig.Camera.transform.position = under;
+            Vector3 rf = Eye.transform.forward; rf.y = -rf.y; Vector3 ru = Eye.transform.up; ru.y = -ru.y;
+            if (rf.sqrMagnitude > 1e-6f && ru.sqrMagnitude > 1e-6f) rig.Camera.transform.rotation = Quaternion.LookRotation(rf, -ru);
+            rig.Camera.worldToCameraMatrix = view; rig.Camera.ResetProjectionMatrix();
+            /* clip geometry under the water plane when the camera looks downward enough for a well-conditioned oblique near plane */
+            Vector3 p = view.MultiplyPoint(new Vector3(0, y - 0.5f, 0)), n = view.MultiplyVector(Vector3.up).normalized;
+            Matrix4x4 proj = Vector3.Dot(p, n) > 0.5f && n.z < -0.05f ? rig.Camera.CalculateObliqueMatrix(new Vector4(n.x, n.y, n.z, -Vector3.Dot(p, n))) : rig.Camera.projectionMatrix;
+            Matrix4x4 lens = Matrix4x4.Scale(new Vector3(-1, 1, 1)) * proj;
+            rig.Camera.projectionMatrix = lens; rig.Camera.depth = depth; rig.Camera.enabled = true; rig.Height = y;
+            Shader.SetGlobalTexture(rig.TexId, rig.Picture); Shader.SetGlobalMatrix(rig.VpId, lens * view); Shader.SetGlobalVector(rig.LevelId, new Vector4(y, 1));
+        }
         bool Mirror(SceneView s)
         {
-            GeometryUtility.CalculateFrustumPlanes(Eye, _view); WaterFace best = null; float near = float.MaxValue; bool any = false; Vector3 at = Eye.transform.position; foreach (WaterFace w in s.Waters) { if (w == null || !w.isActiveAndEnabled) continue; Bounds b = w.Bounds; if (!GeometryUtility.TestPlanesAABB(_view, b)) continue; any = true; if (!w.Flat || at.y < b.center.y + 1) continue; float d = b.SqrDistance(at); if (d < near) { near = d; best = w; } }
-            if (best == null) { Shader.SetGlobalVector(Level, new Vector4(0, 0)); return any; }
-            if (_mirror == null) { _mirror = new GameObject("mirror").AddComponent<Camera>(); _mirror.transform.SetParent(transform, false); _mirror.enabled = false; _mirror.cullingMask = ~(1 << 5 | 1 << 4); _mirror.clearFlags = CameraClearFlags.SolidColor; _mirror.backgroundColor = Color.clear; _mirror.allowHDR = false; _mirror.allowMSAA = false; var d = _mirror.GetUniversalAdditionalCameraData(); d.renderShadows = false; d.renderPostProcessing = false; d.requiresColorOption = d.requiresDepthOption = CameraOverrideOption.Off; }
-            int high = Mathf.Clamp(Eye.pixelHeight / 2, 240, 540), wide = Mathf.Max(16, Mathf.RoundToInt(high * Eye.aspect)); if (_mirrorPicture == null || _mirrorPicture.width != wide || _mirrorPicture.height != high) { if (_mirrorPicture != null) _mirrorPicture.Release(); _mirror.targetTexture = null; _mirrorPicture = new RenderTexture(wide, high, 24) { name = "mirror", wrapMode = TextureWrapMode.Clamp }; }
-            float y = best.Bounds.center.y; var flip = Matrix4x4.identity; flip.m11 = -1; flip.m13 = 2 * y; Matrix4x4 view = Eye.worldToCameraMatrix * flip; _mirror.targetTexture = _mirrorPicture; _mirror.nearClipPlane = Eye.nearClipPlane; _mirror.farClipPlane = Eye.farClipPlane; _mirror.fieldOfView = Eye.fieldOfView; _mirror.aspect = Eye.aspect; Vector3 under = at; under.y = 2 * y - at.y; _mirror.transform.position = under;
-            /* what lies below the water is cut off; the picture is turned left to right, so that front faces stay front faces */ Vector3 p = view.MultiplyPoint(new Vector3(0, y + 0.5f, 0)), n = view.MultiplyVector(Vector3.up).normalized; _mirror.worldToCameraMatrix = view; _mirror.ResetProjectionMatrix(); Matrix4x4 lens = Matrix4x4.Scale(new Vector3(-1, 1, 1)) * _mirror.CalculateObliqueMatrix(new Vector4(n.x, n.y, n.z, -Vector3.Dot(p, n))); _mirror.projectionMatrix = lens;
-            /* drawn with the frame, just before the eye: a picture of its own would wait for the card once more */ _mirror.depth = Eye.depth - 1; _mirror.enabled = true; MirrorHeight = y; Shader.SetGlobalTexture(Picture, _mirrorPicture); Shader.SetGlobalMatrix(Matrix, lens * view); Shader.SetGlobalVector(Level, new Vector4(y, 1)); return true;
+            GeometryUtility.CalculateFrustumPlanes(Eye, _view);
+            WaterFace best1 = null, best2 = null; float score1 = -1, score2 = -1; bool any = false; Vector3 at = Eye.transform.position;
+            var candidates = new List<(WaterFace w, float y, float score)>();
+            foreach (WaterFace w in s.Waters)
+            {
+                if (w == null || !w.isActiveAndEnabled) continue; Bounds b = w.Bounds;
+                if (!GeometryUtility.TestPlanesAABB(_view, b)) continue; any = true;
+                if (!w.Flat || at.y < b.center.y + 0.1f) continue;
+                float sc = WaterScore(Eye, b);
+                candidates.Add((w, b.center.y, sc));
+                if (sc > score1) { score1 = sc; best1 = w; }
+            }
+            if (best1 == null) { _mirror1.ClearGlobal(); _mirror2.ClearGlobal(); return any; }
+            float y1 = best1.Bounds.center.y;
+            foreach (var c in candidates) if (Mathf.Abs(c.y - y1) >= 5.5f && c.score > score2) { score2 = c.score; best2 = c.w; }
+            RenderMirror(_mirror1, y1, Eye.depth - 2, "mirror"); MirrorHeight = y1;
+            if (best2 != null) RenderMirror(_mirror2, best2.Bounds.center.y, Eye.depth - 1, "mirror2");
+            else _mirror2.ClearGlobal();
+            return true;
         }
     }
 
     /// One level piece of water: the plain picture of the original, or the same picture with waves, depth and a mirror.
     public sealed class WaterFace : MonoBehaviour
     {
-        static readonly Regex Names = new Regex("^w\\d{4}$", RegexOptions.IgnoreCase); public static bool Is(string texture) => Names.IsMatch(texture); static Shader _shader; Renderer _r; Material _plain, _wet; public bool Flat; public Bounds Bounds => _r.bounds;
+        static readonly Regex Names = new Regex("^w\\d{4}$", RegexOptions.IgnoreCase); public static bool Is(string texture) => Names.IsMatch(texture); static Shader _shader; Renderer _r; Material _plain, _wet; Texture _seqTex; Vector4 _r0 = new Vector4(1, 0, 0, 0), _r1 = new Vector4(0, 1, 0, 0); bool _uvBound; public bool Flat; public Bounds Bounds => _r.bounds; public Material Plain => _plain;
         public void Begin(bool flat) { _r = GetComponent<Renderer>(); _plain = _r.sharedMaterial; Flat = flat; gameObject.layer = 4; Apply(); }
-        public void Apply() { if (Visuals.Water && _wet == null) { if (_shader == null) _shader = Resources.Load<Shader>("Shaders/Pal4Water"); if (_shader == null) return; _wet = new Material(_shader); _wet.SetTexture("_MainTex", _plain.GetTexture("_MainTex")); _wet.SetTexture("_LightTex", _plain.GetTexture("_LightTex")); foreach (string n in new[] { "_Color", "_Saturation", "_Scroll" }) _wet.SetVector(n, _plain.GetVector(n)); _wet.renderQueue = 2900; } _r.sharedMaterial = Visuals.Water ? _wet : _plain; }
+        public void SetTexture(Texture2D tex) { if (tex == null) return; _seqTex = tex; if (_plain != null) _plain.SetTexture("_MainTex", tex); if (_wet != null) _wet.SetTexture("_MainTex", tex); }
+        public void SetUvTransform(Vector4 r0, Vector4 r1) { _uvBound = true; _r0 = r0; _r1 = r1; if (_wet != null) { _wet.SetVector("_Scroll", Vector4.zero); _wet.SetVector("_UvRow0", r0); _wet.SetVector("_UvRow1", r1); } }
+        public void Apply() { if (Visuals.Water && _wet == null) { if (_shader == null) _shader = Resources.Load<Shader>("Shaders/Pal4Water"); if (_shader == null) return; _wet = new Material(_shader); _wet.SetTexture("_MainTex", _seqTex != null ? _seqTex : _plain.GetTexture("_MainTex")); _wet.SetTexture("_LightTex", _plain.GetTexture("_LightTex")); foreach (string n in new[] { "_Color", "_Saturation", "_Scroll" }) _wet.SetVector(n, _plain.GetVector(n)); if (_uvBound) { _wet.SetVector("_Scroll", Vector4.zero); _wet.SetVector("_UvRow0", _r0); _wet.SetVector("_UvRow1", _r1); } _wet.renderQueue = 2900; } _r.sharedMaterial = Visuals.Water ? _wet : _plain; }
         void OnDestroy() { if (_wet != null) Destroy(_wet); }
     }
 }

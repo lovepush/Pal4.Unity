@@ -207,7 +207,7 @@ namespace Pal4.Game
     }
     public sealed class PictureWindow : GameWindow
     {
-        public List<Row> All; public int At; LayoutView _v; protected override float Dim => 0.9f; protected override void Build() { _v = LayoutView.Open(Ui, Stage, "PictureViewWindow"); if (_v == null) { Close(); return; } _v.Click("BtnClose", Close); _v.Click("BtnLeft", () => Turn(-1)); _v.Click("BtnRight", () => Turn(1)); Turn(0); }
+        public List<Row> All; public int At; LayoutView _v; GameWindow _under; /* the backdrop is seen around the picture as around the small ones, which go away meanwhile */ public override void Close() { if (_under != null) _under.gameObject.SetActive(true); base.Close(); } protected override void Build() { int own = G.Windows.IndexOf(this); if (own > 0 && G.Windows[own - 1] is GalleryWindow g) { _under = g; g.gameObject.SetActive(false); } _v = LayoutView.Open(Ui, Stage, "PictureViewWindow"); if (_v == null) { Close(); return; } _v.Click("BtnClose", Close); _v.Click("BtnLeft", () => Turn(-1)); _v.Click("BtnRight", () => Turn(1)); Turn(0); }
         void Turn(int d) { At = (At + d + All.Count) % All.Count; Sprite s = Atlas.File("picture\\" + All[At].S("FILE")); if (s == null) Debug.LogWarning("picture missing " + All[At].S("FILE")); _v.Image("Image", s); }
         public override void Tick(Controls c) { if (c.Cancel || c.Menu) Close(); else if (c.Left || c.Prev) Turn(-1); else if (c.Right || c.Next || c.Confirm) Turn(1); }
     }
@@ -228,14 +228,14 @@ namespace Pal4.Game
         static readonly string[] Heads = { "标题画面", "场景", "人物", "物品", "装备", "仙术与特技", "任务", "战斗", "商店", "铸造" }; public int Topic = 1; LayoutView _v; ListView _head, _list; ScrollText _text; bool _right;
         protected override void Build() { _v = LayoutView.Open(Ui, Stage, "HelpWindow"); if (_v == null || !_v.Lists.TryGetValue("List1", out _head) || !_v.Lists.TryGetValue("List2", out _list)) { Close(); return; } _head.Widths = _list.Widths = new[] { 1f }; _v.On("ImgDisusedMask", false); _v.Click("BtnClose", Close); _text = ScrollText.On(Ui, _v.At("EditInfo"), 14, new Color(0.12f, 0.08f, 0.05f)); _head.Change = i => Fill(i); _head.Pick = i => _right = true; _list.Change = i => Tell(); _head.Fill(Heads.Select(h => new ListView.Row { Cells = new[] { h } }), Mathf.Clamp(Topic, 0, 9)); }
         void Fill(int n) { Topic = n; _list.Fill(P.Tables.All("HelpTips").Where(r => r.I("WINDOW") == n).Select(r => new ListView.Row { Cells = new[] { Ui.Rich(r.S("CLASS")).Trim('　') }, Tag = r })); }
-        void Tell() => _text.Set((_list.Current?.Tag as Row)?.S("TIPS"));
+        void Tell() => _text.Set(TouchWords.Of((_list.Current?.Tag as Row)?.S("TIPS")));
         public override void Tick(Controls c) { if (c.Cancel || c.Menu) { if (_right) _right = false; else Close(); return; } if (c.Left) _right = false; if (c.Right) _right = true; ListView l = _right ? _list : _head; if (c.Up) l.Move(-1); if (c.Down) l.Move(1); if (c.Confirm) _right = true; if (c.Zoom != 0) _text.Move(-c.Zoom * 40); }
     }
 
     /// One page of teaching on the original scroll.
     public sealed class TutorialWindow : GameWindow
     {
-        public string Words = ""; ScrollText _t; protected override float Dim => 0.35f; protected override void Build() { LayoutView v = LayoutView.Open(Ui, Stage, "TutorialWindow"); if (v == null) { Close(); return; } v.Click("BtnOk", Close); _t = ScrollText.On(Ui, v.At("EditInfo"), 17, new Color(0.12f, 0.08f, 0.05f)); _t.Set(Words); }
+        public string Words = ""; ScrollText _t; protected override float Dim => 0.35f; protected override void Build() { LayoutView v = LayoutView.Open(Ui, Stage, "TutorialWindow"); if (v == null) { Close(); return; } v.Click("BtnOk", Close); _t = ScrollText.On(Ui, v.At("EditInfo"), 17, new Color(0.12f, 0.08f, 0.05f)); _t.Set(TouchWords.Of(Words)); }
         public override void Tick(Controls c) { if (c.Confirm || c.Cancel || c.Menu) Close(); else _t?.Steer(c); }
     }
 }

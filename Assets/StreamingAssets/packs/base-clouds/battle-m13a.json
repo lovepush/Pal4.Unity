@@ -1,0 +1,18 @@
+{
+  "cover": 0.5,
+  "sky": [
+    "tk",
+    "bg_1",
+    "bg_2"
+  ],
+  "calm": 0,
+  "low": 19,
+  "full": 33,
+  "lit": "#F4F6FF",
+  "shade": "#7888B0",
+  "height": 1.2,
+  "mist": 0.824,
+  "mistto": 148.5,
+  "mistmost": 0.47,
+  "mistcolor": "#D3E4C0"
+}

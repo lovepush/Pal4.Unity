@@ -16,7 +16,7 @@ namespace Pal4.Game
     public sealed class GameFont
     {
         public struct Cell { public bool Has; public float Advance; public int Left, Top, Width, Height; public Rect Uv; }
-        const int Side = 1024; readonly TrueType _face; readonly Dictionary<long, Cell> _cells = new Dictionary<long, Cell>(); Texture2D _sheet; int _x, _y, _row; public readonly string Name; public readonly int Size; /* grows when the sheet was emptied, so everything has to be drawn again */ public int Round { get; private set; } bool _changed;
+        const int Side = 2048; readonly TrueType _face; readonly Dictionary<long, Cell> _cells = new Dictionary<long, Cell>(); Texture2D _sheet; int _x, _y, _row; public readonly string Name; public readonly int Size; /* grows when the sheet was emptied, so everything has to be drawn again */ public int Round { get; private set; } bool _changed; public event Action Cleared;
         public Texture2D Sheet { get { if (_sheet == null) { _sheet = new Texture2D(Side, Side, TextureFormat.Alpha8, false) { name = Name, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp }; Empty(); } return _sheet; } }
         public float Ascent => _face.Ascent / (float)_face.Units; public float Descent => _face.Descent / (float)_face.Units; public float Line => Ascent + Descent;
         GameFont(string name, int size, byte[] file) { Name = name; Size = size; _face = new TrueType(file); }
@@ -28,7 +28,7 @@ namespace Pal4.Game
             try { byte[] d = GameData.Read("ui.cpk", "fonts\\" + name + ".font"); if (d == null) return null; string t = Gbk.Decode(d); Match m = Regex.Match(t, "Filename=\"([^\"]+)\""), s = Regex.Match(t, "Size=\"(\\d+)\""); if (!m.Success) return null; string file = m.Groups[1].Value.Replace('/', '\\'); file = file.Substring(file.LastIndexOf('\\') + 1); byte[] b = GameData.Read("ui.cpk", "fonts\\" + file); if (b == null) { Debug.LogWarning("font missing: " + file); return null; } var f = new GameFont(name, s.Success ? int.Parse(s.Groups[1].Value) : 13, b); Debug.Log($"[font] {name} {file} size {f.Size} line {f.Line * f.Size:0.0}"); return f; }
             catch (Exception e) when (!(e is OutOfMemoryException)) { Debug.LogWarning($"font {name}: {e.Message}"); return null; }
         }
-        void Empty() { _cells.Clear(); _x = _y = _row = 0; _sheet.SetPixelData(new byte[Side * Side], 0); _changed = true; Round++; }
+        void Empty() { _cells.Clear(); _x = _y = _row = 0; _sheet.SetPixelData(new byte[Side * Side], 0); _changed = true; Round++; Cleared?.Invoke(); }
         public Cell Get(char c, int pixels)
         {
             long key = (long)pixels << 16 | c; if (_cells.TryGetValue(key, out Cell r)) return r; Texture2D t = Sheet; int g = _face.Glyph(c); r = new Cell { Has = g != 0 || c == ' ', Advance = _face.Advance(g) * pixels }; if (c == '\u00a0' || c == '\u3000') { r.Has = true; if (g == 0) r.Advance = c == '\u3000' ? pixels : pixels / 2f; } TrueType.Shape s = g == 0 ? default : _face.Draw(g, pixels);
@@ -44,10 +44,28 @@ namespace Pal4.Game
         public void Flush() { if (_changed && _sheet != null) _sheet.Apply(false, false); _changed = false; }
     }
 
+    /// Text in a font of the system that stands in the middle of its place when it is meant to: such fonts keep more room above the characters than below, so everything stood a little low beside the pictures of its line.
+    public sealed class LevelText : Text
+    {
+        static readonly Dictionary<(string, int, int), int> Low = new Dictionary<(string, int, int), int>(); static readonly TextGenerator Measure = new TextGenerator(8);
+        /// How many dots a character stands above the middle of its line, negative when it stands below.
+        int Lift()
+        {
+            float k = pixelsPerUnit; var key = (font.name, fontSize, Mathf.RoundToInt(k * 1000)); if (Low.TryGetValue(key, out int v)) return v; TextGenerationSettings s = GetGenerationSettings(new Vector2(400, 200)); s.textAnchor = TextAnchor.MiddleCenter; s.pivot = new Vector2(0.5f, 0.5f); s.richText = false; s.lineSpacing = 1; Measure.Invalidate(); if (!Measure.PopulateWithErrors("国", s, gameObject)) return 0;
+            IList<UIVertex> q = Measure.verts; if (q.Count < 4) return 0; float low = float.MaxValue, high = float.MinValue; for (int i = 0; i < 4; i++) { low = Mathf.Min(low, q[i].position.y); high = Mathf.Max(high, q[i].position.y); } if (high - low < 1) return 0; return Low[key] = Mathf.RoundToInt((low + high) / 2);
+        }
+        protected override void OnPopulateMesh(VertexHelper v)
+        {
+            base.OnPopulateMesh(v); if (font == null || !font.dynamic || (int)alignment / 3 != 1 || v.currentVertCount == 0) return; int lift = Lift(); if (lift == 0) return; float d = -lift / pixelsPerUnit; UIVertex p = default; for (int i = 0; i < v.currentVertCount; i++) { v.PopulateUIVertex(ref p, i); p.position.y += d; v.SetUIVertex(p, i); }
+        }
+    }
     /// Behaves like the usual text, but takes the characters from a font of the game. Knows colours and sizes in the text.
     public sealed class GameText : Text
     {
-        GameFont _face; public GameFont Face { get => _face; set { _face = value; SetAllDirty(); } } float _pitch; /* distance of the lines; 0 is the height of the font */ public float Pitch { get => _pitch; set { _pitch = value; SetVerticesDirty(); } } float _drawn; int _round; public int Lines { get; private set; }
+        GameFont _face; public GameFont Face { get => _face; set { if (_face == value) return; if (isActiveAndEnabled && _face != null) _face.Cleared -= OnFontCleared; _face = value; if (isActiveAndEnabled && _face != null) _face.Cleared += OnFontCleared; SetAllDirty(); } } float _pitch; /* distance of the lines; 0 is the height of the font */ public float Pitch { get => _pitch; set { _pitch = value; SetVerticesDirty(); } } float _drawn; int _round; public int Lines { get; private set; }
+        protected override void OnEnable() { base.OnEnable(); if (_face != null) _face.Cleared += OnFontCleared; }
+        protected override void OnDisable() { if (_face != null) _face.Cleared -= OnFontCleared; base.OnDisable(); }
+        void OnFontCleared() { if (this != null && isActiveAndEnabled && !CanvasUpdateRegistry.IsRebuildingGraphics()) SetVerticesDirty(); }
         public override Texture mainTexture => _face != null ? _face.Sheet : base.mainTexture; float Scale => canvas == null ? 1 : Mathf.Max(0.1f, pixelsPerUnit);
         struct Item { public char C; public Color32 Color; public int Size; public float X; } static readonly Regex Tag = new Regex("<(/?)(color|size|b|i)(?:=#?([0-9a-zA-Z]+))?>");
         List<Item> Read(string s, Color32 plain, float scale)
@@ -68,8 +86,8 @@ namespace Pal4.Game
         }
         protected override void OnPopulateMesh(VertexHelper v)
         {
-            if (_face == null) { base.OnPopulateMesh(v); return; } v.Clear(); float k = Scale; _drawn = k; Rect r = rectTransform.rect; string s = text ?? ""; List<Item> l = null; List<(int from, int to, float width)> lines = null; for (int tries = 0; tries < 2; tries++) { int round = _face.Round; l = Read(s, color, k); lines = Break(l, horizontalOverflow == HorizontalWrapMode.Wrap ? r.width * k : float.MaxValue); if (round == _face.Round) break; } _round = _face.Round; Lines = lines.Count;
-            float size = Mathf.Max(1, Mathf.RoundToInt(fontSize * k)), high = _face.Line * size, pitch = _pitch > 0 ? _pitch * k : Mathf.Round(high * lineSpacing), all = high + pitch * (lines.Count - 1); int column = (int)alignment % 3, row = (int)alignment / 3; float top = r.yMax * k - (row == 0 ? 0 : row == 1 ? (r.height * k - all) / 2 + _face.Rise((int)size) : r.height * k - all); Vector2 snap = Snap(k); int n = 0;
+            if (_face == null) { base.OnPopulateMesh(v); return; } v.Clear(); float k = Scale; _drawn = k; Rect r = rectTransform.rect; string s = text ?? ""; float size = Mathf.Max(1, Mathf.RoundToInt(fontSize * k)); float rise = 0; List<Item> l = null; List<(int from, int to, float width)> lines = null; for (int tries = 0; tries < 2; tries++) { int round = _face.Round; rise = _face.Rise((int)size); l = Read(s, color, k); lines = Break(l, horizontalOverflow == HorizontalWrapMode.Wrap ? r.width * k : float.MaxValue); if (round == _face.Round) break; } _round = _face.Round; Lines = lines.Count;
+            float high = _face.Line * size, pitch = _pitch > 0 ? _pitch * k : Mathf.Round(high * lineSpacing), all = high + pitch * (lines.Count - 1); int column = (int)alignment % 3, row = (int)alignment / 3; float top = r.yMax * k - (row == 0 ? 0 : row == 1 ? (r.height * k - all) / 2 + rise : r.height * k - all); Vector2 snap = Snap(k); int n = 0;
             for (int i = 0; i < lines.Count; i++)
             {
                 var line = lines[i]; float x = r.xMin * k + (column == 0 ? 0 : column == 1 ? (r.width * k - line.width) / 2 : r.width * k - line.width), y = Mathf.Round(top - i * pitch - _face.Ascent * size + snap.y) - snap.y; x = Mathf.Round(x + snap.x) - snap.x;

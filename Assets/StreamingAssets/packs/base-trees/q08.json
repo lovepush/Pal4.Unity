@@ -1,0 +1,6 @@
+{
+  "twigs": [
+    {"texture": "shuye", "area": [0.58, 0, 1, 1]},
+    {"texture": "t01", "area": [0.42, 0, 1, 1]}
+  ]
+}

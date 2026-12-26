@@ -1,0 +1,8 @@
+{
+  "strength": 1,
+  "speed": 0.5,
+  "direction": 35,
+  "plants": [
+    { "texture": "jbptga22", "kind": "grass", "area": [0, 0, 0.42, 0.57], "foot": false }
+  ]
+}

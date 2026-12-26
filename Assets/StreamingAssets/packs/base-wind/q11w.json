@@ -1,0 +1,7 @@
+{
+  "strength": 1,
+  "direction": 35,
+  "plants": [
+    { "texture": "shu", "kind": "leaf", "root": "bottom", "area": [0.75, 0.27, 1, 1], "sway": 0.5 }
+  ]
+}

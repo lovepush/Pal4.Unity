@@ -1,0 +1,12 @@
+{
+  "strength": 1,
+  "direction": 35,
+  "plants": [
+    { "texture": "kus", "kind": "tree", "root": "bottom" },
+    { "texture": "kus1", "kind": "vine", "root": "top" },
+    { "texture": "p01", "kind": "grass" },
+    { "texture": "s02", "kind": "grass" },
+    { "texture": "s_sg", "kind": "leaf", "root": "bottom", "area": [0.41, 0, 1, 1] },
+    { "texture": "s_sg2", "kind": "leaf", "root": "bottom", "area": [0.37, 0, 1, 1], "sway": 0.5}
+  ]
+}

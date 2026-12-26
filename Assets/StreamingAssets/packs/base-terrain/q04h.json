@@ -1,0 +1,8 @@
+{
+  "turf": ["dikuai001", "dikuai002", "dikuai003", "dikuai004", "dikuai005", "dikuai006", "dikuai00622", "dikuai00633", "dikuai00644", "dikuai008", "dikuai00822", "dikuai00833", "dikuai00844", "dikuai009", "dikuai00922", "dikuai00933", "dikuai00944"],
+  "soil": ["dikuai007"],
+  "cliff": ["dm_02_01", "dm_02_01q", "dm_02_02", "duanmian", "duanmianchang", "duanmianduan", "zengjia4"],
+  "stone": ["daolu", "daolu2", "daoluguaijiao", "daoluzhuanzhe", "di02", "di_1", "di_2", "di_3", "shitoudizuo", "shitoudizuofangxiangshang", "shitoudizuoguaijiao2", "tadi 22", "taweilan"],
+  "roof": ["wuding2", "wuding_01", "wudingbailian", "wudingqiangyan"],
+  "building": ["cahngqiang", "da", "daqiang2", "humen2", "laofang", "matou", "menban", "qiang", "qiang04", "qiang_10", "qiang_11", "sengfangchuang", "ta", "taqiang", "wujian4", "zengjia1", "zengjia2", "zengjia3"]
+}

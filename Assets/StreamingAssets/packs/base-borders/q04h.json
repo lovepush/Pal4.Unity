@@ -1,0 +1,5 @@
+{
+  "ground": ["dikuai001", "dikuai002", "dikuai003", "dikuai004", "dikuai005", "dikuai006", "dikuai00622", "dikuai00633", "dikuai00644", "dikuai007", "dikuai008", "dikuai00822", "dikuai00833", "dikuai00844", "dikuai009", "dikuai00922", "dikuai00933", "dikuai00944"],
+  "walls": ["cahngqiang", "da", "daqiang2", "humen2", "laofang", "matou", "menban", "qiang", "qiang04", "qiang_10", "qiang_11", "sengfangchuang", "ta", "taqiang", "wujian4", "zengjia1", "zengjia2", "zengjia3"],
+  "cliffs": ["dm_02_01", "dm_02_01q", "dm_02_02", "duanmian", "duanmianchang", "duanmianduan", "zengjia4"]
+}

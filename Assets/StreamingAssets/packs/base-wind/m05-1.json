@@ -1,0 +1,9 @@
+{
+  "strength": 1,
+  "direction": 35,
+  "plants": [
+    { "texture": "hua cao", "kind": "grass" },
+    { "texture": "Pian", "kind": "tree", "root": "bottom" },
+    { "texture": "s_sg", "kind": "leaf", "root": "bottom", "area": [0.41, 0, 1, 1] }
+  ]
+}

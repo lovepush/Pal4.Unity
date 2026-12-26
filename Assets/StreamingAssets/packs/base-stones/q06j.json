@@ -1,0 +1,5 @@
+{
+  "density": 0.45,
+  "moss": ["zwdm_03", "zwdm_03_01b", "zwdm_03_02", "zwdm_03_03", "zwdm_03_03c", "zwdm_03b"],
+  "cliffs": ["zwdm_03_01c", "zwst01"]
+}

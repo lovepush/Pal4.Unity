@@ -43,7 +43,7 @@ namespace Pal4.Core
         public static void Improve(CombatStats s, Row p)
         {
             bool share = p.I("CALC_TYPE") != 0; float Whole(float v, string f) => v + (share ? (float)Math.Truncate(v * p.F(f) * 0.01) : p.F(f)); float Part(float v, string f) => share ? (float)(v + v * p.F(f) * 0.01) : v + p.F(f);
-            for (int i = 0; i < 8; i++) s.Main[i] = Whole(s.Main[i], Main[i]); for (int i = 0; i < 5; i++) s.Element[i] = Whole(s.Element[i], "EFE_" + Element[i]); for (int i = 0; i < 4; i++) s.Rate[i] = Part(s.Rate[i], Rate[i]);
+            for (int i = 0; i < 8; i++) s.Main[i] = Whole(s.Main[i], Main[i]); for (int i = 0; i < 5; i++) s.Element[i] = Whole(s.Element[i], "EFE_" + Element[i]); for (int i = 0; i < 3; i++) s.Rate[i] = Part(s.Rate[i], Rate[i]);
             for (int i = 0; i < 6; i++) { s.Extra[i] = Whole(s.Extra[i], "PAA_" + Channel[i] + "_ADD"); s.Resist[i] = Part(s.Resist[i], "PAA_" + Channel[i] + "_EXTRACT"); s.React[i] = Part(s.React[i], "PAA_" + Channel[i] + "_REACT"); }
         }
         /// <summary>Turns one piece from the bag into a piece with its own number.</summary>

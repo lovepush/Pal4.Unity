@@ -95,6 +95,8 @@ namespace Pal4.Game
         public void Show() { foreach (Thing t in _posts) if (t.Body != null && !t.Body.Visible) { t.Body.Visible = true; t.Glow = Glow("Signpost", t.At); } }
         EffectView Glow(string n, Vector3 at) => EffectView.Document(n) == null ? null : EffectView.Create(n, _g.Scene.transform, at, Quaternion.identity, 1);
         Actor Body(string model) { Actor p = _g.Player; if (!GameData.Has("palobject.cpk", $"{model}\\{model}.dff")) { Debug.LogWarning("model missing: " + model); return null; } Actor a = Actor.Create("@" + model, _g.Scene.transform, model); a.Place(p.transform.position, p.Yaw); return a; }
+        /// Whether the leader has the strength for it.
+        public bool Ready => _g.Party != null && _g.Party.Rage(_g.State.Leader) >= Cost[_g.State.Leader];
         public bool Use()
         {
             int who = _g.State.Leader; if (_g.Scene == null || _g.Player == null || !_g.Granted(26)) return false; int rage = _g.Party.Rage(who); if (rage < Cost[who]) { _g.Hud.Hint(_g.Text("GameString", 108) ?? "“气”不足", 0.5f, 0.15f, 2); return false; } _g.Party.SetRage(who, rage - Cost[who]);
@@ -129,7 +131,7 @@ namespace Pal4.Game
             _v = LayoutView.Open(Ui, Stage, Mode == 1 ? "ClickGameWindow" : "RepeatGameWindow"); if (_v == null) { End(true); return; }
             if (Mode == 1) { _v.Image("ImgBar", Atlas.Get("youshang0", "nenliangtiao")); RectTransform r = _v.At("ImgBar"); _bar = r == null ? null : r.GetComponentInChildren<Picture>(); if (_bar != null) { _bar.type = Picture.Type.Filled; _bar.fillMethod = Picture.FillMethod.Horizontal; _bar.fillOrigin = (int)Picture.OriginHorizontal.Left; _bar.fillAmount = 0; } G.Ailments.Poison(); G.Sound.Effect("WA30", 1); }
             else { _pointer = _v.At("ImgPointer"); Move(); }
-            G.Hud.Hint(G.Named(Mode == 1 ? "快速连按【确认】或连续点按屏幕，化解毒性" : "指针走到正中时按【确认】或点按屏幕"), 0.5f, 0.66f, Mode == 1 ? 4 : 1.5f);
+            G.Hud.Hint(G.Device == 3 ? Mode == 1 ? "快速连续点按屏幕，化解毒性" : "指针走到正中时点按屏幕" : G.Named(Mode == 1 ? "快速连按【确认】或连续点按屏幕，化解毒性" : "指针走到正中时按【确认】或点按屏幕"), 0.5f, 0.66f, Mode == 1 ? 4 : 1.5f);
         }
         void Move() { if (_pointer != null) _pointer.anchoredPosition = new Vector2(Place, _pointer.anchoredPosition.y); }
         public override void Tick(Controls c)

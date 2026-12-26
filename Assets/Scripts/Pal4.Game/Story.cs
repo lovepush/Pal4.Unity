@@ -10,11 +10,12 @@ namespace Pal4.Game
     /// How the story is played: by itself, faster, or left out by holding the screen for three seconds. The original has none of this.
     public sealed class StoryPlay
     {
-        public const float Need = 3, Grace = 0.35f, Rush = 40; public static readonly float[] Speeds = { 1, 1.5f, 2, 3, 5, 10 };
+        public const float Need = 3, Grace = 0.35f, Rush = 60; public static readonly float[] Speeds = { 1, 1.5f, 2, 3, 5, 10 };
         readonly Main _g; public StoryPlay(Main g) { _g = g; }
         float _held, _read, _end; bool _armed = true, _paced; float _most; string _line = "";
         /// Running through a scene that the player does not want to see.
         public bool Skipping { get; private set; } public float Held => _held; public int Skips { get; private set; } public int Films { get; private set; } public int Turned { get; private set; } /* for the tests */ public bool? Finger;
+        public void CountSkipLine() => Turned++;
         bool Film => !_g.Movie.Finished && !_g.Ui.Frame;
         /// A scene of the story has the picture: no fight, no window, no question.
         public bool Scene => _g.InGame && _g.Battle == null && _g.Scripts.Busy && _g.Windows.Count == 0 && !_g.Ui.MenuOpen;
@@ -28,7 +29,7 @@ namespace Pal4.Game
             if (_held >= Need + Grace) { _held = 0; _armed = false; Skip(); }
             _g.Ui.Hold(_held > Grace ? Mathf.Clamp01((_held - Grace) / Need) : 0, Film ? "过场动画" : "剧情"); if (Skipping) Hurry(); else Pace(); if (!Skipping) Auto(dt);
         }
-        void Skip() { Skips++; Debug.Log("[story] skip"); if (Film && !_g.Scripts.Busy) { Films++; _g.Movie.Close(); return; } Skipping = true; _end = Time.realtimeSinceStartup + 90; _g.Sound.Hush = true; _g.Sound.StopVoice(); Hurry(); }
+        void Skip() { Skips++; Debug.Log("[story] skip"); if (Film && !_g.Scripts.Busy) { Films++; _g.Movie.Close(); return; } Skipping = true; _end = Time.realtimeSinceStartup + 90; _g.Sound.Hush = true; _g.Sound.StopVoice(); _g.Sound.StopEffects(); _g.Ui.CloseTalk(); _g.Ui.Cover(true); Hurry(); }
         /// The scripts run on as they always do, only much faster and behind a dark picture, so that everything they change is changed.
         void Hurry()
         {

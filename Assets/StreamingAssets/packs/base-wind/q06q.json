@@ -1,0 +1,11 @@
+{
+  "strength": 1,
+  "direction": 35,
+  "plants": [
+    { "texture": "cao01", "kind": "grass" },
+    { "texture": "cao02", "kind": "grass" },
+    { "texture": "hehua", "kind": "grass", "sway": 0.5, "foot": false },
+    { "texture": "t_h3", "kind": "leaf", "root": "bottom", "area": [0.31, 0, 1, 1] },
+    { "texture": "t_h32", "kind": "tree", "root": "bottom" }
+  ]
+}

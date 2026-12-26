@@ -1,0 +1,20 @@
+{
+  "strength": 1,
+  "direction": 35,
+  "plants": [
+    { "texture": "cao01", "kind": "grass", "root": "bottom" },
+    { "texture": "cao02", "kind": "grass" },
+    { "texture": "cao03", "kind": "grass" },
+    { "texture": "cao03_1", "kind": "grass" },
+    { "texture": "s_cs", "kind": "leaf", "root": "bottom", "area": [0.32, 0, 1, 1] },
+    { "texture": "t02", "kind": "leaf", "root": "bottom" },
+    { "texture": "t02_1", "kind": "leaf", "root": "bottom" },
+    { "texture": "t02_2", "kind": "leaf", "root": "bottom" },
+    { "texture": "t02_3", "kind": "leaf", "root": "bottom" },
+    { "texture": "t02_4", "kind": "leaf", "root": "bottom" },
+    { "texture": "t03", "kind": "vine" },
+    { "texture": "t03_1", "kind": "vine", "sway": 0.6 },
+    { "texture": "t04", "kind": "tree", "root": "bottom" },
+    { "texture": "t05", "kind": "tree", "root": "bottom" }
+  ]
+}

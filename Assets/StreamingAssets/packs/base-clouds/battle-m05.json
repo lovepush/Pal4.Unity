@@ -1,0 +1,21 @@
+{
+  "cover": 0.55,
+  "sky": [
+    "tk",
+    "yj_01",
+    "yj_03",
+    "yj_05",
+    "yj_07",
+    "yj_09"
+  ],
+  "calm": 0,
+  "low": 19,
+  "full": 33,
+  "lit": "#C2DCE2",
+  "shade": "#5E8A9C",
+  "height": 1.2,
+  "mist": 0.867,
+  "mistto": 162.0,
+  "mistmost": 0.54,
+  "mistcolor": "#CFE2C0"
+}

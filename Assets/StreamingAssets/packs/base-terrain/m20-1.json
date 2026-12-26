@@ -1,0 +1,6 @@
+{
+  "turf": ["dimian", "dimian_1", "dimian_10", "dimian_11", "dimian_2", "dimian_3", "dimian_4", "dimian_5", "dimian_6", "dimian_8", "dimian_9"],
+  "soil": ["dimian_7"],
+  "cliff": ["shan", "shan_1", "shan_2", "shan_3"],
+  "building": ["men", "shijian", "shijian_1"]
+}

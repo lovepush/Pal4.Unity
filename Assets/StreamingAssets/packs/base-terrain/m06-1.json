@@ -1,0 +1,6 @@
+{
+  "turf": ["dm02", "dm03", "dm03_02"],
+  "soil": ["dm01"],
+  "cliff": ["dm03_01", "hole2", "tt01", "tt03", "tt06"],
+  "building": ["q01", "q02", "q03", "ttjr"]
+}

@@ -7,7 +7,13 @@ using System.IO;
 
 namespace Pal4.Core
 {
-    public sealed class RwMaterial { public string Texture = "", Mask = "", Lightmap = ""; public uint Color = 0xffffffff; }
+    public sealed class RwMaterial
+    {
+        public string Texture = "", Mask = "", Lightmap = "";
+        public uint Color = 0xffffffff;
+        public string[] UvAnims = Array.Empty<string>();
+        public string UvAnimKey => UvAnims == null || UvAnims.Length == 0 ? "" : string.Join(",", UvAnims);
+    }
     /// Indexed triangles that share a material. Normals, colors and UV layers may be null.
     public sealed class RwMesh
     {
@@ -15,6 +21,7 @@ namespace Pal4.Core
         public List<KeyValuePair<RwMaterial, List<int>>> Parts = new List<KeyValuePair<RwMaterial, List<int>>>();
         public byte[] BoneIndices; public float[] BoneWeights; public Mat[] InverseBind; // skin only
         public string Hook = ""; public bool Face, Leg; public string FaceTexture = "";
+        public Vec3 SphereCenter; public float SphereRadius;
         public int TriangleCount { get { int n = 0; foreach (var p in Parts) n += p.Value.Count / 3; return n; } }
     }
     public sealed class RwFrame { public int Parent; public Mat Local; public uint HAnimId = uint.MaxValue; }
@@ -23,10 +30,122 @@ namespace Pal4.Core
     {
         public List<RwFrame> Frames = new List<RwFrame>(); public List<RwMesh> Geometries = new List<RwMesh>(); public List<RwAtomic> Atomics = new List<RwAtomic>();
         public int[] Hierarchy = Array.Empty<int>(); // animation track / bone index -> frame
-        public Mat[] WorldFrames() { var w = new Mat[Frames.Count]; for (int i = 0; i < w.Length; i++) w[i] = Frames[i].Parent < 0 ? Frames[i].Local : w[Frames[i].Parent] * Frames[i].Local; return w; }
+        public Mat[] WorldFrames(bool rootIdentity = false)
+        {
+            var w = new Mat[Frames.Count];
+            for (int i = 0; i < w.Length; i++)
+            {
+                Mat local = i == 0 && rootIdentity ? Mat.Identity : Frames[i].Local;
+                w[i] = Frames[i].Parent < 0 ? local : w[Frames[i].Parent] * local;
+            }
+            return w;
+        }
+        /// Combined RenderWare atomic bounding sphere radius (matches ActorBindSphere / AtomicPositionUpdater).
+        public float BindSphereRadius()
+        {
+            if (Atomics.Count == 0 || Frames.Count == 0) return 0;
+            Mat[] world = WorldFrames(); bool first = true; Vec3 c = default; float cr = 0;
+            foreach (RwAtomic a in Atomics)
+            {
+                RwMesh g = Geometries[a.Geometry]; if (g.Hook.Length > 0 || g.SphereRadius <= 0 && g.TriangleCount == 0) continue;
+                Vec3 s = world[a.Frame].Point(g.SphereCenter); float sr = Math.Max(0, g.SphereRadius);
+                if (first) { c = s; cr = sr; first = false; continue; }
+                Vec3 d = s - c; float dist = (float)Math.Sqrt(d.X * d.X + d.Y * d.Y + d.Z * d.Z);
+                if (sr + dist < cr) continue;
+                if (cr + dist <= sr || dist <= 1e-6f) { c = s; cr = Math.Max(cr, sr); continue; }
+                float rd = sr - cr, inv = 1f / dist;
+                c = new Vec3((s.X + c.X + rd * d.X * inv) * 0.5f, (s.Y + c.Y + rd * d.Y * inv) * 0.5f, (s.Z + c.Z + rd * d.Z * inv) * 0.5f);
+                cr = (dist + cr + sr) * 0.5f;
+            }
+            return cr;
+        }
     }
     public struct AnimKey { public float Time, X, Y, Z, W; public Vec3 Pos; }
     public sealed class RwAnimation { public float Duration; public List<List<AnimKey>> Tracks = new List<List<AnimKey>>(); }
+    public struct RwUvKey { public float Time, U0, U1, U2, U3, U4, U5; }
+    /// RenderWare RpUVAnim animation (0x1c0 linear or 0x1c1 param), supporting multi-node evaluation and Unity V-flip mapping.
+    public sealed class RwUvAnim
+    {
+        public string Name = "";
+        public uint TypeId;
+        public float Duration;
+        public int[] NodeToUvChannel = Array.Empty<int>();
+        public List<List<RwUvKey>> Tracks = new List<List<RwUvKey>>();
+
+        static void Mul(float a00, float a01, float a10, float a11, float a20, float a21,
+                        float b00, float b01, float b10, float b11, float b20, float b21,
+                        out float c00, out float c01, out float c10, out float c11, out float c20, out float c21)
+        {
+            c00 = a00 * b00 + a01 * b10; c01 = a00 * b01 + a01 * b11;
+            c10 = a10 * b00 + a11 * b10; c11 = a10 * b01 + a11 * b11;
+            c20 = a20 * b00 + a21 * b10 + b20; c21 = a20 * b01 + a21 * b11 + b21;
+        }
+        /// Evaluates channel 0 (or requested channel) in RenderWare UV space: u' = m00*u + m10*v + m20, v' = m01*u + m11*v + m21.
+        public void EvaluateRw(float time, int channel, out float m00, out float m01, out float m10, out float m11, out float m20, out float m21)
+        {
+            m00 = 1; m01 = 0; m10 = 0; m11 = 1; m20 = 0; m21 = 0;
+            if (Duration <= 0 || Tracks.Count == 0) return;
+            float t = time;
+            if (t < 0) t = t % Duration + Duration;
+            if (t > Duration) { t %= Duration; if (t == 0) t = Duration; }
+            for (int n = 0; n < Tracks.Count; n++)
+            {
+                int ch = n < NodeToUvChannel.Length ? NodeToUvChannel[n] : 0;
+                if (ch != channel) continue;
+                List<RwUvKey> tr = Tracks[n]; if (tr.Count == 0) continue;
+                int lo = 0;
+                for (int i = 0; i + 1 < tr.Count; i++) { if (tr[i + 1].Time >= t) { lo = i; break; } lo = i; }
+                RwUvKey k0 = tr[lo], k1 = lo + 1 < tr.Count ? tr[lo + 1] : k0;
+                float dt = k1.Time - k0.Time, f = dt > 1e-6f ? Math.Max(0f, Math.Min(1f, (t - k0.Time) / dt)) : 0f;
+                float n00, n01, n10, n11, n20, n21;
+                if (TypeId == 0x1c1)
+                {
+                    float a = k1.U0 - k0.U0;
+                    const float Pi = (float)Math.PI, TwoPi = Pi * 2f;
+                    while (a < -Pi) a += TwoPi; while (a > Pi) a -= TwoPi;
+                    float theta = k0.U0 + a * f;
+                    float s0 = k0.U1 + (k1.U1 - k0.U1) * f;
+                    float s1 = k0.U2 + (k1.U2 - k0.U2) * f;
+                    float skew = k0.U3 + (k1.U3 - k0.U3) * f;
+                    float tx = k0.U4 + (k1.U4 - k0.U4) * f;
+                    float ty = k0.U5 + (k1.U5 - k0.U5) * f;
+                    n00 = s0; n01 = skew; n10 = 0; n11 = s1; n20 = tx; n21 = ty;
+                    if (Math.Abs(theta) > 1e-6f)
+                    {
+                        // Match librw uvAnimParamApplyCB: M * T(-0.5,-0.5) * Rz(theta) * T(0.5,0.5)
+                        float cs = (float)Math.Cos(theta), sn = (float)Math.Sin(theta);
+                        Mul(n00, n01, n10, n11, n20, n21, 1, 0, 0, 1, -0.5f, -0.5f, out n00, out n01, out n10, out n11, out n20, out n21);
+                        Mul(n00, n01, n10, n11, n20, n21, cs, sn, -sn, cs, 0, 0, out n00, out n01, out n10, out n11, out n20, out n21);
+                        Mul(n00, n01, n10, n11, n20, n21, 1, 0, 0, 1, 0.5f, 0.5f, out n00, out n01, out n10, out n11, out n20, out n21);
+                    }
+                }
+                else
+                {
+                    n00 = k0.U0 + (k1.U0 - k0.U0) * f; n01 = k0.U1 + (k1.U1 - k0.U1) * f;
+                    n10 = k0.U2 + (k1.U2 - k0.U2) * f; n11 = k0.U3 + (k1.U3 - k0.U3) * f;
+                    n20 = k0.U4 + (k1.U4 - k0.U4) * f; n21 = k0.U5 + (k1.U5 - k0.U5) * f;
+                }
+                // Pre-concatenate node matrix into channel transform (COMBINEPRECONCAT).
+                Mul(n00, n01, n10, n11, n20, n21, m00, m01, m10, m11, m20, m21, out m00, out m01, out m10, out m11, out m20, out m21);
+            }
+        }
+        /// Evaluates a list of material animation slots and converts RW UV transform into Unity UV space (v_unity = 1 - v_rw).
+        public static void EvaluateUnity(IList<RwUvAnim> anims, float time, out float r0x, out float r0y, out float r0z, out float r1x, out float r1y, out float r1z)
+        {
+            float m00 = 1, m01 = 0, m10 = 0, m11 = 1, m20 = 0, m21 = 0;
+            for (int i = 0; i < anims.Count; i++)
+            {
+                if (anims[i] == null) continue;
+                anims[i].EvaluateRw(time, 0, out float n00, out float n01, out float n10, out float n11, out float n20, out float n21);
+                Mul(n00, n01, n10, n11, n20, n21, m00, m01, m10, m11, m20, m21, out m00, out m01, out m10, out m11, out m20, out m21);
+            }
+            // Conjugation by V -> 1 - V:
+            // u' = m00 * u + (-m10) * v + (m10 + m20)
+            // v' = (-m01) * u + m11 * v + (1 - m11 - m21)
+            r0x = m00; r0y = -m10; r0z = m10 + m20;
+            r1x = -m01; r1y = m11; r1z = 1f - m11 - m21;
+        }
+    }
 
     public static class RenderWare
     {
@@ -55,10 +174,28 @@ namespace Pal4.Core
                 foreach (Chunk p in parts)
                 {
                     if (p.Id == 6 && textured) { int k = 0; foreach (Chunk t in Children(b, p)) if (t.Id == 2) { if (k == 0) m.Texture = Str(b, t); else if (k == 1) m.Mask = Str(b, t); k++; } }
-                    if (p.Id == 3) foreach (Chunk e in Children(b, p)) if (e.Id == 0x120)
-                    {   // MatFX: the light map is found by name, as the original material setup does.
-                        int at = IndexOf(b, e, "LightingMap"); if (at < 0) continue; int a = at, z = at + 11;
-                        while (a > e.Begin && NameChar(b[a - 1])) a--; while (z < e.End && NameChar(b[z])) z++; m.Lightmap = Gbk.Decode(b, a, z - a);
+                    if (p.Id == 3) foreach (Chunk e in Children(b, p))
+                    {
+                        if (e.Id == 0x120)
+                        {   // MatFX: the light map is found by name, as the original material setup does.
+                            int at = IndexOf(b, e, "LightingMap"); if (at < 0) continue; int a = at, z = at + 11;
+                            while (a > e.Begin && NameChar(b[a - 1])) a--; while (z < e.End && NameChar(b[z])) z++; m.Lightmap = Gbk.Decode(b, a, z - a);
+                        }
+                        else if (e.Id == 0x135)
+                        {   // RpUVAnim material plugin: Struct(0x01) holds uint32 mask + 32-byte name per set bit in bits 0..7.
+                            foreach (Chunk sub in Children(b, e)) if (sub.Id == 1 && sub.End - sub.Begin >= 4)
+                            {
+                                var u = new ByteReader(b, sub.Begin, sub.End); uint mask = u.U32(); var names = new List<string>();
+                                for (int slot = 0; slot < 8 && u.Remaining >= 32; slot++)
+                                {
+                                    if ((mask & (1u << slot)) == 0) continue;
+                                    byte[] raw = u.Bytes(32); int len = Array.IndexOf<byte>(raw, 0); if (len < 0) len = 32;
+                                    string nm = Gbk.Decode(raw, 0, len); if (nm.Length > 0) names.Add(nm);
+                                }
+                                if (names.Count > 0) m.UvAnims = names.ToArray();
+                                break;
+                            }
+                        }
                     }
                 }
                 r.Add(m);
@@ -99,7 +236,7 @@ namespace Pal4.Core
             s.Need(checked(nt * 8)); int tri = s.Pos; s.Pos += nt * 8;
             for (int m = 0; m < nm; m++)
             {
-                s.Need(24); s.Pos += 16; bool p = s.U32() != 0, n = s.U32() != 0;
+                s.Need(24); if (m == 0) { g.SphereCenter = s.V3(); g.SphereRadius = s.F32(); } else s.Pos += 16; bool p = s.U32() != 0, n = s.U32() != 0;
                 if (p) { if (m == 0) { g.Positions = new Vec3[nv]; for (int i = 0; i < nv; i++) g.Positions[i] = s.V3(); } else { s.Need(nv * 12); s.Pos += nv * 12; } }
                 if (n) { if (m == 0) { g.Normals = new Vec3[nv]; for (int i = 0; i < nv; i++) g.Normals[i] = s.V3(); } else { s.Need(nv * 12); s.Pos += nv * 12; } }
             }
@@ -108,6 +245,7 @@ namespace Pal4.Core
             // Stream order is (v1, v0, material, v2). Event volumes carry no materials and use 0xffff.
             if (mats.Count == 0) mats.Add(new RwMaterial());
             for (int i = 0; i < nt; i++) { int q = tri + i * 8; int v1 = b[q] | b[q + 1] << 8, v0 = b[q + 2] | b[q + 3] << 8, m = b[q + 4] | b[q + 5] << 8, v2 = b[q + 6] | b[q + 7] << 8; AddTriangle(g, groups, mats, m == 0xffff ? 0 : m, v0, v1, v2); }
+            Mend(g);
             foreach (Chunk p in parts) if (p.Id == 3) foreach (Chunk e in Children(b, p))
             {
                 var x = new ByteReader(b, e.Begin, e.End);
@@ -124,6 +262,13 @@ namespace Pal4.Core
             return g;
         }
 
+        /// The butterflies of the game have two parts whose points are no numbers at all. Such parts were never seen; left in, they spoil the bounds of the whole model, and it is not drawn.
+        static void Mend(RwMesh g)
+        {
+            bool Real(Vec3 p) => !float.IsNaN(p.X + p.Y + p.Z) && !float.IsInfinity(p.X + p.Y + p.Z); bool bad = false; foreach (Vec3 p in g.Positions) if (!Real(p)) { bad = true; break; } if (!bad) return;
+            foreach (var part in g.Parts) { List<int> l = part.Value, good = new List<int>(l.Count); for (int i = 0; i + 2 < l.Count; i += 3) if (Real(g.Positions[l[i]]) && Real(g.Positions[l[i + 1]]) && Real(g.Positions[l[i + 2]])) { good.Add(l[i]); good.Add(l[i + 1]); good.Add(l[i + 2]); } l.Clear(); l.AddRange(good); }
+            for (int i = 0; i < g.Positions.Length; i++) if (!Real(g.Positions[i])) { g.Positions[i] = new Vec3(0, 0, 0); if (g.Normals != null) g.Normals[i] = new Vec3(0, 1, 0); } if (!Real(g.SphereCenter) || float.IsNaN(g.SphereRadius)) { g.SphereCenter = new Vec3(0, 0, 0); g.SphereRadius = 0; }
+        }
         public static List<RwMesh> ReadWorld(byte[] b)
         {
             Chunk root = ReadChunk(b, 0, b.Length); if (root.Id != 0x0b) throw Bad("not a world"); List<Chunk> kids = Children(b, root); ByteReader h = Struct(b, kids);
@@ -162,6 +307,49 @@ namespace Pal4.Core
                 if (prev >= 0 && prev % 36 == 0 && prev / 36 < i) t = track[prev / 36]; if (t == r.Tracks.Count) r.Tracks.Add(new List<AnimKey>()); track[i] = t; r.Tracks[t].Add(k);
             }
             foreach (var t in r.Tracks) t.Sort((x, y) => x.Time.CompareTo(y.Time)); return r;
+        }
+
+        /// Reads a RenderWare RpUVAnimDictionary (.uva, chunk 0x2b) containing 0x1b animation entries.
+        public static Dictionary<string, RwUvAnim> ReadUvAnimDict(byte[] b)
+        {
+            var dict = new Dictionary<string, RwUvAnim>(StringComparer.OrdinalIgnoreCase);
+            if (b == null || b.Length < 12) return dict;
+            Chunk root = ReadChunk(b, 0, b.Length); if (root.Id != 0x2b) throw Bad("not a UV anim dictionary");
+            List<Chunk> parts = Children(b, root);
+            foreach (Chunk c in parts)
+            {
+                if (c.Id != 0x1b) continue;
+                if (c.End - c.Begin < 88) throw Bad("truncated UV animation");
+                var s = new ByteReader(b, c.Begin, c.End);
+                uint version = s.U32(), typeId = s.U32(); int frames = s.Count(65536); uint flags = s.U32();
+                float duration = s.F32(); s.U32(); // reserved
+                if (version != 0x100 || typeId != 0x1c0 && typeId != 0x1c1 || frames < 2 || duration <= 0) throw Bad("unsupported UV animation header");
+                byte[] nb = s.Bytes(32); int nlen = Array.IndexOf<byte>(nb, 0); if (nlen < 0) nlen = 32;
+                string name = Gbk.Decode(nb, 0, nlen);
+                var channels = new int[8]; for (int i = 0; i < 8; i++) channels[i] = s.I32();
+                s.Need(checked(frames * 32));
+                var keys = new RwUvKey[frames]; var prevs = new int[frames];
+                for (int i = 0; i < frames; i++)
+                {
+                    keys[i] = new RwUvKey { Time = s.F32(), U0 = s.F32(), U1 = s.F32(), U2 = s.F32(), U3 = s.F32(), U4 = s.F32(), U5 = s.F32() };
+                    prevs[i] = s.I32();
+                }
+                // Original PAL4 .uva files store uninitialized random values in the initial frame prev pointers;
+                // discover node count by finding the first frame whose prev == 0.
+                int nodes = 0;
+                for (int i = 1; i < frames; i++) if (prevs[i] == 0) { nodes = i; break; }
+                if (nodes <= 0 || nodes > 8 || frames < nodes * 2) throw Bad("invalid UV frame topology");
+                var anim = new RwUvAnim { Name = name, TypeId = typeId, Duration = duration, NodeToUvChannel = new int[nodes] };
+                for (int i = 0; i < nodes; i++) { anim.NodeToUvChannel[i] = channels[i] >= 0 && channels[i] < 2 ? channels[i] : 0; anim.Tracks.Add(new List<RwUvKey> { keys[i] }); }
+                var frameNode = new int[frames]; for (int i = 0; i < nodes; i++) frameNode[i] = i;
+                for (int i = nodes; i < frames; i++)
+                {
+                    int p = prevs[i]; if (p < 0 || p >= i) throw Bad("invalid UV frame link");
+                    int node = frameNode[p]; frameNode[i] = node; anim.Tracks[node].Add(keys[i]);
+                }
+                if (name.Length > 0) dict[name] = anim;
+            }
+            return dict;
         }
     }
 }

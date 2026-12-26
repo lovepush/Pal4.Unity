@@ -1,0 +1,13 @@
+{
+  "cover": 0.5,
+  "sky": [
+    "tiankong"
+  ],
+  "low": 1,
+  "full": 5,
+  "height": 1.2,
+  "mist": 0.738,
+  "mistto": 110,
+  "mistmost": 0.47,
+  "mistcolor": "#F3D2D8"
+}

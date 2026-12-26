@@ -40,6 +40,26 @@ namespace Pal4.Game
         {
             if (y < 0) { h += y; y = 0; } var c = new byte[w * h * 4]; for (int i = 0, k = 0; i < h; i++) for (int j = 0, at = (y + i) * s.Texture.width + x; j < w; j++, k += 4) { Color32 p = s.Pixels[at + j]; c[k] = p.r; c[k + 1] = p.g; c[k + 2] = p.b; c[k + 3] = p.a; } Bleed(c, w, h); var t = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp }; t.SetPixelData(c, 0); t.Apply(false, true); return Sprite.Create(t, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 100, 0, SpriteMeshType.FullRect);
         }
+        /// The bar of the small map upside down, as it hangs at the top. Its compass has the sign of the north painted over the ring, which would then stand on its head at the bottom: there the ring is
+        /// drawn on from both sides, or it would end in a straight cut. The ring grows thinner from left to right, so the colours are taken at the same share of its width.
+        public static Sprite Hanging()
+        {
+            const string key = "hanging:dikuang"; if (Sprites.TryGetValue(key, out Sprite p)) return p; Sprites[key] = null; const float W = 229, H = 59; int w, h; Color32[] c; string file = Packs.Picture("zhujiemian0", "dikuang"); Pal4.Core.Image d = null;
+            if (file != null) try { d = Pal4.Core.Image.Decode(System.IO.File.ReadAllBytes(file)); } catch (Exception e) when (!(e is OutOfMemoryException)) { Debug.LogWarning($"{file}: {e.Message}"); }
+            if (d != null && d.Width >= W * 1.2f) { w = d.Width; h = d.Height; c = new Color32[w * h]; for (int i = 0; i < c.Length; i++) c[i] = new Color32(d.Rgba[i * 4], d.Rgba[i * 4 + 1], d.Rgba[i * 4 + 2], d.Rgba[i * 4 + 3]); /* as it is kept there: the first row is the lowest */ }
+            else { Set s = Load("zhujiemian0"); if (s == null || s.Pixels == null || !s.Images.TryGetValue("dikuang", out Rect r) || r.width != W || r.height != H) return null; w = (int)W; h = (int)H; c = new Color32[w * h]; int low = s.Texture.height - (int)r.y - h; for (int y = 0; y < h; y++) Array.Copy(s.Pixels, (low + y) * s.Texture.width + (int)r.x, c, y * w, w); }
+            /* rows from the top of the turned picture: those of the source from below, which is how they lie here */ float k = w / W; const float X = 32.5f, Y = 29.3f, Inside = 20.5f, From = -36, To = 34; Color At(float x, float y)
+            {
+                x = x * k - 0.5f; y = y * k - 0.5f; int x0 = Mathf.FloorToInt(x), y0 = Mathf.FloorToInt(y); float fx = x - x0, fy = y - y0; Color q = Color.clear; for (int i = 0; i < 4; i++) { Color v = c[Mathf.Clamp(y0 + i / 2, 0, h - 1) * w + Mathf.Clamp(x0 + i % 2, 0, w - 1)]; float g = (i % 2 == 0 ? 1 - fx : fx) * (i / 2 == 0 ? 1 - fy : fy) * v.a; q.r += v.r * g; q.g += v.g * g; q.b += v.b * g; q.a += g; } return q;
+            }
+            float Edge(float turn) { for (float r = 34; r > Inside; r -= 0.25f) if (At(X + Mathf.Sin(turn) * r, Y + Mathf.Cos(turn) * r).a > 0.4f) return r; return Inside + 1; } float a0 = From * Mathf.Deg2Rad, a1 = To * Mathf.Deg2Rad, r0 = Edge(a0), r1 = Edge(a1); var o = new Color32[w * h];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+            {
+                Color32 was = c[y * w + x]; float dx = (x + 0.5f) / k - X, dy = (y + 0.5f) / k - Y, turn = Mathf.Atan2(dx, dy), far = Mathf.Sqrt(dx * dx + dy * dy); if (dy > 8 && turn >= a0 && turn <= a1 && far >= Inside) { float u = (turn - a0) / (a1 - a0), t = (far - Inside) / (Mathf.Lerp(r0, r1, u) - Inside); float ra = Inside + t * (r0 - Inside), rb = Inside + t * (r1 - Inside); Color q = Color.Lerp(At(X + Mathf.Sin(a0) * ra, Y + Mathf.Cos(a0) * ra), At(X + Mathf.Sin(a1) * rb, Y + Mathf.Cos(a1) * rb), Mathf.SmoothStep(0, 1, u)); if (q.a > 0.001f) { q.r /= q.a; q.g /= q.a; q.b /= q.a; } was = q; }
+                o[(h - 1 - y) * w + x] = was;
+            }
+            var made = new Texture2D(w, h, TextureFormat.RGBA32, k > 1) { wrapMode = TextureWrapMode.Clamp, filterMode = k > 1 ? FilterMode.Trilinear : FilterMode.Bilinear }; made.SetPixels32(o); made.Apply(k > 1, true); return Sprites[key] = Sprite.Create(made, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 100 * k, 0, SpriteMeshType.FullRect);
+        }
         /// A round button without letters: the jade ring of the original with glass of another colour in it. 0-2 blue at rest, under the pointer, pressed; 3-5 golden.
         public static Sprite Bead(int look)
         {
@@ -146,12 +166,12 @@ namespace Pal4.Game
     public sealed class Ui : MonoBehaviour
     {
         RectTransform _full, _stage; public Font Font; UnityEngine.UI.Image _fade, _portrait; RawImage _movie; UnityEngine.UI.Image _click; readonly Sprite[] _arrows = new Sprite[2]; LayoutView _ask; GameObject _dialog, _menu, _loading, _touch; UnityEngine.UI.Image _toastBack; Text _dialogText, _toast, _prompt, _place; RectTransform _bar; float _toastLeft, _placeLeft, _typed, _fadeFrom, _fadeTo, _fadeT = 1, _fadeLength = 1; Color _fadeColor = Color.black; readonly List<KeyValuePair<char, string>> _chars = new List<KeyValuePair<char, string>>(); int _shown = -1;
-        public bool DialogOpen => _dialog.activeSelf; public bool TextComplete => _shown >= _end - _from; public bool MenuOpen => _menu != null; public bool Fading => _fadeT < _fadeLength; public string DialogPlain { get; private set; } = ""; public Vector2 Stick; public Vector2 LookDrag; public bool TouchHeld; public bool TouchConfirm, TouchMenu; public int MenuChoice = -1; readonly List<Button> _buttons = new List<Button>(); public int Focus; public float FadeAlpha => _fade.color.a; public Sprite PortraitShown => _portrait.sprite; public Vector2 PortraitSize => _portrait.rectTransform.rect.size;
+        public bool DialogOpen => _dialog.activeSelf; public bool TextComplete => _shown >= _end - _from; public bool MenuOpen => _menu != null; public bool Fading => _fadeT < _fadeLength; public string DialogPlain { get; private set; } = ""; public int MenuChoice = -1; readonly List<Button> _buttons = new List<Button>(); public int Focus; public float FadeAlpha => _fade.color.a; public Sprite PortraitShown => _portrait.sprite; public Vector2 PortraitSize => _portrait.rectTransform.rect.size;
 
         void Awake()
         {
             gameObject.layer = 5; var c = gameObject.AddComponent<Canvas>(); c.renderMode = RenderMode.ScreenSpaceOverlay; var s = gameObject.AddComponent<CanvasScaler>(); s.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize; s.referenceResolution = new Vector2(800, 600); s.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand; /* the whole 800x600 stage is always in sight */ Current = this; gameObject.AddComponent<GraphicRaycaster>();
-            var e = new GameObject("events"); e.AddComponent<EventSystem>().sendNavigationEvents = false; /* keys are read by the game itself */ e.AddComponent<InputSystemUIInputModule>(); Font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "SimHei", "SimSun", "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback", "Roboto" }, 24);
+            var e = new GameObject("events"); e.AddComponent<EventSystem>().sendNavigationEvents = false; /* keys are read by the game itself */ if (Fingers.Phone) e.GetComponent<EventSystem>().pixelDragThreshold = Mathf.Max(10, Mathf.RoundToInt(Screen.dpi * 0.07f)); /* a tap of a finger is never quite still */ e.AddComponent<InputSystemUIInputModule>(); Font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "SimHei", "SimSun", "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback", "Roboto" }, 24);
             _full = Box("full", transform); Stretch(_full); _movie = Box("movie", _full).gameObject.AddComponent<RawImage>(); Stretch(_movie.rectTransform); _movie.color = Color.black; _movie.gameObject.SetActive(false); _touch = Box("touch", _full).gameObject; Stretch((RectTransform)_touch.transform);
             _fade = Box("fade", _full).gameObject.AddComponent<UnityEngine.UI.Image>(); Stretch(_fade.rectTransform); _fade.color = Color.black; _fade.raycastTarget = false;
             _stage = Box("stage", _full); _stage.sizeDelta = new Vector2(800, 600); _toastBack = Picture(_stage, null, 250, 268, 300, 40); _toastBack.color = new Color(0.03f, 0.1f, 0.13f, 0.88f); _toast = Label(_stage, 100, 258, 600, 60, 18, TextAnchor.MiddleCenter); _place = Label(_stage, 200, 100, 400, 50, 30, TextAnchor.MiddleCenter); _prompt = Label(_stage, 250, 400, 300, 30, 18, TextAnchor.MiddleCenter); _prompt.text = "";
@@ -186,7 +206,7 @@ namespace Pal4.Game
         public RectTransform Layer(string name, out RectTransform stage) { RectTransform r = Box(name, _full); Stretch(r); r.SetSiblingIndex(_fade.transform.GetSiblingIndex()); stage = Box("stage", r); stage.sizeDelta = new Vector2(800, 600); return r; }
         static void Center(RectTransform r, float x, float y, float w, float h) { r.anchorMin = r.anchorMax = r.pivot = new Vector2(0.5f, 0.5f); r.anchoredPosition = new Vector2(x, y); r.sizeDelta = new Vector2(w, h); }
         public UnityEngine.UI.Image Picture(Transform p, Sprite s, float x, float y, float w, float h) { var i = Box("image", p).gameObject.AddComponent<UnityEngine.UI.Image>(); Place(i.rectTransform, x, y, w, h); i.sprite = s; i.raycastTarget = false; return i; }
-        public Text Label(Transform p, float x, float y, float w, float h, int size, TextAnchor a) { var t = Box("text", p).gameObject.AddComponent<Text>(); Place(t.rectTransform, x, y, w, h); t.font = Font; t.fontSize = size; t.alignment = a; t.supportRichText = true; t.raycastTarget = false; t.horizontalOverflow = HorizontalWrapMode.Wrap; t.verticalOverflow = VerticalWrapMode.Overflow; var o = t.gameObject.AddComponent<Shadow>(); o.effectColor = new Color(0, 0, 0, 0.8f); return t; }
+        public Text Label(Transform p, float x, float y, float w, float h, int size, TextAnchor a) { var t = Box("text", p).gameObject.AddComponent<LevelText>(); Place(t.rectTransform, x, y, w, h); t.font = Font; t.fontSize = size; t.alignment = a; t.supportRichText = true; t.raycastTarget = false; t.horizontalOverflow = HorizontalWrapMode.Wrap; t.verticalOverflow = VerticalWrapMode.Overflow; var o = t.gameObject.AddComponent<Shadow>(); o.effectColor = new Color(0, 0, 0, 0.8f); return t; }
 
         // ---- text with the original colour tags
         static readonly Regex Tag = new Regex("<(/?)([a-zA-Z]+)(\\d*)([^>]*)>"), Attr = new Regex("(red|green|blue|alpha)=(\\d+)"); static readonly string[] Dc = { null, "ff6600ff", "66ccffff", "99ff66ff" };
@@ -206,8 +226,12 @@ namespace Pal4.Game
         static string Plain(List<KeyValuePair<char, string>> l) { var b = new StringBuilder(); foreach (var c in l) b.Append(c.Key); return b.ToString(); }
 
         /* where the first line begins, and the distance of the lines, are measured in pictures of the original: the edit box there adds an inner margin to the place that the layout names (483) */ const float Written = 489.5f;
-        /* each portrait has a height of its own and stands on the lower edge of the picture */ void Lay(Vector2 s) { bool face = _portrait.sprite != null; if (face) { Vector2 own = Atlas.Size(_portrait.sprite); Place(_portrait.rectTransform, -s.x, 600 + s.y - own.y, own.x, own.y); } float x = (face ? 200 : 38) - s.x, more = 2 * s.x; Place(_dialogText.rectTransform, x, Written + s.y, (face ? 545 : 695) + more, 108); if (_chars.Count > 0) { _end = End(); if (_shown > _end - _from) _shown = -1; } }
-        public void Talk(string text, Sprite portrait) { Parse(text, _chars); DialogPlain = Plain(_chars); _typed = 0; _shown = -1; _from = _end = 0; _portrait.sprite = portrait; _portrait.enabled = portrait != null; Lay(Spare); _dialog.SetActive(true); StoryButtons(); }
+        /* each portrait has a height of its own and stands on the lower edge of the picture */ void Lay(Vector2 s) { bool face = _portrait.sprite != null; if (face) { Vector2 own = Atlas.Size(_portrait.sprite); Place(_portrait.rectTransform, -s.x, 600 + s.y - own.y, own.x, own.y); } float x = (face ? 200 : 38) - s.x, more = 2 * s.x; /* larger letters: the frame grows upwards, so that a page keeps its four lines */ float k = Options.LetterScale, own2 = Kai != null ? Kai.Size : 20; int letters = Mathf.RoundToInt(own2 * k); float pitch = letters * 1.22f, high = Tall(letters); _dialogText.fontSize = letters; if (_dialogText is GameText g) g.Pitch = pitch; Place((RectTransform)_dialog.transform.Find("frame"), -s.x, 600 + s.y - high, 800 + more, high); Place(_dialogText.rectTransform, x, 600 + s.y - high + Written - 474, (face ? 545 : 695) + more, high - 18); if (_autoStory != null) { Vector2 b = StoryPlate(Fingers.Phone); float right = 800 + s.x - 12 - Ui.Inset.z, y = 600 + s.y - high - 5 - b.y; Place((RectTransform)_speedStory.transform, right - b.x, y, b.x, b.y); Place((RectTransform)_autoStory.transform, right - 2 * b.x - 8, y, b.x, b.y); foreach (Button p in new[] { _autoStory, _speedStory }) { var word = (Text)p.transform.Find("caption").GetComponent<Text>(); word.fontSize = Mathf.RoundToInt(b.y * 0.5f); Place(word.rectTransform, 0, 0, b.x, b.y); } } if (_chars.Count > 0) { _end = End(); if (_shown > _end - _from) _shown = -1; } }
+        /// The height of the frame for letters of this size.
+        float Tall(int letters) => 126 + Mathf.Max(0, letters - (Kai != null ? Kai.Size : 20)) * 1.22f * DialogLines;
+        /// The buttons above the talk: a finger needs more room than a pointer.
+        public static Vector2 StoryPlate(bool finger) => (finger ? new Vector2(112, 44) : new Vector2(84, 32)) * Options.ButtonScale;
+        public void Talk(string text, Sprite portrait) { Parse(text, _chars); DialogPlain = Plain(_chars); _typed = 0; _shown = -1; _from = _end = 0; _portrait.sprite = portrait; _portrait.enabled = portrait != null; StoryButtons(); Lay(Spare); _dialog.SetActive(true); }
         /// More than fits into the box is shown page by page.
         int _from, _end; const int DialogLines = 4; public int Pages { get; private set; } = 1; public string PagePlain => _from == 0 && _end >= _chars.Count ? DialogPlain : DialogPlain.Substring(_from, _end - _from);
         int End()
@@ -223,7 +247,6 @@ namespace Pal4.Game
             if (_autoStory == null)
             {
                 _autoStory = Plate(_dialog.transform, "自动", 0, 0, 58, 22, 13, () => { Options.AutoStory = !Options.AutoStory; Marks(); }); _speedStory = Plate(_dialog.transform, "1 倍", 0, 0, 58, 22, 13, () => { int i = Array.IndexOf(StoryPlay.Speeds, Options.StorySpeed); Options.StorySpeed = StoryPlay.Speeds[(i + 1) % StoryPlay.Speeds.Length]; Marks(); }); _speedWord = _speedStory.transform.Find("caption").GetComponent<Text>();
-                Edges.Of(_dialog.transform).Then(s => { Place((RectTransform)_autoStory.transform, 800 + s.x - 132, 447 + s.y, 58, 22); Place((RectTransform)_speedStory.transform, 800 + s.x - 70, 447 + s.y, 58, 22); });
             }
             Marks(); void Marks() { Lit(_autoStory, Options.AutoStory); Lit(_speedStory, Options.StorySpeed > 1); _speedWord.text = Options.StorySpeed.ToString("0.#") + " 倍"; }
         }
@@ -236,10 +259,12 @@ namespace Pal4.Game
             if (share <= 0) { if (_over != null && _over.gameObject.activeSelf) _over.gameObject.SetActive(false); return; } if (_over == null) { _over = Box("hold", _full); Stretch(_over); RectTransform s = Box("stage", _over); s.sizeDelta = new Vector2(800, 600); _holdBar = GameData.Root == null ? null : LayoutView.Open(this, s, "JumpHintWindow"); if (_holdBar != null) { Place((RectTransform)_holdBar.transform, 0, -262, 800, 600); _holdDark = _holdBar.At("ImgProgess")?.GetComponent<UnityEngine.UI.Image>(); if (_holdDark != null) { _holdDark.type = UnityEngine.UI.Image.Type.Filled; _holdDark.fillMethod = UnityEngine.UI.Image.FillMethod.Horizontal; _holdDark.fillOrigin = (int)UnityEngine.UI.Image.OriginHorizontal.Right; } } }
             _over.gameObject.SetActive(true); _over.SetAsLastSibling(); if (_holdDark != null) _holdDark.fillAmount = 1 - share; string t = $"继续按住 {Mathf.Max(1, Mathf.CeilToInt(StoryPlay.Need * (1 - share)))} 秒跳过{what}"; if (t == _holdText && _holdNote != null) return; _holdText = t; if (_holdNote != null) DestroyImmediate(_holdNote.gameObject); _holdNote = Framed(t, 400, 258, 15, 170, out _); if (_holdNote != null) _holdNote.transform.SetParent(_over.GetChild(0), false);
         }
-        /// Hides a scene that runs past at once. Messages stay in sight.
+        /// Hides a scene that runs past at once, covering dialogs, portraits and hints so skipping feels seamless.
         public void Cover(bool on)
         {
-            if (_cover == null) { if (!on) return; RectTransform r = Box("cover", _full); Stretch(r); r.SetSiblingIndex(_stage.GetSiblingIndex()); var i = r.gameObject.AddComponent<UnityEngine.UI.Image>(); i.color = Color.black; i.raycastTarget = true; _cover = r.gameObject; Text t = Words(r, "正在跳过剧情……", 0, 0, 400, 40, 16, TextAnchor.MiddleCenter, Cream); Center(t.rectTransform, 0, 0, 400, 40); } if (_cover.activeSelf != on) _cover.SetActive(on);
+            if (_cover == null) { if (!on) return; RectTransform r = Box("cover", _full); Stretch(r); r.SetSiblingIndex(_stage.GetSiblingIndex() + 1); var i = r.gameObject.AddComponent<UnityEngine.UI.Image>(); i.color = Color.black; i.raycastTarget = true; _cover = r.gameObject; Text t = Words(r, "正在跳过剧情……", 0, 0, 400, 40, 16, TextAnchor.MiddleCenter, Cream); Center(t.rectTransform, 0, 0, 400, 40); }
+            if (on) { int si = _stage.GetSiblingIndex(), ci = _cover.transform.GetSiblingIndex(); _cover.transform.SetSiblingIndex(ci < si ? si : si + 1); }
+            if (_cover.activeSelf != on) _cover.SetActive(on);
         }
         /// A new window should not stay covered by an old message.
         public void ToastAway() => _toastLeft = Mathf.Min(_toastLeft, 0.35f);
@@ -276,6 +301,7 @@ namespace Pal4.Game
         /// The name of a place, at the upper edge of the picture.
         public void ShowPlace(string s)
         {
+            if (Main.Instance != null && Main.Instance.Story.Skipping) return;
             if (_placeBox != null) DestroyImmediate(_placeBox.gameObject); PlaceText = s ?? ""; _placeLeft = PlaceText.Length > 0 ? 3 : 0; _placeBox = Framed(PlaceText, 400, (RunInfo.OnTop ? 46 : 34) - Spare.y, 17, 120, out _); _place.text = _placeBox == null ? PlaceText : ""; if (_placeBox != null) { _placeFade = _placeBox.gameObject.AddComponent<CanvasGroup>(); _placeFade.alpha = 0; _placeFade.blocksRaycasts = false; }
         }
         /// What the confirm key would do now, at the feet of the leader. Empty: nothing.
@@ -284,7 +310,7 @@ namespace Pal4.Game
         /// The picture is dark, or on its way there, and stays so until somebody lets it in again.
         public bool Dims => _fadeTo > 0.5f; public void Lighten(float seconds) { if (Dims) Fade(_fadeColor, false, seconds); }
         /// A window that a script opens behind a dark picture lies before it, with all that are opened from there.
-        public void Lift(RectTransform layer) { layer.SetAsLastSibling(); layer.SetSiblingIndex((_cover != null ? _cover.transform : _stage).GetSiblingIndex()); }
+        public void Lift(RectTransform layer) { layer.SetAsLastSibling(); layer.SetSiblingIndex(_stage.GetSiblingIndex()); }
         public bool Lifted(Transform layer) => layer.GetSiblingIndex() > _fade.transform.GetSiblingIndex();
         RawImage _still; float _stillFor;
         /// The last picture of the field stays in sight while something else is made ready behind it.
@@ -306,11 +332,17 @@ namespace Pal4.Game
         /// The film picture goes back to its place before the frame is taken away.
         void Unframe() { if (_movie.transform.parent != _full) { _movie.transform.SetParent(_full, false); } }
 
+        float _lastFade = -1, _lastPlaceAlpha = -1;
         void Update()
         {
-            float dt = Time.unscaledDeltaTime; if (_fadeT < _fadeLength) _fadeT += Time.deltaTime; float k = Mathf.Lerp(_fadeFrom, _fadeTo, Mathf.Clamp01(_fadeT / _fadeLength)); if (_fadeT >= _fadeLength) k = _fadeTo; _fade.color = new Color(_fadeColor.r, _fadeColor.g, _fadeColor.b, k); _fade.enabled = k > 0.002f; if (_still != null && _stillFor > 0) { float a = _still.color.a - Mathf.Min(dt, 0.05f) / _stillFor; if (a <= 0) Unstill(0); else _still.color = new Color(1, 1, 1, a); }
-            if (_dialog.activeSelf) { _typed += Time.deltaTime * 45; int n = Mathf.Min(_end - _from, (int)_typed); if (n != _shown) { _shown = n; _dialogText.text = Rich(_chars, _from + n, _from); } Sprite p = _arrows[(int)(Time.unscaledTime * 3) % 2]; _click.enabled = p != null && TextComplete; _click.sprite = p; }
-            if (_wordBox != null && (_wordLeft -= Time.unscaledDeltaTime) <= 0) { _wordBox.Close(); _wordBox = null; WordText = ""; } _toastLeft -= dt; _toast.enabled = _toastBack.enabled = _toastLeft > 0 && _note == null; if (_note != null && _toastLeft <= 0) { _note.Close(); _note = null; } _placeLeft -= dt; _place.enabled = _placeLeft > 0; _place.color = new Color(1, 0.95f, 0.75f, Mathf.Clamp01(_placeLeft)); if (_placeBox != null) { if (_placeLeft <= 0) { _placeBox.Close(); _placeBox = null; } else _placeFade.alpha = PlaceAside ? 0 : Mathf.Min(Mathf.Clamp01(_placeLeft * 2), Mathf.Clamp01((3 - _placeLeft) * 4)); }
+            float dt = Time.unscaledDeltaTime; if (_fadeT < _fadeLength) _fadeT += Time.deltaTime; float k = _fadeT >= _fadeLength ? _fadeTo : Mathf.Lerp(_fadeFrom, _fadeTo, Mathf.Clamp01(_fadeT / _fadeLength));
+            if (Mathf.Abs(k - _lastFade) > 0.0005f || _fade.color.r != _fadeColor.r || _fade.color.g != _fadeColor.g || _fade.color.b != _fadeColor.b) { _lastFade = k; _fade.color = new Color(_fadeColor.r, _fadeColor.g, _fadeColor.b, k); _fade.enabled = k > 0.002f; }
+            if (_still != null && _stillFor > 0) { float a = _still.color.a - Mathf.Min(dt, 0.05f) / _stillFor; if (a <= 0) Unstill(0); else _still.color = new Color(1, 1, 1, a); }
+            if (_dialog.activeSelf) { _typed += Time.deltaTime * 45; int n = Mathf.Min(_end - _from, (int)_typed); if (n != _shown) { _shown = n; _dialogText.text = Rich(_chars, _from + n, _from); } Sprite p = _arrows[(int)(Time.unscaledTime * 3) % 2]; bool showClick = p != null && TextComplete; if (_click.enabled != showClick) _click.enabled = showClick; if (showClick && _click.sprite != p) _click.sprite = p; }
+            if (_wordBox != null && (_wordLeft -= Time.unscaledDeltaTime) <= 0) { _wordBox.Close(); _wordBox = null; WordText = ""; }
+            if (_toastLeft > 0) _toastLeft -= dt; bool plainToast = _toastLeft > 0 && _note == null; if (_toast.enabled != plainToast) _toast.enabled = _toastBack.enabled = plainToast; if (_note != null && _toastLeft <= 0) { _note.Close(); _note = null; }
+            if (_placeLeft > 0) { _placeLeft -= dt; float pa = Mathf.Clamp01(_placeLeft); if (!_place.enabled) _place.enabled = true; if (Mathf.Abs(pa - _lastPlaceAlpha) > 0.002f) { _lastPlaceAlpha = pa; _place.color = new Color(1, 0.95f, 0.75f, pa); } if (_placeBox != null) { if (_placeLeft <= 0) { _placeBox.Close(); _placeBox = null; } else _placeFade.alpha = PlaceAside ? 0 : Mathf.Min(Mathf.Clamp01(_placeLeft * 2), Mathf.Clamp01((3 - _placeLeft) * 4)); } }
+            else { if (_place.enabled) { _place.enabled = false; _lastPlaceAlpha = -1; } if (_placeBox != null) { _placeBox.Close(); _placeBox = null; } }
         }
 
         // ---- menus
@@ -368,16 +400,10 @@ namespace Pal4.Game
         }
 
         // ---- touch controls
-        public void EnableTouch(bool head, Action swap)
-        {
-            var look = _touch.AddComponent<UnityEngine.UI.Image>(); look.color = Color.clear; var la = _touch.AddComponent<PressArea>(); la.Drag = e => LookDrag += e.delta;
-            var pad = Round("stick", new Vector2(0, 0), new Vector2(120, 110), 150, 0.25f); var knob = Round("knob", new Vector2(0, 0), Vector2.zero, 64, 0.5f, pad.transform); knob.raycastTarget = false; var pa = pad.gameObject.AddComponent<PressArea>();
-            void Move(PointerEventData e) { RectTransformUtility.ScreenPointToLocalPointInRectangle(pad.rectTransform, e.position, e.pressEventCamera, out Vector2 v); v = Vector2.ClampMagnitude(v / 60, 1); Stick = v; knob.rectTransform.anchoredPosition = v * 60; } pa.Down = Move; pa.Drag = Move; pa.Up = e => { Stick = Vector2.zero; knob.rectTransform.anchoredPosition = Vector2.zero; };
-            Tap("确认", new Vector2(1, 0), new Vector2(-90, 110), 100, () => TouchConfirm = TouchHeld = true, () => TouchHeld = false); Tap("换人", new Vector2(1, 0), new Vector2(-190, 60), 60, swap); if (!head) Tap("菜单", new Vector2(1, 1), new Vector2(-50, -40), 60, () => TouchMenu = true);
-        }
-        UnityEngine.UI.Image Round(string n, Vector2 anchor, Vector2 at, float size, float alpha, Transform parent = null) { var i = Box(n, parent != null ? parent : _touch.transform).gameObject.AddComponent<UnityEngine.UI.Image>(); if (parent != null) anchor = new Vector2(0.5f, 0.5f); i.rectTransform.anchorMin = i.rectTransform.anchorMax = anchor; i.rectTransform.anchoredPosition = at; i.rectTransform.sizeDelta = new Vector2(size, size); i.sprite = Disc(); i.color = new Color(1, 1, 1, alpha); return i; }
-        void Tap(string text, Vector2 anchor, Vector2 at, float size, Action a, Action up = null) { var i = Round(text, anchor, at, size, 0.3f); Sprite art = Atlas.Get("jingquedianji0", "anniuqun"), lit = Atlas.Get("jingquedianji0", "anniuqun2"); if (art != null) { i.sprite = art; i.color = new Color(1, 1, 1, 0.8f); i.rectTransform.sizeDelta = new Vector2(size * 1.1f, size * 0.88f); } var press = i.gameObject.AddComponent<PressArea>(); press.Down = e => { i.overrideSprite = lit; a(); }; press.Up = e => { i.overrideSprite = null; up?.Invoke(); }; Text t = art != null ? Words(i.transform, "", 0, 0, size, size, (int)(size / 4), TextAnchor.MiddleCenter) : Label(i.transform, 0, 0, size, size, (int)(size / 4), TextAnchor.MiddleCenter); Center(t.rectTransform, 0, 0, size, size); t.text = text; }
-        static Sprite _disc; static Sprite Disc() { if (_disc != null) return _disc; const int n = 64; var t = new Texture2D(n, n, TextureFormat.RGBA32, false); for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) t.SetPixel(x, y, new Color(1, 1, 1, Mathf.Clamp01(31.5f - new Vector2(x - 31.5f, y - 31.5f).magnitude))); t.Apply(); return _disc = Sprite.Create(t, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f)); }
-        public void TouchVisible(bool on) { if (_touch.activeSelf != on) { _touch.SetActive(on); if (!on) { Stick = Vector2.zero; TouchHeld = false; } } }
+        public Fingers Fingers { get; private set; } public void EnableTouch(Main g) { Fingers = Fingers.Create(g, (RectTransform)_touch.transform); }
+        static readonly Vector2 Cut = Notch(); static Vector2 Notch() { string[] a = Environment.GetCommandLineArgs(); int i = Array.IndexOf(a, "-cutout"); if (i < 0 || i + 1 >= a.Length) return Vector2.zero; string[] p = a[i + 1].Split(','); return new Vector2(float.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture), float.Parse(p[p.Length - 1], System.Globalization.CultureInfo.InvariantCulture)); }
+        /// What a camera hole or round corners take from the picture: left, bottom, right and top, in units of the stage. A test asks for it with -cutout left,right.
+        public static Vector4 Inset { get { Rect s = Screen.safeArea; float u = Unit; return new Vector4(Mathf.Max(0, s.xMin * u) + Cut.x, Mathf.Max(0, s.yMin * u), Mathf.Max(0, (Screen.width - s.xMax) * u) + Cut.y, Mathf.Max(0, (Screen.height - s.yMax) * u)); } }
+        public static void Fill(RectTransform r) => Stretch(r);
     }
 }

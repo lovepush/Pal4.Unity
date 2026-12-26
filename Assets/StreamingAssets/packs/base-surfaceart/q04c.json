@@ -1,0 +1,7 @@
+{
+  "turf": ["01-j", "01-j -2", "01-j -3", "01-j -4", "01-j 11", "01-j 22", "01-j 44", "01-j 66", "01-j 77", "01-j-1 -9", "01-j-1 -9z", "01-j55", "01-j88", "01_8-11", "02_3-j 22", "02_3-j22", "02_3-j23", "dikuai001-j-8", "dikuai002-j -4", "dikuai003-10", "dikuai004-j-2", "dikuai005-j -6", "dikuai006-j -7", "dikuai006-j 22", "dikuai006-j 33", "dikuai006-j11", "dikuai008-j -1", "dikuai008-j 11", "dikuai008-j 22", "dikuai008-j33", "dikuai009-j -3", "dikuai009-j 11", "dikuai009-j 22", "dikuai009-j 33", "xiaodao1", "xiaodao2"],
+  "sand": ["dikuai007-j -5"],
+  "cliff": ["d01", "xiaoshitou _2"],
+  "stone": ["02_3-3-j", "02_3-j", "daolu-j", "daolu-j22", "daoluguaijiao-j", "daoluzhuanzhe-j", "di01", "di02", "di03", "di04", "di05", "di05-2", "di05-2-2", "di_3", "diban", "diban_01", "dibanSSSSS", "fudiao"],
+  "roof": ["wuding", "wuding_01", "wuding_01-j", "wudingbailian", "zjwuding", "zjwuding2-2"]
+}

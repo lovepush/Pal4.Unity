@@ -1,0 +1,5 @@
+{
+  "ground": ["dm01", "dm01_1", "dm01_x01", "dm02", "dm02_1", "dm02_2", "dm02_3", "dm02_4", "dm02_5", "dm02_6", "dm02_7", "dm02_8"],
+  "trees": ["s_cs", "s_guanmu01", "s_guanmu02", "s_sgyx", "s_yuan01"],
+  "needles": ["yinkesong"]
+}

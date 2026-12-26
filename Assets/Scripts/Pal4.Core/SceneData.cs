@@ -36,6 +36,7 @@ namespace Pal4.Core
     public sealed class SceneMonster { public string Name, Resource; public Vec3 Position, Rotation; public uint[] Fields = new uint[5], Values; public XmlNode Behavior, Cache; }
     /// Type 0 blocks movement, 1 is a walk-in trigger, 4 blocks the camera, 5 is a confirm-key machine.
     public sealed class SceneEvent { public string Name, Effect, World, Scene, Script; public uint Shape, Type; public uint[] EffectFields = new uint[2]; public List<Vec3> Points = new List<Vec3>(); public RwClump Clump; }
+    public sealed class ScenePath { public string Name = ""; public uint GridMarker; public float Radius; public byte Loop; public List<Vec3> Points = new List<Vec3>(); }
     public sealed class SceneCamera
     {
         public string Name; public Vec3 LookAt; public float Pitch, Yaw, Roll, Distance, Duration; public uint Turn, EyeAnchored, Mode; public XmlNode Config;
@@ -63,6 +64,21 @@ namespace Pal4.Core
             var r = new ByteReader(b); var l = new List<SceneMonster>();
             for (int n = r.Count(10000); n > 0; n--) { var o = new SceneMonster { Name = r.Text(), Resource = r.Text(), Position = r.V3(), Rotation = r.V3() }; for (int i = 0; i < 5; i++) o.Fields[i] = r.U32(); o.Values = new uint[o.Fields[4]]; for (int i = 0; i < o.Values.Length; i++) o.Values[i] = r.U32(); o.Behavior = XmlNode.Document(r); o.Cache = XmlNode.Document(r); l.Add(o); }
             End(r, "mst"); return l;
+        }
+        public static List<ScenePath> Paths(byte[] b)
+        {
+            var r = new ByteReader(b); var l = new List<ScenePath>();
+            for (int n = r.Count(10000); n > 0; n--)
+            {
+                var p = new ScenePath { Name = r.Text(), GridMarker = r.U32() };
+                if (p.GridMarker != 0)
+                {
+                    p.Radius = r.F32(); p.Loop = r.U8();
+                    int c = r.Count(100000); for (int i = 0; i < c; i++) p.Points.Add(r.V3());
+                }
+                l.Add(p);
+            }
+            End(r, "pwy"); return l;
         }
         public static List<SceneCamera> Cameras(byte[] b) { try { return Cameras(b, false); } catch (InvalidDataException) { return Cameras(b, true); } }
         // Two files of the original data keep an older record without the anchor fields and the XML part.

@@ -39,8 +39,8 @@ namespace Pal4.Game
             relative = relative.Replace('\\', '/').ToLowerInvariant(); if (Archives.TryGetValue(relative, out CpkArchive a)) return a; string f = Loose(relative); if (f == null) return null;
             lock (Archives) return Archives.GetOrAdd(relative, _ => new CpkArchive(f));
         }
-        public static bool Has(string cpk, string member) { CpkArchive a = Archive(cpk); if (a == null) return false; lock (a) return a.Exists(member); }
-        public static byte[] Read(string cpk, string member) { CpkArchive a = Archive(cpk); if (a == null) return null; lock (a) return a.TryRead(member); }
+        public static bool Has(string cpk, string member) { CpkArchive a = Archive(cpk); return a != null && a.Exists(member); }
+        public static byte[] Read(string cpk, string member) { CpkArchive a = Archive(cpk); return a?.TryRead(member); /* the archive guards its own file; unpacking goes on side by side */ }
         /// "gamedata\PALObject\OJ29\" -> palobject.cpk + "OJ29\"; "gamedata\PALWorld\Q01\Q01\" -> PALWorld/Q01.cpk + "Q01\".
         public static void Split(string directory, out string cpk, out string inside)
         {
@@ -54,10 +54,12 @@ namespace Pal4.Game
     /// Decodes on worker threads, uploads on the main thread, keeps what the current scene uses.
     public static class Textures
     {
-        sealed class Pending { public Image Image; public byte[] Encoded; public int Alpha; }
+        sealed class Pending { public Image Image; public Blocks Blocks; public byte[] Encoded; public int Alpha; }
         static readonly Dictionary<string, LoadedTexture> Cache = new Dictionary<string, LoadedTexture>(); static readonly ConcurrentDictionary<string, Pending> Ready = new ConcurrentDictionary<string, Pending>();
         public static readonly HashSet<string> Missing = new HashSet<string>();
         static string Key(string cpk, string dir, string name) => (cpk + "|" + dir + name).ToLowerInvariant();
+        /// Telephones that take the blocks of the original as they are: nothing has to be packed again while a place is loaded.
+        static bool _blocks; [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)] static void Ask() => _blocks = (Application.isMobilePlatform || Array.IndexOf(Environment.GetCommandLineArgs(), "-blocks") >= 0) && SystemInfo.SupportsTextureFormat(TextureFormat.DXT1) && SystemInfo.SupportsTextureFormat(TextureFormat.DXT5);
         static readonly string[] Known = { ".dds", ".png", ".tga", ".bmp", ".jpg" };
         static byte[] Find(string cpk, string dir, string name)
         {
@@ -71,7 +73,7 @@ namespace Pal4.Game
         {
             if (string.IsNullOrEmpty(name)) return; string k = Key(cpk, dir, name); lock (Cache) if (Cache.ContainsKey(k)) return; if (Ready.ContainsKey(k)) return;
             byte[] b = Find(cpk, dir, name); if (b == null) return; var p = new Pending(); try { p.Image = Image.Decode(b); } catch (Exception e) when (!(e is OutOfMemoryException)) { Debug.LogWarning($"texture {k}: {e.Message}"); return; }
-            if (p.Image == null) p.Encoded = b; else p.Alpha = Image.AlphaKind(p.Image.Rgba); Ready[k] = p;
+            if (p.Image == null) p.Encoded = b; else { p.Alpha = Image.AlphaKind(p.Image.Rgba); if (_blocks) p.Blocks = Blocks.From(b, p.Image); } Ready[k] = p;
         }
         public static LoadedTexture Get(string cpk, string dir, string name, bool mips = true)
         {
@@ -80,10 +82,10 @@ namespace Pal4.Game
         }
         static LoadedTexture Upload(Pending p, string name, bool mips)
         {
-            Texture2D t; int alpha = p.Alpha;
+            Texture2D t; int alpha = p.Alpha; if (p.Blocks != null && mips) { Blocks b = p.Blocks; t = new Texture2D(b.Width, b.Height, b.Alpha ? TextureFormat.DXT5 : TextureFormat.DXT1, b.Levels, false) { name = name, wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = Visuals.Thrifty ? 2 : 4 }; t.LoadRawTextureData(b.Data); t.Apply(false, true); return new LoadedTexture { Texture = t, Alpha = alpha }; }
             if (p.Image != null) { t = new Texture2D(p.Image.Width, p.Image.Height, TextureFormat.RGBA32, mips); t.SetPixelData(p.Image.Rgba, 0); }
             else { t = new Texture2D(2, 2, TextureFormat.RGBA32, mips); if (!t.LoadImage(p.Encoded)) { UnityEngine.Object.Destroy(t); return null; } alpha = t.format == TextureFormat.RGB24 ? 0 : Image.AlphaKind(ToBytes(t.GetPixels32(0))); }
-            t.name = name; t.wrapMode = TextureWrapMode.Repeat; t.filterMode = FilterMode.Trilinear; t.anisoLevel = 4; t.Apply(mips, false);
+            t.name = name; t.wrapMode = TextureWrapMode.Repeat; t.filterMode = FilterMode.Trilinear; t.anisoLevel = Visuals.Thrifty ? 2 : 4; t.Apply(mips, false);
             // Phones have far less memory for uncompressed scene textures than a PC.
             if (Application.isMobilePlatform && mips && t.width % 4 == 0 && t.height % 4 == 0) t.Compress(false); t.Apply(false, true); return new LoadedTexture { Texture = t, Alpha = alpha };
         }

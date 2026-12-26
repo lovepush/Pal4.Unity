@@ -1,0 +1,8 @@
+{
+  "strength": 1,
+  "direction": 35,
+  "plants": [
+    { "texture": "cao01", "kind": "grass" },
+    { "texture": "cao02", "kind": "grass" }
+  ]
+}

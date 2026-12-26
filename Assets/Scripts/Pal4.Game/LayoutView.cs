@@ -27,6 +27,7 @@ namespace Pal4.Game
             Atlas.Window w = Atlas.Layout(file); if (w == null) return Open(ui, stage, file); Atlas.Window c = w.Children.Count > 0 ? w.Children[0] : null; Rect a = w.Area, b = c?.Area ?? default; try { w.Area = new Rect(a.x - wider / 2, a.y, a.width + wider, a.height); if (c != null) c.Area = new Rect(b.x, b.y, b.width + wider, b.height); return Open(ui, stage, file); } finally { w.Area = a; if (c != null) c.Area = b; }
         }
         static bool Off(Atlas.Window w, string k) => w.P.TryGetValue(k, out string v) && v.Equals("False", StringComparison.OrdinalIgnoreCase);
+        static bool Top(Atlas.Window w) => w.P.TryGetValue("AlwaysOnTop", out string v) && v.Equals("True", StringComparison.OrdinalIgnoreCase);
         static readonly Regex Hex = new Regex("[0-9A-Fa-f]{8}");
         static Color Tint(Atlas.Window w, string k, Color d) { if (!w.P.TryGetValue(k, out string v)) return d; Match m = Hex.Match(v); if (!m.Success) return d; uint c = uint.Parse(m.Value, NumberStyles.HexNumber); return new Color32((byte)(c >> 16), (byte)(c >> 8), (byte)c, (byte)(c >> 24)); }
         readonly Dictionary<Atlas.Window, RectTransform> _made = new Dictionary<Atlas.Window, RectTransform>();
@@ -42,7 +43,9 @@ namespace Pal4.Game
             else if (type == "MultiColumnList") { var l = r.gameObject.AddComponent<ListView>(); l.Begin(_ui, w, w.Area.width, w.Area.height); if (!Lists.ContainsKey(w.Name)) Lists[w.Name] = l; }
             else if (type == "StaticText") { w.P.TryGetValue("HorzFormatting", out string h); Write(w, r, h == "HorzCentred" ? TextAnchor.MiddleCenter : h == "RightAligned" ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft); }
             else if (type.EndsWith("Editbox", StringComparison.Ordinal)) { Text t = Write(w, r, TextAnchor.UpperLeft); if (w.P.TryGetValue("LineSpaceExtent", out string e) && float.TryParse(e, NumberStyles.Float, CultureInfo.InvariantCulture, out float more) && more > 0) Ruled.On(t, 15 + more); }
-            foreach (Atlas.Window c in w.Children) Build(c, r); if (Off(w, "Visible")) r.gameObject.SetActive(false);
+            foreach (Atlas.Window c in w.Children) if (!Top(c)) Build(c, r);
+            foreach (Atlas.Window c in w.Children) if (Top(c)) Build(c, r);
+            if (Off(w, "Visible")) r.gameObject.SetActive(false);
         }
         Text Write(Atlas.Window w, RectTransform r, TextAnchor a)
         {

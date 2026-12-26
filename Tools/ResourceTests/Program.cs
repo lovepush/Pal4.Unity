@@ -21,10 +21,13 @@ static class Program
         if (args.Length > 1 && args[1] == "dump") return Dump(root, args);
         if (args.Length > 2 && args[1] == "package") return PackageTests.Run(args.Length > 3 ? args[3] : null, args[2], Path.GetDirectoryName(Path.GetFullPath(root)));
         if (args.Length > 2 && args[1] == "dialog") return PackageTests.Dialog(args[2]);
+        if (args.Length > 2 && args[1] == "packs") return PackTests.Run(args[2], args.Length > 3 ? args[3] : null, args.Length > 4 ? args[4] : null);
         if (args.Length > 1 && args[1] == "font") return FontTests.Run(root, args.Length > 2 ? args[2] : null);
         if (args.Length > 1 && args[1] == "puzzle") return PuzzleTests.Run();
         if (args.Length > 1 && args[1] == "forge") return ForgeTests.Run(root);
         if (args.Length > 1 && args[1] == "battle") return BattleTests.Run(root, args.Length > 2 ? int.Parse(args[2]) : 1500);
+        if (args.Length > 1 && args[1] == "patrol") return PatrolTests.Run(root);
+        if (args.Length > 1 && args[1] == "uv") return UvTests(root);
         if (args.Length > 1 && args[1] == "list") { using var l = new CpkArchive(Path.Combine(root, args[2])); foreach (string f in l.ListFiles().Where(f => args.Length < 4 || f.Contains(args[3], StringComparison.OrdinalIgnoreCase))) Console.WriteLine(f); return 0; }
         foreach (string cpk in Directory.GetFiles(root, "*.cpk", SearchOption.AllDirectories).OrderByDescending(f => new FileInfo(f).Length))
         {
@@ -41,9 +44,11 @@ static class Program
                     case ".dff": Check("dff", id, () => { RwClump c = RenderWare.ReadClump(b); if (c.Hierarchy.Length > 0 && !f.Contains("_shadow")) hier[Path.GetDirectoryName(f.Replace('\\', '/')) ?? ""] = c.Hierarchy.Length; }); break;
                     case ".bsp": Check("bsp", id, () => { var w = RenderWare.ReadWorld(b); string dir = f.Substring(0, f.LastIndexOfAny(new[] { '\\', '/' }) + 1); foreach (string t in w.SelectMany(g => g.Parts).Select(p => p.Key.Lightmap).Where(t => t.Length > 0).Distinct()) if (a.Exists(dir + t + ".dds") || a.Exists(dir + t + ".png") || a.Exists(dir + t)) Ok.AddOrUpdate("light map", 1, (_, n) => n + 1); else Lost.Enqueue(id + " -> " + t); foreach (string t in w.SelectMany(g => g.Parts).Select(p => p.Key.Texture).Where(t => t.Length > 0).Distinct()) if (a.Exists(dir + t + ".dds") || a.Exists(dir + t + ".png") || a.Exists(dir + t + ".tga") || a.Exists(dir + t)) Ok.AddOrUpdate("texture", 1, (_, n) => n + 1); else Lost.Enqueue(id + " -> " + t); }); break;
                     case ".anm": Check("anm", id, () => { RwAnimation c = RenderWare.ReadAnimation(b); if (c.Tracks.Count == 0 || c.Duration <= 0) throw new Exception("empty"); foreach (var t in c.Tracks) if (t[0].Time != 0) throw new Exception("track start"); }); break;
+                    case ".uva": Check("uva", id, () => { var d = RenderWare.ReadUvAnimDict(b); if (d.Count == 0) throw new Exception("empty uva"); foreach (var kv in d) { RwUvAnim.EvaluateUnity(new[] { kv.Value }, kv.Value.Duration * 0.5f, out float r0x, out float r0y, out float r0z, out float r1x, out float r1y, out float r1z); if (float.IsNaN(r0x) || float.IsNaN(r0y) || float.IsNaN(r0z) || float.IsNaN(r1x) || float.IsNaN(r1y) || float.IsNaN(r1z)) throw new Exception("NaN uv"); } }); break;
                     case ".gob": Check("gob", id, () => SceneData.Objects(b)); break;
                     case ".npc": Check("npc", id, () => SceneData.Npcs(b)); break;
                     case ".mst": Check("mst", id, () => SceneData.Monsters(b)); break;
+                    case ".pwy": Check("pwy", id, () => SceneData.Paths(b)); break;
                     case ".evf": Check("evf", id, () => SceneData.Events(b)); break;
                     case ".cam": Check("cam", id, () => SceneData.Cameras(b)); break;
                     case ".csb": Check("csb", id, () => { var m = new CsbModule(b); foreach (CsbFunction fn in m.Functions) foreach (CsbInstruction i in fn.Code) if (i.Op == 97 && !GameFunctions.All.ContainsKey(-(int)(uint)i.Operand) && !Builtin(-(int)(uint)i.Operand)) throw new Exception("unknown service " + -(int)(uint)i.Operand); }); break;
@@ -57,6 +62,47 @@ static class Program
         Console.WriteLine($"{Lost.Count} pictures named by a scene but not in its folder"); foreach (string e in Lost.Take(12)) Console.WriteLine("  " + e);
         foreach (var g in Errors.GroupBy(e => e.Split('\t')[0])) { Console.WriteLine($"-- {g.Key}: {g.Count()}"); foreach (string e in g.Take(8)) Console.WriteLine("  " + e); }
         return Errors.IsEmpty ? 0 : 1;
+    }
+    static int UvTests(string root)
+    {
+        int uvaFiles = 0, anims = 0, matchedMats = 0, errors = 0;
+        foreach (string cpk in Directory.GetFiles(root, "*.cpk", SearchOption.AllDirectories))
+        {
+            if (Path.GetFileNameWithoutExtension(cpk).StartsWith("video", StringComparison.OrdinalIgnoreCase)) continue;
+            using var a = new CpkArchive(cpk);
+            foreach (string f in a.ListFiles().Where(x => x.EndsWith(".uva", StringComparison.OrdinalIgnoreCase)))
+            {
+                uvaFiles++;
+                try
+                {
+                    var dict = RenderWare.ReadUvAnimDict(a.Read(f));
+                    if (dict.Count == 0) throw new Exception("empty dict");
+                    anims += dict.Count;
+                    foreach (var anim in dict.Values)
+                        foreach (float frac in new[] { 0f, 0.25f, 0.5f, 1f, 1.75f })
+                        {
+                            RwUvAnim.EvaluateUnity(new[] { anim }, anim.Duration * frac, out float r0x, out float r0y, out float r0z, out float r1x, out float r1y, out float r1z);
+                            if (float.IsNaN(r0x) || float.IsNaN(r0y) || float.IsNaN(r0z) || float.IsNaN(r1x) || float.IsNaN(r1y) || float.IsNaN(r1z)) throw new Exception("NaN");
+                        }
+                    string dff = Path.ChangeExtension(f, ".dff"), bsp = Path.ChangeExtension(f, ".bsp");
+                    if (a.Exists(dff))
+                    {
+                        RwClump c = RenderWare.ReadClump(a.Read(dff));
+                        foreach (var m in c.Geometries.SelectMany(g => g.Parts).Select(p => p.Key).Distinct())
+                            foreach (string an in m.UvAnims) if (dict.ContainsKey(an)) matchedMats++;
+                    }
+                    else if (a.Exists(bsp))
+                    {
+                        var w = RenderWare.ReadWorld(a.Read(bsp));
+                        foreach (var m in w.SelectMany(g => g.Parts).Select(p => p.Key).Distinct())
+                            foreach (string an in m.UvAnims) if (dict.ContainsKey(an)) matchedMats++;
+                    }
+                }
+                catch (Exception e) { errors++; Console.WriteLine($"ERR {Path.GetFileName(cpk)}:{f} -> {e.Message}"); }
+            }
+        }
+        Console.WriteLine($"UV tests: {uvaFiles} uva files, {anims} anims, {matchedMats} matched materials, {errors} errors");
+        return errors == 0 && uvaFiles >= 70 && matchedMats > 0 ? 0 : 1;
     }
     static bool Builtin(int id) => id == 14 || id >= 17 && id <= 19 || id == 26 || id >= 34 && id <= 37 || id == 48;
     sealed class NullHost : IScriptHost { public int Calls; public Action<ScriptArgs> Log; public object Invoke(ScriptArgs c, out Func<bool> wait) { wait = null; Calls++; Log?.Invoke(c); GameFunction g = GameFunctions.All[c.Id]; return g.Result == 'i' ? 1 : g.Result == 'b' ? true : g.Result == 'f' ? 0f : g.Result == 's' ? "" : (object)null; } }

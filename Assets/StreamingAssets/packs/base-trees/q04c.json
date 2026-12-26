@@ -1,0 +1,11 @@
+{
+  "twigs": [
+    {"texture": "s_cs", "area": [0.41, 0, 1, 1]},
+    {"texture": "s_sg", "area": [0.41, 0, 1, 1]},
+    {"texture": "s_sg1", "area": [0.41, 0, 1, 1]},
+    {"texture": "xinshu", "area": [0.39, 0, 1, 1]},
+    {"texture": "xinshu_s", "area": [0.39, 0, 1, 1]},
+    {"texture": "yangliu", "area": [0, 0, 1, 1]}
+  ],
+  "whole": ["pianshu"]
+}

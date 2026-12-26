@@ -1,0 +1,5 @@
+{
+  "ground": ["01", "01_3", "01_4", "01_5", "01_7", "01_8", "04", "04_1", "04_2", "06", "06_1", "07", "07_1", "zengjia2"],
+  "walls": ["chuang", "chuang_1", "chuang_11", "chuang_12", "chuang_15", "chuang_16", "chuang_2", "chuang_20", "chuang_7", "gulou2", "kezhan", "laofang", "laofang01", "louti_1", "men", "men_01", "qiang", "qiang_02", "qiang_03", "qiang_04", "qiao-2", "shibei", "simiao-men", "waiqiang", "waiqiang_1", "waiqiang_2", "waiqiang_3", "waiqiang_5", "waiqiang_7", "wall_012", "wall_013", "wall_014", "wall_03", "wall_06", "wall_09", "xiaotan_doufu", "zengjia1", "zengjia222", "zhonglou", "zhonglou2", "zhuzi"],
+  "cliffs": ["05", "05_1"]
+}

@@ -1,0 +1,5 @@
+{
+  "grass": 1,
+  "flowers": 0.8,
+  "skip": ["xitai*", "xiaoshitou*", "qiang*", "waiqiang*", "wujian*", "louti*", "fudiao*", "jieti*", "xiang", "shipintan*", "bz*", "diban"]
+}

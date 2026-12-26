@@ -38,11 +38,24 @@ namespace Pal4.Game
     public sealed class Hover
     {
         public SceneNpcView Npc; public SceneObjectView Object; public SceneEventView Event; public bool Any => Npc != null || Object != null || Event != null; public Pointing Shape => Npc != null ? Pointing.Talk : Any ? Pointing.Take : Pointing.Arrow;
-        static readonly List<Renderer> Parts = new List<Renderer>(); static bool Hit(Component c, Ray r, float grow, ref float best) { bool hit = false; c.GetComponentsInChildren(false, Parts); foreach (Renderer m in Parts) { if (!m.enabled) continue; Bounds b = m.bounds; b.Expand(grow); if (b.IntersectRay(r, out float d) && d < best) { best = d; hit = true; } } return hit; }
+        static bool NearRay(Ray r, Vector3 center, float radius, float maxDist)
+        {
+            Vector3 to = center - r.origin; float proj = Vector3.Dot(to, r.direction);
+            if (proj < -radius || proj > maxDist + radius) return false;
+            return (to - r.direction * proj).sqrMagnitude <= radius * radius;
+        }
+        static bool Hit(GameObject o, ref Renderer[] cache, ref Material[][] baseMats, Ray r, float grow, ref float best)
+        {
+            if (cache == null) SceneView.CacheRenderers(o, out cache, out baseMats);
+            bool hit = false; for (int i = 0; i < cache.Length; i++) { Renderer m = cache[i]; if (m == null || !m.enabled) continue; Bounds b = m.bounds; b.Expand(grow); if (b.IntersectRay(r, out float d) && d < best) { best = d; hit = true; } } return hit;
+        }
         public static Hover Find(SceneView s, Ray r)
         {
-            var h = new Hover(); float solid = s.Solid.Ray(r.origin, r.direction, 3000), best = Mathf.Min(3000, solid + 25); foreach (SceneNpcView v in s.Npcs) if (v.Visible && v.Talk && v.Actor != null && v.Data.Script.Length > 0 && Hit(v.Actor, r, 0, ref best)) h.Npc = v; if (h.Npc != null) return h;
-            foreach (SceneObjectView v in s.Objects) if (v.Object != null && Main.Usable(v) && Hit(v.Object.transform, r, 4, ref best)) h.Object = v; if (h.Object != null) return h;
+            var h = new Hover(); float solid = s.Solid.Ray(r.origin, r.direction, 3000), best = Mathf.Min(3000, solid + 25);
+            foreach (SceneNpcView v in s.Npcs) if (v.Visible && !v.Far && v.Talk && v.Actor != null && v.Data.Script.Length > 0 && NearRay(r, v.Actor.transform.position + Vector3.up * (v.Actor.Height * 0.5f), Mathf.Max(60f, v.Actor.Height), best) && Hit(v.Actor.gameObject, ref v.Renderers, ref v.BaseMats, r, 0, ref best)) h.Npc = v;
+            if (h.Npc != null) return h;
+            foreach (SceneObjectView v in s.Objects) if (v.Object != null && !v.Far && Main.Usable(v) && NearRay(r, v.Middle.HasValue ? v.Object.transform.TransformPoint(v.Middle.Value) : v.Position, Mathf.Max(80f, v.BoundRadius), best) && Hit(v.Object, ref v.Renderers, ref v.BaseMats, r, 4, ref best)) h.Object = v;
+            if (h.Object != null) return h;
             foreach (SceneEventView e in s.Events) if (e.Active && e.Data.Type == 5 && e.Data.Script.Length > 0) { float d = e.Shape.Ray(r.origin, r.direction, best); if (d < best) { best = d; h.Event = e; } } return h;
         }
     }

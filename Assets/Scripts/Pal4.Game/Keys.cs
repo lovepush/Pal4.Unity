@@ -7,6 +7,7 @@ using System.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace Pal4.Game
 {
@@ -25,24 +26,35 @@ namespace Pal4.Game
             (Deed.Page1, "菜单：状态", (int)Key.F1, Key.None), (Deed.Page2, "菜单：物品", (int)Key.F2, Key.None), (Deed.Page3, "菜单：装备", (int)Key.F3, Key.None), (Deed.Page4, "菜单：仙术", (int)Key.F4, Key.None), (Deed.Page5, "菜单：锻造", (int)Key.F5, Key.None), (Deed.Page6, "菜单：任务", (int)Key.F6, Key.None), (Deed.Page7, "菜单：系统", (int)Key.F7, Key.None)
         };
         public static IEnumerable<Deed> Deeds => All.Select(x => x.deed); public static string Title(Deed d) => All[(int)d].title;
-        static int[] _keys; static string Save(Deed d) => Options.Root + "key." + d;
-        static int[] Now { get { if (_keys == null) { _keys = new int[All.Length]; for (int i = 0; i < _keys.Length; i++) { int v = PlayerPrefs.GetInt(Save((Deed)i), All[i].key); _keys[i] = Known(v) ? v : All[i].key; } } return _keys; } }
+        static int[] _keys; static bool[] _alsoBlocked; static string Save(Deed d) => Options.Root + "key." + d;
+        static int[] Now { get { if (_keys == null) { _keys = new int[All.Length]; for (int i = 0; i < _keys.Length; i++) { int v = PlayerPrefs.GetInt(Save((Deed)i), All[i].key); _keys[i] = Known(v) ? v : All[i].key; } RebuildAlso(); } return _keys; } }
+        static void RebuildAlso() { _alsoBlocked = new bool[All.Length]; for (int i = 0; i < All.Length; i++) { int a = (int)All[i].also; _alsoBlocked[i] = a == 0 || Array.IndexOf(_keys, a) >= 0; } }
         static bool Known(int v) => v >= Middle && v <= Front || v > 0 && v < 1000 && Enum.IsDefined(typeof(Key), (Key)v);
         public static int Of(Deed d) => Now[(int)d]; public static bool Changed => All.Any(x => Of(x.deed) != x.key);
         /// Gives a key to a deed. Another deed that had it gets the old key of this one, so that none is left without; that one is returned.
         public static Deed? Bind(Deed d, int key)
         {
-            int was = Of(d); if (!Known(key) || was == key) return null; Deed? other = null; foreach (Deed x in Deeds) if (x != d && Of(x) == key) { other = x; Put(x, was); } Put(d, key); PlayerPrefs.Save(); return other;
+            int was = Of(d); if (!Known(key) || was == key) return null; Deed? other = null; foreach (Deed x in Deeds) if (x != d && Of(x) == key) { other = x; Put(x, was); } Put(d, key); RebuildAlso(); PlayerPrefs.Save(); return other;
         }
         static void Put(Deed d, int key) { Now[(int)d] = key; if (key == All[(int)d].key) PlayerPrefs.DeleteKey(Save(d)); else PlayerPrefs.SetInt(Save(d), key); }
-        public static void Reset() { foreach (Deed d in Deeds) Put(d, All[(int)d].key); PlayerPrefs.Save(); }
+        public static void Reset() { foreach (Deed d in Deeds) Put(d, All[(int)d].key); RebuildAlso(); PlayerPrefs.Save(); }
 
         static ButtonControl Button(int key)
         {
-            if (key >= Middle) { Mouse m = Mouse.current; return m == null || Application.isMobilePlatform ? null : key == Middle ? m.middleButton : key == Rear ? m.backButton : m.forwardButton; } Keyboard k = Keyboard.current; return k == null || key <= 0 ? null : k[(Key)key];
+            if (key >= Middle) { Mouse m = Mouse.current; return m == null ? null : key == Middle ? m.middleButton : key == Rear ? m.backButton : m.forwardButton; } Keyboard k = Keyboard.current; return k == null || key <= 0 ? null : k[(Key)key];
         }
-        static bool Any(Deed d, Func<ButtonControl, bool> ask) { ButtonControl b = Button(Of(d)); if (b != null && ask(b)) return true; int also = (int)All[(int)d].also; if (also == 0 || Array.IndexOf(Now, also) >= 0) return false; b = Button(also); return b != null && ask(b); }
-        public static bool Held(Deed d) => Any(d, b => b.isPressed); public static bool Down(Deed d) => Any(d, b => b.wasPressedThisFrame); public static bool ByMouse(Deed d) => Of(d) >= Middle;
+        /* The way back of a telephone comes from a keyboard that is only known from its first key on, and that key is over before anybody can ask for it: it is taken from the event itself. */
+        static int _back = -1; static bool _heard;
+        static void Hear() { if (_heard) return; _heard = true; InputSystem.onEvent += (e, d) => { if (d is Keyboard k && (e.type == StateEvent.Type || e.type == DeltaStateEvent.Type) && k.escapeKey.ReadValueFromEvent(e, out float v) && v > 0.5f && !k.escapeKey.isPressed) _back = Time.frameCount; }; }
+        /// Once at the start of a telephone's game.
+        public static void Phone() { if (Application.isMobilePlatform) Hear(); }
+        static bool Any(Deed d, bool down)
+        {
+            if (d == Deed.Menu && down && _back == Time.frameCount) return true;
+            int idx = (int)d; int[] now = Now; ButtonControl b = Button(now[idx]); if (b != null && (down ? b.wasPressedThisFrame : b.isPressed)) return true;
+            if (_alsoBlocked[idx]) return false; b = Button((int)All[idx].also); return b != null && (down ? b.wasPressedThisFrame : b.isPressed);
+        }
+        public static bool Held(Deed d) => Any(d, false); public static bool Down(Deed d) => Any(d, true); public static bool ByMouse(Deed d) => Of(d) >= Middle;
         /// The key or button that has just gone down, for the page where the keys are chosen; 0 for none.
         public static int Fresh() { Keyboard k = Keyboard.current; if (k != null) foreach (KeyControl c in k.allKeys) if (c != null && c.wasPressedThisFrame && c.keyCode != Key.Escape && c.keyCode != Key.LeftMeta && c.keyCode != Key.RightMeta && c.keyCode != Key.PrintScreen && Known((int)c.keyCode)) return (int)c.keyCode; for (int i = Middle; i <= Front; i++) { ButtonControl b = Button(i); if (b != null && b.wasPressedThisFrame) return i; } return 0; }
 

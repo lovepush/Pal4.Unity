@@ -84,10 +84,12 @@ namespace Pal4.Game
             }
             public void Show(string head, string line, float share) { _head.text = head; if (_line.text != line) _line.text = line; _bar.sizeDelta = new Vector2(W * Mathf.Clamp01(share), 12); } public void Close() { if (_o != null) Destroy(_o); }
         }
-        /// The file chooser of Android, by the small class in Plugins/Android. The document is read through its open file.
-        sealed class AndroidDocument
+        /// The file chooser of Android, by the small class in Plugins/Android. The large data package is read through its open file; smaller things are copied to the cache first and keep their names.
+        internal sealed class AndroidDocument
         {
-            readonly AndroidJavaClass _c = new AndroidJavaClass("com.pal4unity.game.DataPicker"); public AndroidDocument() { using (var u = new AndroidJavaClass("com.unity3d.player.UnityPlayer")) using (var a = u.GetStatic<AndroidJavaObject>("currentActivity")) _c.CallStatic("open", a); }
+            public AndroidDocument(bool copy) : this(copy ? "copy" : "open", null, null) { } /* writes a file of the game to a place that the player chooses */ public AndroidDocument(string file, string name) : this("save", file, name) { }
+            AndroidDocument(string way, string file, string name) { using (var u = new AndroidJavaClass("com.unity3d.player.UnityPlayer")) using (var a = u.GetStatic<AndroidJavaObject>("currentActivity")) { if (way == "save") _c.CallStatic("save", a, file, name); else if (way == "copy") _c.CallStatic("copy", a); else _c.CallStatic("open", a); } } public string Copied { get { string s = _c.CallStatic<string>("path"); return string.IsNullOrEmpty(s) ? null : s; } } public bool Saved => _c.CallStatic<int>("saved") != 0;
+            readonly AndroidJavaClass _c = new AndroidJavaClass("com.pal4unity.game.DataPicker"); public AndroidDocument() : this(false) { }
             public bool Ready => _c.CallStatic<int>("state") != 0; public string Error => _c.CallStatic<string>("error") ?? ""; public string File { get { int fd = _c.CallStatic<int>("descriptor"); return fd < 0 ? null : "/proc/self/fd/" + fd; } }
         }
     }

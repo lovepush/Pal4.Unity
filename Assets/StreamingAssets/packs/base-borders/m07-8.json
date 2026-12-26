@@ -1,0 +1,5 @@
+{
+  "ground": ["di1", "di2"],
+  "walls": ["hu", "men2", "menmen1", "neiqiang", "qiang1", "qiang3", "qiang4", "qiang5", "qiang6", "qiang7"],
+  "cliffs": ["dong2", "suishi"]
+}

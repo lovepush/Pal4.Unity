@@ -64,8 +64,8 @@ The IL2CPP build also needs the Unity module "Windows Build Support (IL2CPP)" an
 
 ### HD interface pack
 The HD interface is a separate mod pack, `Pal4.Unity.HD`. It is not part of the program or of this repository, because its pictures come from the original game and its fonts are commercial. Without it, the enhanced mode shows the original interface pictures and the game works as usual.
-  - If you have the pack, import its ZIP in “游戏设置 → 插件管理 → 导入MOD插件” (Game settings → Plugins → Import mod). Imported packs are kept in `mods` next to the program.
-  - To make your own: `<pack name>/gamedatas/ui/sprites.txt` maps “atlas name, picture name → file”, one per line. An optional `pack.json` holds `title`, `version` and `description`.
+  - If you have the pack, import its ZIP in “游戏设置 → 插件管理 → 导入MOD插件” (Game settings → Plugins → Import mod). Imported packs are kept in `mods` next to the program. Importing the same pack again replaces the old one, whose files go to `mods-removed`.
+  - The format for your own packs is described in [Docs/packs.md](Docs/packs.md) (Chinese).
 
 ## Display settings
 
@@ -102,13 +102,12 @@ Story, scenes, battles and the system screens are all in place, but the main sto
 
 Main parts that are implemented:
   - **Original data**: CPK archives, RenderWare scenes/models/animations, DDS/PNG/TGA textures, CSB scripts, SQLite databases, SMP music and Bink movies.
-  - **Story and scenes**: opening movie, dialogue and portraits, camera work, weather, flashback filters, effects, minimap; chests, stone doors, lifts, floating boards and traps; jumping in mazes; field skills and signposts.
+  - **Story and scenes**: opening movie, dialogue and portraits, camera work, weather, flashback filters, effects, minimap; autonomous NPC patrol (pathway walking, random wander, idle actions, avoidance, and pause/resume during dialogue); chests, stone doors, lifts, floating boards and traps; jumping in mazes; field skills and signposts.
   - **Battle**: action bar, attacks, spells, stunts, items, defending, escaping, changing members, joint attacks, covering, counterattacks, summons, stealing, automatic and quick battles, rating and level-ups, original battle cameras.
   - **System screens**: status, items, equipment, spells, forging, quests, settings and 100 save slots on 10 pages, all in the original layout.
   - **Others**: shops and smiths, world map, puzzle mini-games, quiz, recollections, tips, help, tutorials and poems.
 
 Not done yet, or different from the original:
-  - NPCs do not walk around by themselves.
   - Mengli's scent confuses enemies for 3 rounds. The number is taken from a similar item, as the reference source does not state it.
   - Riding the floating boards of Mount Buzhou has not been verified separately.
   - The camera returns to the full view while choosing a target, and the message shown when enemies end a battle early is our own.

@@ -1,0 +1,30 @@
+{
+  "formatVersion": 1,
+  "id": "base-meadow",
+  "version": "1.0.0",
+  "game": "PAL4",
+  "title": "芳草野花",
+  "description": "给原版画在地面上的草地添上立体的草丛和野花。",
+  "introduction": "原版的草地是画在地面上的一张图。这个插件在草地上长出立体的草丛和七种野花，花按种类成片生长。\n颜色和明暗取自脚下的地面，会接收日光影子；只长在人能走到的地方附近，桥下、屋檐下和水里不长。\n进入地图后在后台种植，较大的地图要等一秒左右才全部出现。",
+  "requires": [],
+  "entries": [
+    { "target": "scene/plants", "source": "q01.json", "maps": ["Q01/Q01", "Q01/Q01Y"] },
+    { "target": "scene/plants", "source": "q02.json", "maps": ["Q02/Q02"] },
+    { "target": "scene/plants", "source": "q03s.json", "maps": ["Q03/Q03S"] },
+    { "target": "scene/plants", "source": "q03x.json", "maps": ["Q03/Q03X", "M04/1"] },
+    { "target": "scene/plants", "source": "q04c.json", "maps": ["Q04/Q04C", "Q04/Q04CY"] },
+    { "target": "scene/plants", "source": "q04h.json", "maps": ["Q04/Q04H", "Q04/Q04HY"] },
+    { "target": "scene/plants", "source": "q06j.json", "maps": ["Q06/Q06J", "Q06/Q06JH"] },
+    { "target": "scene/plants", "source": "q06q.json", "maps": ["Q06/Q06Q", "Q06/Q06QY"] },
+    { "target": "scene/plants", "source": "q06s.json", "maps": ["Q06/Q06S", "Q06/Q06SY"] },
+    { "target": "scene/plants", "source": "q08.json", "maps": ["Q08/Q08"] },
+    { "target": "scene/plants", "source": "q09.json", "maps": ["Q09/Q09", "Q09/Q09Y"] },
+    { "target": "scene/plants", "source": "m02.json", "maps": ["M02/1", "M02/3"] },
+    { "target": "scene/plants", "source": "m03.json", "maps": ["M03/1", "M03/1Y"] },
+    { "target": "scene/plants", "source": "m03-3.json", "maps": ["M03/3"] },
+    { "target": "scene/plants", "source": "m05.json", "maps": ["M05/1"] },
+    { "target": "scene/plants", "source": "m07.json", "maps": ["M07/9"] },
+    { "target": "scene/plants", "source": "m09.json", "maps": ["M09/1"] },
+    { "target": "scene/plants", "source": "m13.json", "maps": ["M13/1"] }
+  ]
+}

@@ -7,18 +7,19 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Pal4.Core;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 
 namespace Pal4.Game
 {
     /// Everything that can change in a scene and must survive leaving it.
     [Serializable] public sealed class Flag { public string Key; public int Value; }
 
-    public sealed class SceneNpcView { public SceneNpc Data; public Actor Actor; public bool Visible, Talk; /* 0 in sight, 1 too far away to be seen */ public float Away; public bool Far => Away >= 1; public float Range; public Vector3 Position; public float Yaw; public string Name; public bool Extra; }
-    public sealed class SceneObjectView { public SceneObject Data; public GameObject Object; public EffectView Effect; public bool Visible, Research; /* a save point */ public bool Saver; /* how often it can be used, below 0 without end */ public int Uses = -1, Made = -1; public bool Store, /* only for somebody on the same floor */ High; public Machine Machine; public float Away; public bool Far => Away >= 1; public bool /* in somebody's hand */ Lent; internal Vector3? Middle; public float Range; public Vector3 Position => Object != null ? Object.transform.position : Space.V(Data.Position); }
+    public sealed class SceneNpcView { public SceneNpc Data; public Actor Actor; public bool Visible, Talk; /* 0 in sight, 1 too far away to be seen */ public float Away; public bool Far => Away >= 1; public float Range; public Vector3 Position; public float Yaw; public string Name; public bool Extra; public NpcPatrolAgent Patrol; internal Renderer[] Renderers; internal Material[][] BaseMats; internal bool CastsShadow; }
+    public sealed class SceneObjectView { public SceneObject Data; public GameObject Object; public EffectView Effect; public bool Visible, Research; /* a save point */ public bool Saver; /* how often it can be used, below 0 without end */ public int Uses = -1, Made = -1; public bool Store, /* only for somebody on the same floor */ High; public Machine Machine; public float Away; public bool Far => Away >= 1; public bool /* in somebody's hand */ Lent; internal Vector3? Middle; public float Range; public Vector3 Position => Object != null ? Object.transform.position : Space.V(Data.Position); internal Renderer[] Renderers; internal Material[][] BaseMats; internal bool CastsShadow; internal float BoundRadius; }
     /// A monster walking about in the field; touching it starts a fight.
     public sealed class SceneMonsterView
     {
-        public SceneMonster Data; public Actor Actor; public bool Visible, Chasing, Store; public float Away; public bool Far => Away >= 1; public Vector3 Home; public float Pause, Speed, Dazed; public string Script = "";
+        public SceneMonster Data; public Actor Actor; public bool Visible, Chasing, Store; public float Away; public bool Far => Away >= 1; public Vector3 Home; public float Pause, Speed, Dazed; public string Script = ""; internal Renderer[] Renderers; internal Material[][] BaseMats; internal bool CastsShadow;
         static float Number(uint v) => BitConverter.ToSingle(BitConverter.GetBytes(v), 0); public float Lose => Number(Data.Fields[1]); public float Sight => Number(Data.Fields[2]); public float Group => Number(Data.Fields[3]);
         public int Seat(int i) => (int)Data.Cache.Float("AAB_MST_ESSBEH_combat_pos_" + i, i);
     }
@@ -28,26 +29,91 @@ namespace Pal4.Game
     public sealed class SceneView : MonoBehaviour
     {
         /* the folder of the place, and which version of it: other people, things and events on the same ground (N10 and N10b) */ public string World, Scene, Variant; public readonly List<SceneNpcView> Npcs = new List<SceneNpcView>(); public readonly List<SceneObjectView> Objects = new List<SceneObjectView>(); public readonly List<SceneEventView> Events = new List<SceneEventView>(); public readonly List<SceneMonsterView> Monsters = new List<SceneMonsterView>();
+        public NpcPatrolWorld PatrolWorld; readonly List<SceneNpcView> _patrolOrder = new List<SceneNpcView>();
         public Collision Floor = new Collision(), Wall = new Collision(); public SceneLook Look = SceneLook.Default; Transform _npcRoot, _objectRoot; public Collision Solid = new Collision(128); public GameState State; public float Progress; public bool Done; public string Error;
         /// The place that is shown: the field, or the ground of a battle.
-        public static SceneView Live { get; private set; } public readonly List<WaterFace> Waters = new List<WaterFace>(); public readonly List<Flame> Fires = new List<Flame>(); void OnEnable() => Live = this; void OnDisable() { if (Live == this) Live = null; }
-        string WorldCpk => $"PALWorld/{World}.cpk"; string Dir => Scene + "\\";
+        public static SceneView Live { get; private set; } public readonly List<WaterFace> Waters = new List<WaterFace>(); public readonly List<FlowFace> Flows = new List<FlowFace>(); public readonly List<Flame> Fires = new List<Flame>(); public SceneWind Wind { get; private set; } public SceneSun Sun { get; private set; } public SceneLife Life { get; private set; } public ScenePlants Plants { get; private set; } public SceneSurfaces Surfaces { get; private set; } public SceneClouds Clouds { get; private set; } public SceneScatter Scatter { get; private set; } /* changes when the ground gets another shape */ internal string Shape = ""; internal SceneShape Shaped; /* changes when the trees get another shape */ internal string Grown = ""; internal SceneTrees Trees; internal void Reshape(Collision solid) => Solid = solid; /* packs that are still at work on other threads */ internal int Jobs; public bool Working => Jobs > 0; internal string Told() => $"{Shaped.Meshes} meshes reshaped, {Shaped.Added} triangles more, {Surfaces.Finer} finer, {Surfaces.Lit} lit, {Scatter.Of(Pal4.Core.ScatterKind.Understory)} under trees, {Scatter.Of(Pal4.Core.ScatterKind.Litter)} leaves, {Scatter.Of(Pal4.Core.ScatterKind.Stones)} stones, {Scatter.Of(Pal4.Core.ScatterKind.Borders)} at walls, {Trees.Count} twigs, {Trees.Added} triangles in trees, {(Clouds.On ? 1 : 0)} clouds in {Clouds.Domes} skies"; /* people and things throw shadows in the sun */ public bool Sunny; bool _wasSunny; float _sunAgain; void OnEnable() => Live = this; void OnDisable() { if (Live == this) Live = null; }
+        /* the name packs know the place by: Q01/Q01, and CombatWorld/M02A for the ground of a battle */ public string Place => Fight ? World : World + "/" + Scene; public bool Fight => World != null && World.StartsWith("CombatWorld/", StringComparison.OrdinalIgnoreCase); string WorldCpk => $"PALWorld/{World}.cpk"; string Dir => Scene + "\\";
 
+        sealed class SeqInfo { public string Clump, Texture, Dir; public float Fps; public int Count; }
         sealed class Parsed
         {
-            public List<Batch> World = new List<Batch>(); public List<(string kind, List<Batch> batches)> Layers = new List<(string, List<Batch>)>(); public RwClump Floor, Wall; public List<SceneNpc> Npcs = new List<SceneNpc>(); public List<SceneObject> Objects = new List<SceneObject>(); public List<SceneEvent> Events = new List<SceneEvent>(); public List<SceneMonster> Monsters = new List<SceneMonster>();
-            public Dictionary<string, (string cpk, string dir, List<Batch> batches)> Models = new Dictionary<string, (string, string, List<Batch>)>(); public byte[] Light; public Collision Solid = new Collision(128);
+            public List<Batch> World = new List<Batch>(); public Dictionary<string, RwUvAnim> WorldUv;
+            public List<(string kind, string clump, List<Batch> batches, Dictionary<string, RwUvAnim> uv)> Layers = new List<(string, string, List<Batch>, Dictionary<string, RwUvAnim>)>();
+            public List<SeqInfo> Sequences = new List<SeqInfo>();
+            public RwClump Floor, Wall; public List<SceneNpc> Npcs = new List<SceneNpc>(); public List<SceneObject> Objects = new List<SceneObject>(); public List<SceneEvent> Events = new List<SceneEvent>(); public List<SceneMonster> Monsters = new List<SceneMonster>(); public List<ScenePath> Paths = new List<ScenePath>();
+            public Dictionary<string, (string cpk, string dir, List<Batch> batches, Dictionary<string, RwUvAnim> uv)> Models = new Dictionary<string, (string, string, List<Batch>, Dictionary<string, RwUvAnim>)>(); public byte[] Light; public Collision Solid = new Collision(128);
         }
         static T Part<T>(string what, byte[] b, Func<byte[], T> read, T fallback) { if (b == null) return fallback; try { return read(b); } catch (Exception e) { Debug.LogWarning($"{what}: {e.Message}"); return fallback; } }
+        static List<SeqInfo> ParseSequenceXml(byte[] b)
+        {
+            var list = new List<SeqInfo>(); if (b == null || b.Length == 0) return list;
+            string text = Gbk.Decode(b, 0, b.Length);
+            var rxBlock = new System.Text.RegularExpressions.Regex(@"<Xnd_Node\s+Name\s*=\s*""sequence""[^>]*>(.*?)</Xnd_Node>\s*</Xnd_Node>", System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var rxAttr = new System.Text.RegularExpressions.Regex(@"Name\s*=\s*""([^""]+)""[^>]*Value\s*=\s*""([^""]*)""", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            foreach (System.Text.RegularExpressions.Match bm in rxBlock.Matches(text))
+            {
+                var info = new SeqInfo { Fps = 20f, Count = 0, Clump = "", Texture = "", Dir = "" };
+                foreach (System.Text.RegularExpressions.Match am in rxAttr.Matches(bm.Groups[1].Value))
+                {
+                    string k = am.Groups[1].Value.Trim().ToLowerInvariant(), v = am.Groups[2].Value.Trim();
+                    if (k == "fps") float.TryParse(v.TrimEnd('f', 'F'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out info.Fps);
+                    else if (k == "count") int.TryParse(v, out info.Count);
+                    else if (k == "clump") info.Clump = v;
+                    else if (k == "texture") info.Texture = v;
+                    else if (k == "dir") info.Dir = v;
+                }
+                if (info.Clump.Length > 0 && info.Texture.Length > 0 && info.Count > 1 && info.Fps > 0) list.Add(info);
+            }
+            return list;
+        }
+        static List<string> SequenceNames(string cpk, string dir, SeqInfo seq)
+        {
+            var names = new List<string>();
+            string sub = string.IsNullOrEmpty(seq.Dir) ? dir : dir + seq.Dir.Trim('\\', '/') + "\\";
+            string[] exts = { ".dds", ".tga", ".bmp", ".png" };
+            bool Exists(string baseName) { foreach (string ext in exts) if (GameData.Has(cpk, sub + baseName + ext)) return true; return false; }
+            int start = Exists(seq.Texture + "00") ? 0 : Exists(seq.Texture + "01") ? 1 : Exists(seq.Texture + "000") ? 0 : Exists(seq.Texture + "001") ? 1 : -1;
+            if (start < 0) return names;
+            int width = Exists(seq.Texture + (start == 0 ? "000" : "001")) ? 3 : 2;
+            string fmt = width == 3 ? "000" : "00";
+            for (int i = 0; i < seq.Count; i++)
+            {
+                string nm = seq.Texture + (start + i).ToString(fmt);
+                if (Exists(nm)) names.Add(nm);
+            }
+            return names;
+        }
         Parsed Parse(GameState state)
         {
-            var r = new Parsed(); string cpk = WorldCpk, dir = Dir, sd = $"{World}\\{Scene}\\", own = $"{World}\\{Variant}\\"; byte[] bsp = GameData.Read(cpk, $"{dir}{Scene}.bsp"); if (bsp == null) throw new Exception($"{World}/{Scene}: no scene model"); r.World = Batch.World(RenderWare.ReadWorld(bsp)); var tex = new HashSet<(string, string, string)>(); Batch.Collect(r.World, cpk, dir, tex); foreach (Batch b in r.World) b.AddTo(r.Solid); r.Light = GameData.Read(cpk, $"{dir}{Scene}_ltMap.cfg");
-            foreach (string k in new[] { "sky", "clip", "clipNA", "trans", "water" }) { RwClump c = Part($"{Scene}_{k}", GameData.Read(cpk, $"{dir}{Scene}_{k}.dff"), b => RenderWare.ReadClump(b), null); if (c == null) continue; List<Batch> l = Batch.Clump(c); Batch.Collect(l, cpk, dir, tex); r.Layers.Add((k, l)); }
+            var r = new Parsed(); string cpk = WorldCpk, dir = Dir, sd = $"{World}\\{Scene}\\", own = $"{World}\\{Variant}\\"; byte[] bsp = GameData.Read(cpk, $"{dir}{Scene}.bsp"); if (bsp == null) throw new Exception($"{World}/{Scene}: no scene model"); r.World = Batch.World(RenderWare.ReadWorld(bsp)); r.WorldUv = Part($"{Scene}.uva", GameData.Read(cpk, $"{dir}{Scene}.uva"), RenderWare.ReadUvAnimDict, null); var tex = new HashSet<(string, string, string)>(); Batch.Collect(r.World, cpk, dir, tex); foreach (Batch b in r.World) b.AddTo(r.Solid); r.Light = GameData.Read(cpk, $"{dir}{Scene}_ltMap.cfg");
+            var loadedClumps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string k in new[] { "sky", "clip", "clipNA", "trans", "water" })
+            {
+                string clumpName = $"{Scene}_{k}"; RwClump c = Part(clumpName, GameData.Read(cpk, $"{dir}{clumpName}.dff"), b => RenderWare.ReadClump(b), null); if (c == null) continue;
+                Dictionary<string, RwUvAnim> uv = Part(clumpName + ".uva", GameData.Read(cpk, $"{dir}{clumpName}.uva"), RenderWare.ReadUvAnimDict, null);
+                List<Batch> l = Batch.Clump(c); Batch.Collect(l, cpk, dir, tex); r.Layers.Add((k, clumpName, l, uv)); loadedClumps.Add(clumpName);
+            }
+            r.Sequences = ParseSequenceXml(GameData.Read(cpk, $"{dir}sequence.xml"));
+            foreach (SeqInfo seq in r.Sequences)
+            {
+                if (!loadedClumps.Contains(seq.Clump))
+                {
+                    RwClump c = Part(seq.Clump, GameData.Read(cpk, $"{dir}{seq.Clump}.dff"), b => RenderWare.ReadClump(b), null);
+                    if (c != null)
+                    {
+                        Dictionary<string, RwUvAnim> uv = Part(seq.Clump + ".uva", GameData.Read(cpk, $"{dir}{seq.Clump}.uva"), RenderWare.ReadUvAnimDict, null);
+                        List<Batch> l = Batch.Clump(c); Batch.Collect(l, cpk, dir, tex); r.Layers.Add(("water", seq.Clump, l, uv)); loadedClumps.Add(seq.Clump);
+                    }
+                }
+                string sub = string.IsNullOrEmpty(seq.Dir) ? dir : dir + seq.Dir.Trim('\\', '/') + "\\";
+                foreach (string fn in SequenceNames(cpk, dir, seq)) tex.Add((cpk, sub, fn));
+            }
             byte[] S(string n) => GameData.Read("scenedata.cpk", sd + n); byte[] V(string n) => GameData.Read("scenedata.cpk", own + n);
             r.Floor = Part("floor", S(Scene + "_floor.dff"), b => RenderWare.ReadClump(b), null); r.Wall = Part("wall", S(Scene + "_wall.dff"), b => RenderWare.ReadClump(b), null);
-            r.Npcs = Part("npc", V("npcInfo.npc"), SceneData.Npcs, r.Npcs); r.Objects = Part("gob", V("GameObjs.gob"), SceneData.Objects, r.Objects); r.Events = Part("evf", V(Variant + ".evf"), SceneData.Events, r.Events); r.Monsters = Part("mst", V("mstInfo.mst"), SceneData.Monsters, r.Monsters);
-            foreach (SceneObject o in r.Objects) { string fx = EffectOf(o); if (fx.Length > 0) EffectView.Collect(fx, tex); string key = ModelKey(o); if (r.Models.ContainsKey(key) || Marker(o)) continue; GameData.Split(o.Directory, out string ocpk, out string odir); RwClump c = Part("object " + key, GameData.Read(ocpk, odir + o.Model + ".dff"), b => RenderWare.ReadClump(b), null); List<Batch> l = c == null ? new List<Batch>() : Batch.Clump(c); Batch.Collect(l, ocpk, odir, tex); if (o.Variant.Length > 0) tex.Add((ocpk, odir, o.Variant)); r.Models[key] = (ocpk, odir, l); }
-            var people = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase); foreach (SceneNpc n in r.Npcs) if (n.Flags[0] != 0) { if (!people.TryGetValue(n.Resource, out HashSet<string> a)) people[n.Resource] = a = new HashSet<string> { "C01" }; if (n.DefaultAction.Length > 0) a.Add(n.DefaultAction); }
+            r.Npcs = Part("npc", V("npcInfo.npc"), SceneData.Npcs, r.Npcs); r.Objects = Part("gob", V("GameObjs.gob"), SceneData.Objects, r.Objects); r.Events = Part("evf", V(Variant + ".evf"), SceneData.Events, r.Events); r.Monsters = Part("mst", V("mstInfo.mst"), SceneData.Monsters, r.Monsters); r.Paths = Part("pwy", V("pathway.pwy"), SceneData.Paths, r.Paths);
+            foreach (SceneObject o in r.Objects) { string fx = EffectOf(o); if (fx.Length > 0) EffectView.Collect(fx, tex); string key = ModelKey(o); if (r.Models.ContainsKey(key) || Marker(o)) continue; GameData.Split(o.Directory, out string ocpk, out string odir); RwClump c = Part("object " + key, GameData.Read(ocpk, odir + o.Model + ".dff"), b => RenderWare.ReadClump(b), null); Dictionary<string, RwUvAnim> uv = c == null ? null : Part("object uva " + key, GameData.Read(ocpk, odir + o.Model + ".uva"), RenderWare.ReadUvAnimDict, null); List<Batch> l = c == null ? new List<Batch>() : Batch.Clump(c, true); Batch.Collect(l, ocpk, odir, tex); if (o.Variant.Length > 0) tex.Add((ocpk, odir, o.Variant)); r.Models[key] = (ocpk, odir, l, uv); }
+            var people = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase); foreach (SceneNpc n in r.Npcs) if (n.Flags[0] != 0) { if (!people.TryGetValue(n.Resource, out HashSet<string> a)) people[n.Resource] = a = new HashSet<string> { "C01" }; if (n.DefaultAction.Length > 0) a.Add(n.DefaultAction); if (NpcBehaviorGroup.Parse(n.Behavior) != null) { a.Add("C02"); a.Add("C03"); a.Add("C13"); a.Add("Z01"); a.Add("Z02"); } }
             Parallel.Invoke(() => Textures.Prepare(tex), () => Parallel.ForEach(people, p => ActorModel.Prepare(p.Key, p.Value))); return r;
         }
         static string ModelKey(SceneObject o) => (o.Directory + o.Model).ToLowerInvariant();
@@ -59,34 +125,80 @@ namespace Pal4.Game
         static bool Goods(SceneObject o) { if (o.Type == 7) return true; if (o.Type != 5) return false; XmlNode l = Find(o.Config, "PAL4_GameObject-machine-tasks"); if (l != null) foreach (XmlNode x in l.Children) { int k = (int)x.Float("PAL4_GOMTask_type", x.Float("CSTR_GOMTask_type", -1)); if (k >= 7 && k <= 9) return true; } return false; }
         static bool Marker(SceneObject o) => o.Type == 3 || o.Model.Equals("MC", StringComparison.OrdinalIgnoreCase) || o.Model.Equals("ZZA", StringComparison.OrdinalIgnoreCase);
 
+        /// How long a step of loading may hold one picture: behind the loading screen nobody sees it wait.
+        public float Slice => Done ? 0.012f : 0.045f; Task<Parsed> _parse; float _began; readonly System.Text.StringBuilder _laps = new System.Text.StringBuilder(); /* what took how long, for the log */ public string Laps => _laps.ToString();
+        internal void Lap(string what) { float now = Time.realtimeSinceStartup; _laps.Append(what).Append(' ').Append(Mathf.RoundToInt((now - _began) * 1000)).Append("  "); }
+        /// Starts to read; what needs the main thread comes with Load.
+        public void Begin(string world, string scene, string variant, GameState state) { World = world; Scene = scene; Variant = variant; State = state; name = world + "/" + variant; _began = Time.realtimeSinceStartup; _parse = Task.Run(() => Parse(state)); }
         public IEnumerator Load(string world, string scene, string variant, GameState state)
         {
-            World = world; Scene = scene; Variant = variant; State = state; name = world + "/" + variant; Task<Parsed> task = Task.Run(() => Parse(state)); while (!task.IsCompleted) { Progress = Mathf.Min(0.6f, Progress + Time.unscaledDeltaTime * 0.3f); yield return null; }
-            if (task.IsFaulted) { Error = task.Exception.GetBaseException().Message; Done = true; yield break; } Parsed p = task.Result; Progress = 0.6f;
+            if (_parse == null) Begin(world, scene, variant, state); Task<Parsed> task = _parse; while (!task.IsCompleted) { Progress = Mathf.Min(0.6f, Progress + Time.unscaledDeltaTime * 0.3f); yield return null; }
+            if (task.IsFaulted) { Error = task.Exception.GetBaseException().Message; Done = true; yield break; } Parsed p = task.Result; Progress = 0.6f; Lap("read");
             if (p.Light != null && p.Light.Length >= 16) { var r = new ByteReader(p.Light); float a = r.F32(), b = r.F32(), c = r.F32(), d = r.F32(); Look = new SceneLook { Saturation = new Vector4(a, b, c, d) }; }
-            Solid = p.Solid; Batch.Create(p.World, "world", transform, WorldCpk, Dir, Render.Kind.World, Look); yield return null;
-            foreach (var l in p.Layers) { Batch.Create(l.batches, l.kind, transform, WorldCpk, Dir, l.kind == "sky" ? Render.Kind.Sky : l.kind == "water" ? Render.Kind.Water : Render.Kind.Layer, Look); yield return null; }
-            Progress = 0.75f; yield return null;
+            Solid = p.Solid; Batch.Create(p.World, "world", transform, WorldCpk, Dir, Render.Kind.World, Look, null, p.WorldUv); Lap("world"); yield return null;
+            var layerObjects = new Dictionary<string, GameObject>(StringComparer.OrdinalIgnoreCase);
+            foreach (var l in p.Layers)
+            {
+                GameObject lo = Batch.Create(l.batches, l.kind, transform, WorldCpk, Dir, l.kind == "sky" ? Render.Kind.Sky : l.kind == "water" ? Render.Kind.Water : Render.Kind.Layer, Look, null, l.uv);
+                layerObjects[l.clump] = lo; yield return null;
+            }
+            if (p.Sequences.Count > 0)
+            {
+                SequenceAnimator seqAnim = null;
+                foreach (SeqInfo seq in p.Sequences)
+                {
+                    if (!layerObjects.TryGetValue(seq.Clump, out GameObject lo) || lo == null) continue;
+                    string sub = string.IsNullOrEmpty(seq.Dir) ? Dir : Dir + seq.Dir.Trim('\\', '/') + "\\";
+                    List<string> frameNames = SequenceNames(WorldCpk, Dir, seq);
+                    var frames = new List<Texture2D>();
+                    foreach (string fn in frameNames) { LoadedTexture lt = Textures.Get(WorldCpk, sub, fn); if (lt != null && lt.Texture != null) frames.Add(lt.Texture); }
+                    if (frames.Count < 2) continue;
+                    var mats = new List<Material>(); var wfs = new List<WaterFace>();
+                    foreach (Renderer mr in lo.GetComponentsInChildren<Renderer>(true))
+                    {
+                        WaterFace wf = mr.GetComponent<WaterFace>(); Material m = wf != null ? wf.Plain : mr.sharedMaterial;
+                        if (wf != null && !wfs.Contains(wf)) wfs.Add(wf);
+                        if (m != null && !mats.Contains(m)) mats.Add(m);
+                    }
+                    if (mats.Count == 0 && wfs.Count == 0) continue;
+                    if (seqAnim == null) seqAnim = gameObject.AddComponent<SequenceAnimator>();
+                    seqAnim.Add(mats, frames, seq.Fps, wfs);
+                }
+            }
+            Progress = 0.75f; Lap("layers"); yield return null;
             Floor.Add(p.Floor); Wall.Add(p.Wall); _objectRoot = Child("objects"); _npcRoot = Child("characters");
             foreach (SceneEvent e in p.Events) { var v = new SceneEventView { Data = e }; v.Shape.Add(e.Clump); Events.Add(v); }
+            var builtModels = new Dictionary<string, List<Batch.Piece>>();
             foreach (SceneObject o in p.Objects)
             {
                 /* What the original keeps of a place that is left: things and monsters that are marked for it. People, areas and everything else are as in the files again, and the script of the place puts them right. The third flag says whether a thing can be used; the second is only for the walls. */
-                bool store = o.Config.Float("PAL4-GameObject-object-store", 1) != 0 || Goods(o); var v = new SceneObjectView { Data = o, Visible = (store ? state.Get(Key("object", o.Name), (int)o.Flags[0]) : (int)o.Flags[0]) != 0, Research = o.Flags[2] != 0, High = o.Config.Float("PAL4_GameObject-object-height-limit", 1) != 0, Range = BitConverter.ToSingle(BitConverter.GetBytes(o.Flags[3]), 0), Saver = IsSaver(o), Made = (int)o.Config.Float("PAL4-GameObject-object-research-num", 1), Store = store }; v.Uses = v.Store ? state.Get(Key("uses", o.Name), v.Made) : v.Made; Objects.Add(v); if (v.Visible) ShowEffect(v); if (Marker(o)) continue; var m = p.Models[ModelKey(o)]; if (m.batches.Count == 0) continue;
-                LoadedTexture other = o.Variant.Length > 0 ? Textures.Get(m.cpk, m.dir, o.Variant) : null; v.Object = Batch.Create(m.batches, o.Name, _objectRoot, m.cpk, m.dir, o.Type == 6 ? Render.Kind.Glow : Render.Kind.Object, Look, other); v.Object.transform.SetPositionAndRotation(Space.V(o.Position), Space.Euler(o.Rotation)); v.Object.transform.localScale = Vector3.one * o.Scale; if (o.Type == 6) Sign(v); if (o.Type == 8) foreach (Renderer x in v.Object.GetComponentsInChildren<Renderer>(true)) x.forceRenderingOff = true; /* an effect has a body only for the pointer to lie on; the game never draws it */ v.Object.SetActive(v.Visible);
+                bool store = o.Config.Float("PAL4-GameObject-object-store", 1) != 0 || Goods(o); var v = new SceneObjectView { Data = o, Visible = (store ? state.Get(Key("object", o.Name), (int)o.Flags[0]) : (int)o.Flags[0]) != 0, Research = o.Flags[2] != 0, High = o.Config.Float("PAL4_GameObject-object-height-limit", 1) != 0, Range = BitConverter.ToSingle(BitConverter.GetBytes(o.Flags[3]), 0), Saver = IsSaver(o), Made = (int)o.Config.Float("PAL4-GameObject-object-research-num", 1), Store = store }; v.Uses = v.Store ? state.Get(Key("uses", o.Name), v.Made) : v.Made; Objects.Add(v); if (v.Visible) ShowEffect(v); if (Marker(o)) continue; string mk = ModelKey(o); var m = p.Models[mk]; if (m.batches.Count == 0) continue;
+                Render.Kind kind = o.Type == 6 ? Render.Kind.Glow : Render.Kind.Object; string ck = mk + "|" + o.Variant.ToLowerInvariant() + "|" + (int)kind;
+                if (!builtModels.TryGetValue(ck, out List<Batch.Piece> pieces)) { LoadedTexture other = o.Variant.Length > 0 ? Textures.Get(m.cpk, m.dir, o.Variant) : null; pieces = Batch.Prepare(m.batches, m.cpk, m.dir, kind, Look, other); builtModels[ck] = pieces; }
+                v.Object = Batch.Instantiate(pieces, o.Name, _objectRoot, m.uv); v.Object.transform.SetPositionAndRotation(Space.V(o.Position), Space.Euler(o.Rotation)); v.Object.transform.localScale = Vector3.one * o.Scale; if (o.Type == 6) Sign(v); if (o.Type == 8) foreach (Renderer x in v.Object.GetComponentsInChildren<Renderer>(true)) x.forceRenderingOff = true; /* an effect has a body only for the pointer to lie on; the game never draws it */ v.Object.SetActive(v.Visible);
             }
             foreach (SceneObjectView v in Objects) if (Machine.Has(v.Data)) v.Machine = new Machine(this, v);
-            Progress = 0.85f; yield return null; float slice = Time.realtimeSinceStartup;
+            Progress = 0.85f; Lap("things"); yield return null; float slice = Time.realtimeSinceStartup;
             foreach (SceneNpc n in p.Npcs)
             {
                 var v = new SceneNpcView { Data = n, Name = n.Name, Visible = n.Flags[0] != 0, Talk = n.Flags[1] != 0, Range = BitConverter.ToSingle(BitConverter.GetBytes(n.Flags[2]), 0), Position = Space.V(n.Position), Yaw = n.Rotation.Y }; Npcs.Add(v); if (v.Visible) Show(v);
-                if (Time.realtimeSinceStartup - slice > 0.03f) { yield return null; slice = Time.realtimeSinceStartup; }
+                if (Time.realtimeSinceStartup - slice > Slice) { yield return null; slice = Time.realtimeSinceStartup; }
             }
+            BindNpcPatrols(p.Paths);
             foreach (SceneMonster m in p.Monsters)
             {
-                XmlNode q = m.Cache; bool store = q.Float("PAL4_MST_NEED_STORAGE") > 0; var v = new SceneMonsterView { Data = m, Store = store, Visible = (store ? state.Get(Key("monster", m.Name), (int)m.Fields[0]) : (int)m.Fields[0]) != 0, Home = Space.V(m.Position), Speed = q.Float("AAB_MST_ESSBEH_max_pursuit_speed", 200), Script = q.Text("AAB_MST_ESSBEH_script_func") }; Monsters.Add(v); if (v.Visible) Show(v); if (Time.realtimeSinceStartup - slice > 0.03f) { yield return null; slice = Time.realtimeSinceStartup; }
+                XmlNode q = m.Cache; bool store = q.Float("PAL4_MST_NEED_STORAGE") > 0; var v = new SceneMonsterView { Data = m, Store = store, Visible = (store ? state.Get(Key("monster", m.Name), (int)m.Fields[0]) : (int)m.Fields[0]) != 0, Home = Space.V(m.Position), Speed = q.Float("AAB_MST_ESSBEH_max_pursuit_speed", 200), Script = q.Text("AAB_MST_ESSBEH_script_func") }; Monsters.Add(v); if (v.Visible) Show(v); if (Time.realtimeSinceStartup - slice > Slice) { yield return null; slice = Time.realtimeSinceStartup; }
             }
-            Waters.AddRange(GetComponentsInChildren<WaterFace>(true)); foreach (SceneObjectView v in Objects) { string fx = EffectOf(v.Data); if (fx.Length > 0 && Flame.Of(fx, out Color c)) Fires.Add(new Flame { Source = v, At = Space.V(v.Data.Position) + Vector3.up * 12, Color = c }); } Shadows(Visuals.Fire); Progress = 1; Done = true;
+            Lap("people"); Waters.AddRange(GetComponentsInChildren<WaterFace>(true)); foreach (FlowFace f in GetComponentsInChildren<FlowFace>(true)) if (f.Speed > 0.02f && f.Size.x > 0) Flows.Add(f); foreach (SceneObjectView v in Objects) { string fx = EffectOf(v.Data); if (fx.Length > 0 && Flame.Of(fx, out Color c)) Fires.Add(new Flame { Source = v, At = Space.V(v.Data.Position) + Vector3.up * 12, Color = c }); } Shadows(Visuals.Fire);
+            /* What the packs add. The trees need only the meshes as they were read, so they start as soon as the ground has been copied; everything that lies on the ground waits for its new shape. */
+            Shaped = gameObject.AddComponent<SceneShape>(); Trees = gameObject.AddComponent<SceneTrees>(); Wind = gameObject.AddComponent<SceneWind>(); Surfaces = gameObject.AddComponent<SceneSurfaces>(); Sun = gameObject.AddComponent<SceneSun>(); Life = gameObject.AddComponent<SceneLife>(); Plants = gameObject.AddComponent<ScenePlants>(); Scatter = gameObject.AddComponent<SceneScatter>(); Clouds = gameObject.AddComponent<SceneClouds>();
+            Beside(Green()); yield return Shaped.Run(this, _ => { }); _shaped = true; Lap("shape"); Progress = 0.92f; Beside(Sun.Begin(this)); Scatter.Look(this); Beside(Plants.Look(this)); while (Jobs > 0) yield return null; Life.Look(this); Lap("packs"); Progress = 1; Done = true;
+        }
+        bool _shaped; void Beside(IEnumerator e) { Jobs++; StartCoroutine(Counted(e)); } IEnumerator Counted(IEnumerator e) { yield return e; Jobs--; }
+        /// The trees, what moves in the wind, how the surfaces look, the sky: one after the other, for each looks at what the one before has done.
+        IEnumerator Green()
+        {
+            while (!Shaped.Copied && !_shaped) yield return null; yield return Trees.Run(this, _ => { }); Lap("trees"); /* no plant that moves is part of a rock that gets another shape */ yield return Wind.Look(this); Lap("wind"); while (!_shaped) yield return null; Surfaces.Look(this); yield return Clouds.Look(this); Lap("clouds");
         }
         /// What hangs or stands around a place and is not part of the walls: banners, leaves, things.
         public Collision Hanging(Vector3 at, float reach)
@@ -96,34 +208,102 @@ namespace Pal4.Game
             return c;
         }
         // ---- fires throw shadows: the four nearest have a light
-        readonly Light[] _lights = new Light[4]; readonly Flame[] _lit = new Flame[4]; readonly float[] _glow = new float[4]; float _again; public int Burning { get; private set; } const float Reach = 330;
+        readonly Light[] _lights = new Light[4]; readonly Flame[] _lit = new Flame[4]; readonly float[] _glow = new float[4]; readonly List<Flame> _nearFires = new List<Flame>(); float _again; bool _shadowsDirty = true; public int Burning { get; private set; } const float Reach = 330; static readonly int FireReachId = Shader.PropertyToID("_FireReach");
         /// People and things stand in the way of the light; the ground and the walls have theirs painted on.
-        public void Shadows(bool on) { var mode = on && Fires.Count > 0 ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off; foreach (Transform t in new[] { _objectRoot, _npcRoot }) if (t != null) foreach (Renderer r in t.GetComponentsInChildren<Renderer>(true)) if (r.sharedMaterial != null && r.sharedMaterial.shader.name == "Pal4/Scene" && r.sharedMaterial.GetFloat("_ZWrite") > 0.5f) r.shadowCastingMode = mode; Main.Instance?.PlayerShadows(mode); }
+        public void Shadows(bool on)
+        {
+            _shadowsDirty = true;
+            if ((!on || Fires.Count == 0) && !Sunny)
+            {
+                foreach (SceneNpcView v in Npcs) if (v.CastsShadow) SetCaster(v.Actor?.gameObject, ref v.Renderers, ref v.BaseMats, ref v.CastsShadow, false);
+                foreach (SceneMonsterView v in Monsters) if (v.CastsShadow) SetCaster(v.Actor?.gameObject, ref v.Renderers, ref v.BaseMats, ref v.CastsShadow, false);
+                foreach (SceneObjectView v in Objects) if (v.CastsShadow) SetCaster(v.Object, ref v.Renderers, ref v.BaseMats, ref v.CastsShadow, false);
+                Main.Instance?.PlayerShadows(UnityEngine.Rendering.ShadowCastingMode.Off);
+            }
+        }
+        static void SetCaster(GameObject o, ref Renderer[] cache, ref Material[][] baseMats, ref bool was, bool on)
+        {
+            if (was == on) return; was = on; if (o == null) return;
+            if (cache == null) CacheRenderers(o, out cache, out baseMats);
+            var mode = on ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
+            for (int i = 0; i < cache.Length; i++) { Renderer r = cache[i]; if (r == null) continue; Material m = r.sharedMaterial; if (m != null && m.shader.name == "Pal4/Scene" && m.GetFloat("_ZWrite") > 0.5f) r.shadowCastingMode = mode; }
+        }
+        bool NearActiveFire(Vector3 p, float rangeSq)
+        {
+            for (int i = 0; i < 4; i++) { Flame f = _lit[i]; if (f != null && _glow[i] > 0 && (f.At - p).sqrMagnitude <= rangeSq) return true; }
+            return false;
+        }
+        void UpdateFireCasters(bool on)
+        {
+            const float pad = Reach + 140, padSq = pad * pad;
+            foreach (SceneNpcView v in Npcs) { bool want = v.Visible && !v.Far && v.Actor != null && (Sunny || on && NearActiveFire(v.Actor.transform.position, padSq)); SetCaster(v.Actor?.gameObject, ref v.Renderers, ref v.BaseMats, ref v.CastsShadow, want); }
+            foreach (SceneMonsterView v in Monsters) { bool want = v.Visible && !v.Far && v.Actor != null && (Sunny || on && NearActiveFire(v.Actor.transform.position, padSq)); SetCaster(v.Actor?.gameObject, ref v.Renderers, ref v.BaseMats, ref v.CastsShadow, want); }
+            foreach (SceneObjectView v in Objects) { bool want = v.Visible && !v.Far && v.Object != null && v.Data.Type != 8 && (Sunny || on && NearActiveFire(Center(v), padSq)); SetCaster(v.Object, ref v.Renderers, ref v.BaseMats, ref v.CastsShadow, want); }
+            Main.Instance?.PlayerShadows(on || Sunny ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off);
+        }
         public void Burn(bool on, Vector3 near)
         {
-            if (Fires.Count == 0) return; on &= Done; if (on && Time.unscaledTime > _again)
+            bool sun = Done && (Sunny != _wasSunny || Sunny && (_shadowsDirty || Time.unscaledTime > _sunAgain)); if (sun) { _wasSunny = Sunny; _sunAgain = Time.unscaledTime + 0.25f; } if (Fires.Count == 0) { Burning = 0; if (sun) { _shadowsDirty = false; UpdateFireCasters(false); } return; } on &= Done; bool refreshed = false;
+            if (on && (Time.unscaledTime > _again || _shadowsDirty))
             {
-                _again = Time.unscaledTime + 0.25f; var l = new List<Flame>(); foreach (Flame f in Fires) if (f.Source.Visible && (f.At - near).sqrMagnitude < 1100 * 1100) l.Add(f); l.Sort((a, b) => (a.At - near).sqrMagnitude.CompareTo((b.At - near).sqrMagnitude)); if (l.Count > 4) l.RemoveRange(4, l.Count - 4);
-                for (int i = 0; i < 4; i++) if (_lit[i] != null && !l.Contains(_lit[i]) && _glow[i] <= 0) _lit[i] = null; foreach (Flame f in l) if (Array.IndexOf(_lit, f) < 0) { int k = Array.IndexOf(_lit, null); if (k >= 0) { _lit[k] = f; _glow[k] = 0; } } foreach (Flame f in Fires) f.Wanted = l.Contains(f);
+                _again = Time.unscaledTime + 0.25f; refreshed = true; _nearFires.Clear();
+                foreach (Flame f in Fires) if (f.Source.Visible && (f.At - near).sqrMagnitude < 1100 * 1100) _nearFires.Add(f);
+                _nearFires.Sort((a, b) => (a.At - near).sqrMagnitude.CompareTo((b.At - near).sqrMagnitude)); if (_nearFires.Count > 4) _nearFires.RemoveRange(4, _nearFires.Count - 4);
+                for (int i = 0; i < 4; i++) if (_lit[i] != null && !_nearFires.Contains(_lit[i]) && _glow[i] <= 0) _lit[i] = null;
+                foreach (Flame f in _nearFires) if (Array.IndexOf(_lit, f) < 0) { int k = Array.IndexOf(_lit, null); if (k >= 0) { _lit[k] = f; _glow[k] = 0; } }
+                foreach (Flame f in Fires) f.Wanted = _nearFires.Contains(f);
             }
-            Shader.SetGlobalVector("_FireReach", new Vector4(Reach, 0)); Burning = 0; for (int i = 0; i < 4; i++)
+            Shader.SetGlobalVector(FireReachId, new Vector4(Reach, 0)); int prevBurning = Burning; Burning = 0;
+            for (int i = 0; i < 4; i++)
             {
-                Flame f = _lit[i]; _glow[i] = Mathf.MoveTowards(_glow[i], on && f != null && f.Wanted && f.Source.Visible ? 1 : 0, Time.deltaTime * 2.5f); bool lit = f != null && _glow[i] > 0; if (!lit) { if (_lights[i] != null) _lights[i].enabled = false; continue; } Light o = _lights[i]; if (o == null) { o = _lights[i] = new GameObject("fire light").AddComponent<Light>(); o.transform.SetParent(transform, false); o.type = LightType.Point; o.range = Reach; o.shadows = LightShadows.Soft; o.shadowNearPlane = 4; o.shadowStrength = 1; o.renderMode = LightRenderMode.ForcePixel; }
+                Flame f = _lit[i]; _glow[i] = Mathf.MoveTowards(_glow[i], on && f != null && f.Wanted && f.Source.Visible ? 1 : 0, Time.deltaTime * 2.5f); bool lit = f != null && _glow[i] > 0; if (!lit) { if (_lights[i] != null) _lights[i].enabled = false; continue; } Light o = _lights[i]; if (o == null) { o = _lights[i] = new GameObject("fire light").AddComponent<Light>(); o.transform.SetParent(transform, false); o.type = LightType.Point; o.range = Reach; o.shadows = LightShadows.Soft; o.shadowNearPlane = 4; o.shadowStrength = 1; o.renderMode = LightRenderMode.ForcePixel; o.GetUniversalAdditionalLightData().additionalLightsShadowResolutionTier = UniversalAdditionalLightData.AdditionalLightsShadowResolutionTierLow; }
                 float t = Time.time * 7 + i * 13; o.enabled = true; o.transform.position = f.At + new Vector3(Mathf.PerlinNoise(t, 1) - 0.5f, Mathf.PerlinNoise(t, 5) - 0.5f, Mathf.PerlinNoise(t, 9) - 0.5f) * 5; o.color = f.Color; o.intensity = _glow[i] * (0.88f + 0.24f * Mathf.PerlinNoise(t, 3)); Burning++;
             }
+            if (sun || refreshed || _shadowsDirty || (prevBurning > 0) != (Burning > 0)) { _shadowsDirty = false; UpdateFireCasters(on && Burning > 0); }
         }
         /// "Scene distance" of the system page, with the two numbers of the original: people, things and effects further away than this are left out, and over the last fifty units they fade. It counts in scenes of the story too, unless the script lets everything be seen (until the next place is entered).
         public static float Sight => Options.Near ? 1200 : 1800; const float Band = 50; public bool Endless; void LateUpdate()
         {
-            if (!Done || Main.Instance == null) return; float most = Sight; Vector3 eye = Main.Instance.Rig.Camera.transform.position; float Lost(Vector3 at) => Endless ? 0 : Mathf.Clamp01(((at - eye).magnitude - most + Band) / Band);
-            foreach (SceneNpcView v in Npcs) if (v.Actor != null && v.Visible) Veil(v.Actor.gameObject, ref v.Away, Lost(v.Actor.transform.position + Vector3.up * v.Actor.Height * 0.5f)); foreach (SceneMonsterView v in Monsters) if (v.Actor != null && v.Visible) Veil(v.Actor.gameObject, ref v.Away, Lost(v.Actor.transform.position + Vector3.up * v.Actor.Height * 0.5f));
-            foreach (SceneObjectView v in Objects) { if (v.Object != null && v.Visible && v.Data.Type != 8) Veil(v.Object, ref v.Away, Lost(Center(v))); if (v.Effect != null) { bool on = v.Visible && Lost(v.Effect.transform.position) < 1; if (v.Effect.gameObject.activeSelf != on) v.Effect.gameObject.SetActive(on); } }
+            if (!Done || Main.Instance == null) return; float most = Sight, inner = most - Band, innerSq = inner * inner, outerSq = most * most; Vector3 eye = Main.Instance.Rig.Camera.transform.position;
+            float Lost(Vector3 at) { if (Endless) return 0; float dSq = (at - eye).sqrMagnitude; if (dSq <= innerSq) return 0; if (dSq >= outerSq) return 1; return (Mathf.Sqrt(dSq) - inner) * (1f / Band); }
+            foreach (SceneNpcView v in Npcs) if (v.Actor != null && v.Visible) { Veil(v.Actor.gameObject, ref v.Renderers, ref v.BaseMats, ref v.Away, Lost(v.Actor.transform.position + Vector3.up * v.Actor.Height * 0.5f)); v.Actor.Culled = v.Far; }
+            foreach (SceneMonsterView v in Monsters) if (v.Actor != null && v.Visible) { Veil(v.Actor.gameObject, ref v.Renderers, ref v.BaseMats, ref v.Away, Lost(v.Actor.transform.position + Vector3.up * v.Actor.Height * 0.5f)); v.Actor.Culled = v.Far; }
+            foreach (SceneObjectView v in Objects) { if (v.Object != null && v.Visible && v.Data.Type != 8) Veil(v.Object, ref v.Renderers, ref v.BaseMats, ref v.Away, Lost(Center(v))); if (v.Effect != null) { bool on = v.Visible && Lost(v.Effect.transform.position) < 1; if (v.Effect.gameObject.activeSelf != on) v.Effect.gameObject.SetActive(on); } }
         }
-        static MaterialPropertyBlock _veil; static readonly int AwayId = Shader.PropertyToID("_Away"); static void Veil(GameObject o, ref float was, float now)
+        static MaterialPropertyBlock _veil; static readonly int AwayId = Shader.PropertyToID("_Away");
+        internal static void CacheRenderers(GameObject o, out Renderer[] list, out Material[][] mats) { list = o.GetComponentsInChildren<Renderer>(true); mats = new Material[list.Length][]; for (int i = 0; i < list.Length; i++) mats[i] = list[i].sharedMaterials; }
+        static void Veil(GameObject o, ref Renderer[] cache, ref Material[][] baseMats, ref float was, float now)
         {
-            bool gone = now >= 1, clear = now <= 0; if (gone == was >= 1 && clear == was <= 0 && Mathf.Abs(now - was) < 0.02f) return; was = now; if (_veil == null) _veil = new MaterialPropertyBlock(); _veil.SetFloat(AwayId, now); foreach (Renderer r in o.GetComponentsInChildren<Renderer>(true)) { r.forceRenderingOff = gone; r.SetPropertyBlock(gone || clear ? null : _veil); }
+            bool gone = now >= 1, clear = now <= 0; if (gone == was >= 1 && clear == was <= 0 && Mathf.Abs(now - was) < 0.02f) return;
+            bool wasFading = was > 0 && was < 1, fading = !gone && !clear; was = now;
+            if (cache == null) CacheRenderers(o, out cache, out baseMats);
+            if (_veil == null) _veil = new MaterialPropertyBlock(); if (fading) _veil.SetFloat(AwayId, now);
+            for (int i = 0; i < cache.Length; i++)
+            {
+                Renderer r = cache[i]; if (r == null) continue;
+                r.forceRenderingOff = gone;
+                if (fading != wasFading && baseMats != null && i < baseMats.Length && baseMats[i] != null)
+                {
+                    Material[] orig = baseMats[i];
+                    bool valid = true; for (int k = 0; k < orig.Length; k++) if (orig[k] == null) { valid = false; break; }
+                    if (valid)
+                    {
+                        if (fading) { var swapped = new Material[orig.Length]; for (int k = 0; k < orig.Length; k++) swapped[k] = Render.FadeOf(orig[k]); r.sharedMaterials = swapped; }
+                        else r.sharedMaterials = orig;
+                    }
+                }
+                r.SetPropertyBlock(fading ? _veil : null);
+            }
         }
-        static Vector3 Center(SceneObjectView v) { if (v.Middle.HasValue) return v.Object.transform.TransformPoint(v.Middle.Value); Renderer r = v.Object.GetComponentInChildren<Renderer>(true); v.Middle = r == null ? Vector3.zero : v.Object.transform.InverseTransformPoint(r.bounds.center); return v.Object.transform.TransformPoint(v.Middle.Value); }
+        static Vector3 Center(SceneObjectView v)
+        {
+            if (v.Middle.HasValue) return v.Object.transform.TransformPoint(v.Middle.Value);
+            if (v.Renderers == null) CacheRenderers(v.Object, out v.Renderers, out v.BaseMats);
+            Renderer r = v.Renderers.Length > 0 ? v.Renderers[0] : null;
+            if (r == null) { v.Middle = Vector3.zero; v.BoundRadius = 30; }
+            else { Bounds b = r.bounds; for (int i = 1; i < v.Renderers.Length; i++) if (v.Renderers[i] != null) b.Encapsulate(v.Renderers[i].bounds); v.Middle = v.Object.transform.InverseTransformPoint(b.center); v.BoundRadius = b.extents.magnitude + 10; }
+            return v.Object.transform.TransformPoint(v.Middle.Value);
+        }
         void ShowEffect(SceneObjectView v)
         {
             if (v.Effect != null) { v.Effect.gameObject.SetActive(v.Visible); return; } string fx = EffectOf(v.Data); if (!v.Visible || fx.Length == 0) return; int times = (int)Find(v.Data.Config, "PAL4_GameObject-effect").Float("PAL4_GameObject-effect-times");
@@ -137,7 +317,7 @@ namespace Pal4.Game
         /// Characters are built the first time they are shown.
         public void Show(SceneNpcView v)
         {
-            if (v.Actor == null) { v.Actor = Actor.Create(v.Data.Resource, _npcRoot, v.Name); v.Actor.Place(v.Position, v.Yaw); string idle = v.Data.DefaultAction; if (idle.Length > 0 && v.Actor.Model?.Clip(idle) != null) { v.Actor.Idle = idle; v.Actor.Play(idle); } v.Actor.Ground = p => Ground(p); Aura(v.Actor); if (Done && Visuals.Fire) Shadows(true); }
+            if (v.Actor == null) { v.Actor = Actor.Create(v.Data.Resource, _npcRoot, v.Name); v.Actor.MaterialsChanged += () => { v.Renderers = null; v.BaseMats = null; v.Away = 0; }; v.Actor.Place(v.Position, v.Yaw); string idle = v.Data.DefaultAction; if (idle.Length > 0 && v.Actor.Model?.Clip(idle) != null) { v.Actor.Idle = idle; v.Actor.Play(idle); } v.Actor.Ground = p => Ground(p); Aura(v.Actor); if (Done && Visuals.Fire) Shadows(true); }
             v.Actor.Visible = v.Visible;
         }
         /// Great spirits carry an effect with the name of their model at their feet, in the story as well as in a battle.
@@ -164,13 +344,77 @@ namespace Pal4.Game
         public SceneNpcView Npc(string n) { foreach (SceneNpcView v in Npcs) if (v.Name.Equals(n, StringComparison.OrdinalIgnoreCase)) return v; return null; }
         public SceneObjectView Object(string n) { foreach (SceneObjectView v in Objects) if (v.Data.Name.Equals(n, StringComparison.OrdinalIgnoreCase)) return v; return null; }
         public SceneEventView Event(string n) { foreach (SceneEventView v in Events) if (v.Data.Name.Equals(n, StringComparison.OrdinalIgnoreCase)) return v; return null; }
-        public void SetNpc(string n, bool on) { SceneNpcView v = Npc(n); if (v == null) return; v.Visible = on; if (on || v.Actor != null) Show(v); }
+        public void SetNpc(string n, bool on) { SceneNpcView v = Npc(n); if (v == null) return; v.Visible = on; if (!on) v.Patrol?.Suspend(); if (on || v.Actor != null) Show(v); }
+        public void PauseNpcBehavior(string n) => Npc(n)?.Patrol?.Pause();
+        public void ResumeNpcBehavior(string n) => Npc(n)?.Patrol?.Resume();
+        sealed class NpcPatrolBridge : INpcPatrolActor
+        {
+            readonly SceneView _scene; readonly SceneNpcView _v;
+            public NpcPatrolBridge(SceneView scene, SceneNpcView v) { _scene = scene; _v = v; }
+            public string Name => _v.Name;
+            public float Radius => _v.Actor != null ? _v.Actor.Radius : 15f;
+            public bool Visible => _v.Visible && _v.Actor != null && _v.Actor.Visible;
+            public bool ScriptBusy => _v.Actor == null || _v.Actor.Moving || _v.Actor.Turning || _v.Actor.Playing;
+            public void GetTransform(out Vec3 right, out Vec3 up, out Vec3 forward, out Vec3 position)
+            {
+                double rad = _v.Actor.Yaw * (Math.PI / 180.0);
+                float sx = (float)Math.Sin(rad), cz = (float)Math.Cos(rad);
+                forward = new Vec3(sx, 0, cz); up = new Vec3(0, 1, 0); right = new Vec3(cz, 0, -sx);
+                position = Space.Back(_v.Actor.transform.position);
+            }
+            public bool AdjustFloor(ref Vec3 position, float above, float below)
+            {
+                Vector3 u = Space.V(position);
+                if (!_scene.Floor.Floor(u, above, below, out float y)) return false;
+                position.Y = y; return true;
+            }
+            public void ApplyOrientation(float yawDegrees, Vec3 position)
+            {
+                Vector3 u = Space.V(position);
+                _v.Position = u;
+                _v.Actor.transform.position = u;
+                _v.Actor.Face(yawDegrees);
+            }
+            public bool SelectAction(string action, float blendSeconds = 0.2f)
+            {
+                if (_v.Actor == null || !_v.Actor.Play(action, 0, blendSeconds)) return false;
+                _v.Actor.ClearActionCompleted(); return true;
+            }
+            public float ActionTime => _v.Actor == null ? 0f : _v.Actor.ActionTime;
+            public void SeekActionTime(float time) => _v.Actor?.SeekAction(time);
+            public bool ActionCompleted => _v.Actor != null && _v.Actor.ActionDone > 0;
+        }
+        void BindNpcPatrols(List<ScenePath> paths)
+        {
+            _patrolOrder.Clear();
+            PatrolWorld = new NpcPatrolWorld(paths);
+            foreach (SceneNpcView v in Npcs)
+            {
+                NpcBehaviorGroup group = NpcBehaviorGroup.Parse(v.Data.Behavior);
+                if (group == null) continue;
+                v.Patrol = new NpcPatrolAgent(PatrolWorld, group, new NpcPatrolBridge(this, v));
+                _patrolOrder.Add(v);
+            }
+            _patrolOrder.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+        }
         public void SetObject(string n, bool on, bool keep = true) { SceneObjectView v = Object(n); if (v == null) return; bool was = v.Visible; v.Visible = on; if (keep && v.Store) State.Set(Key("object", n), on ? 1 : 0); if (v.Object != null) v.Object.SetActive(on && !v.Lent); ShowEffect(v); if (was != on && Done) v.Machine?.Shown(); }
         /// Machines that start by themselves. Called when the player is in the scene.
         public void Wake() { foreach (SceneObjectView v in Objects) if (v.Machine != null && v.Visible) v.Machine.Shown(); }
-        /// Chests, doors, floats and traps go on with what they are doing.
-        public void Work(float dt) { for (int i = 0; i < Objects.Count; i++) Objects[i].Machine?.Tick(dt); }
-        void OnDestroy() { foreach (SceneObjectView v in Objects) v.Machine?.Halt(); }
+        /// Chests, doors, floats, traps and autonomous NPC patrols go on with what they are doing.
+        public void Work(float dt)
+        {
+            for (int i = 0; i < Objects.Count; i++) Objects[i].Machine?.Tick(dt);
+            if (_patrolOrder.Count == 0 || PatrolWorld == null || dt <= 0) return;
+            /* Bound steering step under high story speeds or hitches so OpenSteer never overshoots corners. */
+            float left = Mathf.Min(dt, 0.25f);
+            while (left > 0)
+            {
+                float step = Mathf.Min(left, 0.05f); left -= step;
+                PatrolWorld.Advance(step);
+                for (int i = 0; i < _patrolOrder.Count; i++) _patrolOrder[i].Patrol.Advance(step);
+            }
+        }
+        void OnDestroy() { foreach (SceneObjectView v in Objects) v.Machine?.Halt(); foreach (SceneNpcView v in _patrolOrder) v.Patrol?.Suspend(); }
         /// A thing that a script moves gets a body with joints in place of the still one.
         public Actor Moving(string n)
         {
@@ -186,7 +430,7 @@ namespace Pal4.Game
         {
             Actor a = v.Object.GetComponentInChildren<Actor>(true); if (a != null) return a; string dir = v.Data.Model ?? ""; dir = dir.Substring(dir.LastIndexOf('\\') + 1); int dot = dir.LastIndexOf('.'); if (dot > 0) dir = dir.Substring(0, dot); if (dir.Length == 0 || !GameData.Has("palobject.cpk", $"{dir}\\{dir}.dff")) return null;
             a = Actor.Create("@" + dir, v.Object.transform, "moving"); if (a.Model == null) { Destroy(a.gameObject); return null; } foreach (Renderer r in v.Object.GetComponentsInChildren<Renderer>(true)) if (!r.transform.IsChildOf(a.transform) && r.GetComponentInParent<EffectView>() == null) r.enabled = false;
-            Skin(a, dir, v.Data.Variant); v.Away = 0; return a;
+            Skin(a, dir, v.Data.Variant); v.Away = 0; v.Renderers = null; v.BaseMats = null; return a;
         }
         /// Puts another picture of its folder on a thing.
         internal static void Skin(Actor a, string dir, string picture) { LoadedTexture other = string.IsNullOrEmpty(picture) ? null : Textures.Get("palobject.cpk", dir + "\\", picture); if (other != null) foreach (Renderer r in a.GetComponentsInChildren<Renderer>(true)) { Material[] m = r.sharedMaterials; for (int i = 0; i < m.Length; i++) m[i] = new Material(m[i]) { mainTexture = other.Texture }; r.sharedMaterials = m; } }
@@ -284,6 +528,7 @@ namespace Pal4.Game
         public static float Furthest => SceneView.Sight / 2;
         /// The original picture is 4:3. A wider one shows more at its sides, a narrower one more above and below.
         static float Angle(float aspect) => 2 * Mathf.Atan(0.375f * Mathf.Max(1, 4f / 3f / Mathf.Max(0.1f, aspect))) * Mathf.Rad2Deg;
+        static readonly int SeeId = Shader.PropertyToID("_See");
         void LateUpdate()
         {
             float angle = Angle(Camera.aspect); if (Mathf.Abs(Camera.fieldOfView - angle) > 0.01f) Camera.fieldOfView = angle; if (Scripted) { if (Running) { _t += Time.deltaTime; float k = Mathf.Clamp01(_t / _duration); _eye = Vector3.Lerp(_fromEye, _toEye, k); _look = Vector3.Lerp(_fromLook, _toLook, k); Roll = Mathf.Lerp(_fromRoll, _toRoll, k); } }
@@ -293,8 +538,8 @@ namespace Pal4.Game
                 if (Collide && Scene != null) { float hit = Scene.Solid.Ray(_look, d, _zoom + 8); if (hit < _zoom + 8) want = Mathf.Clamp(hit - 8, Mathf.Min(60, _zoom), _zoom); }
                 /* a wall pulls the view in at once, and lets it go again step by step */ _held |= want < _zoom; _shown = !_held ? _zoom : want < _shown ? want : Mathf.MoveTowards(_shown, want, 600 * Time.deltaTime); if (_shown >= _zoom) _held = false; _eye = _look + d * _shown;
             }
-            bool seen = EffectView.Seen(out Vector3 at, out Quaternion turn, Closer); if (seen) { Shader.SetGlobalVector("_See", new Vector4(0, Camera.aspect)); transform.SetPositionAndRotation(at + Shake, turn); return; }
-            Shader.SetGlobalVector("_See", new Vector4(Scripted ? 0 : _shown, Camera.aspect)); Vector3 f = _look - _eye; if (f.sqrMagnitude > 1e-4f) transform.SetPositionAndRotation(_eye, Quaternion.LookRotation(f, Vector3.up) * Quaternion.AngleAxis(-Roll, Vector3.forward));
+            bool seen = EffectView.Seen(out Vector3 at, out Quaternion turn, Closer); if (seen) { Shader.SetGlobalVector(SeeId, new Vector4(0, Camera.aspect)); transform.SetPositionAndRotation(at + Shake, turn); return; }
+            Shader.SetGlobalVector(SeeId, new Vector4(Scripted ? 0 : _shown, Camera.aspect)); Vector3 f = _look - _eye; if (f.sqrMagnitude > 1e-4f) transform.SetPositionAndRotation(_eye, Quaternion.LookRotation(f, Vector3.up) * Quaternion.AngleAxis(-Roll, Vector3.forward));
         }
     }
 }

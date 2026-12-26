@@ -38,10 +38,19 @@ namespace Pal4.Game
         /// Saves of the first version only noted which pieces a script had handed out.
         public void Upgrade() { foreach (Flag f in S.Flags.ToArray()) { if (f.Value != 1 || !f.Key.StartsWith("equip/")) continue; string[] a = f.Key.Split('/'); if (a.Length == 3 && int.TryParse(a[1], out int p) && int.TryParse(a[2], out int id)) WearGiven(p, id); f.Value = 2; } }
         // ---- numbers
-        public CombatStats Stats(int p) { CombatStats s = Growth.Stats(p, Level(p)); for (int i = 0; i < Slots; i++) if (Worn(p, i) != 0) s.Add(Forge.Stats(Worn(p, i))); for (int e = 0; e < 5; e++) s.Element[e] += Tree.Invested(p, e); return s; }
+        readonly CombatStats[] _cachedStats = new CombatStats[4]; readonly int[] _cachedRev = { -1, -1, -1, -1 }; GameState _cachedState;
+        CombatStats CachedStats(int p)
+        {
+            if (p < 0 || p > 3) return BuildStats(p);
+            if (_cachedState != S) { _cachedState = S; for (int i = 0; i < 4; i++) _cachedRev[i] = -1; }
+            if (_cachedRev[p] != S.Revision || _cachedStats[p] == null) { _cachedStats[p] = BuildStats(p); _cachedRev[p] = S.Revision; }
+            return _cachedStats[p];
+        }
+        CombatStats BuildStats(int p) { CombatStats s = Growth.Stats(p, Level(p)); for (int i = 0; i < Slots; i++) if (Worn(p, i) != 0) s.Add(Forge.Stats(Worn(p, i))); for (int e = 0; e < 5; e++) s.Element[e] += Tree.Invested(p, e); return s; }
+        public CombatStats Stats(int p) => CachedStats(p).Copy();
         /// The stats with one slot changed, to compare before putting something on.
         public CombatStats StatsWith(int p, int slot, int id) { CombatStats s = Growth.Stats(p, Level(p)); for (int i = 0; i < Slots; i++) { int w = i == slot ? id : Worn(p, i); if (w != 0) s.Add(Forge.Stats(w)); } for (int e = 0; e < 5; e++) s.Element[e] += Tree.Invested(p, e); return s; }
-        public int MaxHp(int p) => Mathf.Max(1, (int)Stats(p)[Stat.MaxHp]); public int MaxMp(int p) => (int)Stats(p)[Stat.MaxMp]; public int Hp(int p) => Mathf.Clamp(S.Get("hp/" + p, int.MaxValue), 0, MaxHp(p)); public int Mp(int p) => Mathf.Clamp(S.Get("mp/" + p, int.MaxValue), 0, MaxMp(p)); public int Rage(int p) => S.Get("rage/" + p, 0);
+        public int MaxHp(int p) => Mathf.Max(1, (int)CachedStats(p)[Stat.MaxHp]); public int MaxMp(int p) => (int)CachedStats(p)[Stat.MaxMp]; public int Hp(int p) => Mathf.Clamp(S.Get("hp/" + p, int.MaxValue), 0, MaxHp(p)); public int Mp(int p) => Mathf.Clamp(S.Get("mp/" + p, int.MaxValue), 0, MaxMp(p)); public int Rage(int p) => S.Get("rage/" + p, 0);
         public void SetHp(int p, int v) => S.Set("hp/" + p, Mathf.Clamp(v, 0, MaxHp(p))); public void SetMp(int p, int v) => S.Set("mp/" + p, Mathf.Clamp(v, 0, MaxMp(p))); public void SetRage(int p, int v) => S.Set("rage/" + p, Mathf.Clamp(v, 0, BattleSkills.MaxRage)); public void Restore(int p) { SetHp(p, int.MaxValue); SetMp(p, int.MaxValue); }
         /// The party from left to right as the player arranged it. The first one leads.
         public List<int> Order()
@@ -62,7 +71,9 @@ namespace Pal4.Game
         public Fighter Fighter(int p)
         {
             Row role = Tables.Find("Role", 1001 + p); var f = new Fighter { IsPlayer = true, Id = 1001 + p, Row = role, Name = role.S("RA_NAME"), Level = Level(p), Base = Stats(p), Race = role.I("RACE"), AttacksAll = role.I("PHYSICAL_ATK_TARGET") == 1, Ranged = role.I("PHYSICAL_ATK_RANGE") != 0 };
-            foreach (int i in Stunts(p)) f.Stunts.Add(i); foreach (int i in Magic(p)) f.Magic.Add(i); foreach (Flag x in S.Flags) { string k = $"skill/{p}/"; if (x.Value < 0 && x.Key.StartsWith(k) && int.TryParse(x.Key.Substring(k.Length), out int id)) f.Forbidden.Add(id); } for (int i = 0; i < Slots; i++) { int s = Worn(p, i) == 0 ? 0 : Forge.Skill(Worn(p, i)); if (s != 0) f.Passive.Add(s); }
+            foreach (int i in Stunts(p)) f.Stunts.Add(i); foreach (int i in Magic(p)) f.Magic.Add(i); foreach (Flag x in S.Flags) { string k = $"skill/{p}/"; if (x.Value < 0 && x.Key.StartsWith(k) && int.TryParse(x.Key.Substring(k.Length), out int id)) f.Forbidden.Add(id); }
+            foreach (int i in f.Stunts) { if (f.Forbidden.Contains(i)) continue; Row st = Tables.Find("Stunt", i); int sk = st != null && st.I("AI_CMD_TYPE") == 3 ? st.I("ATTACHED_SKILL") : 0; if (sk != 0 && !f.Passive.Contains(sk)) f.Passive.Add(sk); }
+            for (int i = 0; i < Slots; i++) { int s = Worn(p, i) == 0 ? 0 : Forge.Skill(Worn(p, i)); if (s != 0) f.Passive.Add(s); }
             f.Rebuild(); f.Hp = Mathf.Max(1, Hp(p)); f.Mp = Mp(p); f.Rage = Rage(p); return f;
         }
         /// Whether an item or a spell does something outside of battle.

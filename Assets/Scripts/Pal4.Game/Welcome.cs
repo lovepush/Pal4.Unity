@@ -96,9 +96,10 @@ namespace Pal4.Game
         }
 
         /// Space, a click, a touch or any button of a gamepad. Moving a stick is not a press, and half a pull of a trigger counts only once.
-        static bool Pressed()
+        static int _touch; static bool Pressed()
         {
-            Mouse m = Mouse.current; if (Keyboard.current?.spaceKey.wasPressedThisFrame == true || Touchscreen.current?.primaryTouch.press.wasPressedThisFrame == true || m != null && (m.leftButton.wasPressedThisFrame || m.rightButton.wasPressedThisFrame || m.middleButton.wasPressedThisFrame)) return true;
+            /* a telephone knows its screen only from the first touch on, which is then over before anybody could see it go down */ int touch = Touchscreen.current?.primaryTouch.touchId.ReadValue() ?? 0; if (touch != 0 && touch != _touch) { _touch = touch; return true; }
+            Mouse m = Mouse.current; if (Keyboard.current?.spaceKey.wasPressedThisFrame == true || m != null && (m.leftButton.wasPressedThisFrame || m.rightButton.wasPressedThisFrame || m.middleButton.wasPressedThisFrame)) return true;
             foreach (Gamepad pad in Gamepad.all) foreach (InputControl c in pad.allControls) { if (!(c is ButtonControl b) || b.parent is StickControl || pad is DualShockGamepad && (b.name == "leftTriggerButton" || b.name == "rightTriggerButton")) continue; if (b.wasPressedThisFrame) return true; } return false;
         }
     }

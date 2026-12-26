@@ -1,0 +1,11 @@
+{
+  "strength": 1,
+  "direction": 35,
+  "plants": [
+    { "texture": "s02", "kind": "leaf", "root": "bottom", "sway": 0.5 },
+    { "texture": "t01", "kind": "leaf", "root": "bottom", "area": [0.42, 0, 1, 1] },
+    { "texture": "xrz_1", "kind": "grass", "area": [0, 0, 0.5, 1] },
+    { "texture": "xrz_1", "kind": "vine", "area": [0.53, 0, 1, 1] },
+    { "texture": "xrz_2", "kind": "leaf", "area": [0.6, 0, 1, 1], "sway": 0.4 }
+  ]
+}

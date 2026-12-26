@@ -1,0 +1,12 @@
+{
+  "strength": 0.9,
+  "direction": 20,
+  "plants": [
+    { "texture": "hehua2", "kind": "grass", "sway": 0.5, "foot": false },
+    { "texture": "hua2", "kind": "vine", "root": "top", "area": [0, 0, 1, 0.56] },
+    { "texture": "hua2", "kind": "vine", "root": "top", "area": [0, 0.56, 1, 1] },
+    { "texture": "shuye", "kind": "leaf", "root": "bottom", "area": [0.58, 0, 1, 1] },
+    { "texture": "t01", "kind": "leaf", "root": "bottom", "area": [0.42, 0, 1, 1] },
+    { "texture": "xiaohua", "kind": "grass" }
+  ]
+}

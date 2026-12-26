@@ -13,12 +13,12 @@ namespace Pal4.Game
     [Serializable] public sealed class GameState
     {
         public int Version = 1; public int[] Shared = new int[64]; public string World = "", Scene = "", Variant = "", Place = ""; public Vector3 Position; public float Yaw; public int Leader, CameraMode, Money; public bool[] Team = { true, false, false, false }; public List<Flag> Flags = new List<Flag>(), Items = new List<Flag>(); public double Seconds; public string Saved = "", Legs = "";
-        [NonSerialized] Dictionary<string, Flag> _f, _i;
+        [NonSerialized] Dictionary<string, Flag> _f, _i; [NonSerialized] public int Revision;
         static Dictionary<string, Flag> Index(List<Flag> l) { var d = new Dictionary<string, Flag>(); foreach (Flag f in l) d[f.Key] = f; return d; }
         static void Put(List<Flag> l, Dictionary<string, Flag> d, string k, int v) { if (d.TryGetValue(k, out Flag f)) f.Value = v; else { f = new Flag { Key = k, Value = v }; l.Add(f); d[k] = f; } }
-        public int Get(string k, int fallback) => (_f ??= Index(Flags)).TryGetValue(k, out Flag f) ? f.Value : fallback; public void Set(string k, int v) => Put(Flags, _f ??= Index(Flags), k, v);
+        public int Get(string k, int fallback) => (_f ??= Index(Flags)).TryGetValue(k, out Flag f) ? f.Value : fallback; public void Set(string k, int v) { Put(Flags, _f ??= Index(Flags), k, v); Revision++; }
         public int Count(int id) => (_i ??= Index(Items)).TryGetValue(id.ToString(), out Flag f) ? f.Value : 0; public void Give(int id, int n) => GiveMany(id, n);
-        void GiveMany(int id, int n) { if (n > 0) { int k = Get("new/next", 0) + 1; Set("new/next", k); Set("new/" + id, k); } Put(Items, _i ??= Index(Items), id.ToString(), Mathf.Clamp(Count(id) + n, 0, 99)); }
+        void GiveMany(int id, int n) { if (n > 0) { int k = Get("new/next", 0) + 1; Set("new/next", k); Set("new/" + id, k); } Put(Items, _i ??= Index(Items), id.ToString(), Mathf.Clamp(Count(id) + n, 0, 99)); Revision++; }
         /// The twenty things that came into the bag last, newest first.
         public List<Flag> Recent() { var l = new List<Flag>(); foreach (Flag f in Items) if (f.Value > 0 && Get("new/" + f.Key, 0) > 0) l.Add(f); l.Sort((a, b) => Get("new/" + b.Key, 0).CompareTo(Get("new/" + a.Key, 0))); if (l.Count > 20) l.RemoveRange(20, l.Count - 20); return l; }
         /// Tests point this elsewhere so that they never touch a real save.
@@ -44,6 +44,95 @@ namespace Pal4.Game
             finally { if (File.Exists(stage)) File.Delete(stage); }
         }
         public static int Import(string file) { if (new FileInfo(file).Length > 32 << 20) throw new InvalidDataException("不是存档"); GameState s; try { s = JsonUtility.FromJson<GameState>(File.ReadAllText(file)); } catch (ArgumentException) { throw new InvalidDataException("不是存档"); } if (s == null || s.Shared == null || s.Shared.Length != 64 || s.Version != 1 || string.IsNullOrEmpty(s.World)) throw new InvalidDataException("存档格式不符"); for (int i = 0; i < 100; i++) { if (At(i)) continue; Directory.CreateDirectory(Root); File.Copy(file, PathOf(i), false); string p = Path.ChangeExtension(file, ".jpg"); if (File.Exists(p) && !File.Exists(PictureOf(i))) File.Copy(p, PictureOf(i), false); return i; } return -1; }
+        /// Validates a ZIP save archive, clears all existing save slots on success, and adopts the archive contents in full.
+        public static int ImportArchive(string zipFile)
+        {
+            if (string.IsNullOrEmpty(zipFile) || !File.Exists(zipFile)) throw new InvalidDataException("找不到存档包");
+            if (new FileInfo(zipFile).Length > 64 << 20) throw new InvalidDataException("存档包过大");
+            var jsons = new Dictionary<int, (byte[] data, DateTime time)>();
+            var pics = new Dictionary<int, (byte[] data, DateTime time)>();
+            static bool TryParseSlot(string fileName, string ext, out int slot)
+            {
+                slot = -1;
+                if (!fileName.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) return false;
+                string stem = fileName.Substring(0, fileName.Length - ext.Length);
+                if (stem.Equals("save", StringComparison.OrdinalIgnoreCase)) { slot = 0; return true; }
+                if (stem.StartsWith("save", StringComparison.OrdinalIgnoreCase) && int.TryParse(stem.Substring(4), out int n) && n >= 1 && n < 100 && stem.Equals("save" + n, StringComparison.OrdinalIgnoreCase)) { slot = n; return true; }
+                return false;
+            }
+            static byte[] ReadBounded(Stream src, long limit)
+            {
+                using var ms = new MemoryStream(); var buf = new byte[1 << 16]; long total = 0;
+                for (int k; (k = src.Read(buf, 0, buf.Length)) > 0;) { total += k; if (total > limit) throw new InvalidDataException("存档包内文件过大"); ms.Write(buf, 0, k); }
+                return ms.ToArray();
+            }
+            try
+            {
+                using var z = System.IO.Compression.ZipFile.OpenRead(zipFile);
+                var files = new List<(System.IO.Compression.ZipArchiveEntry entry, string rel)>();
+                foreach (var e in z.Entries)
+                {
+                    if (string.IsNullOrEmpty(e.Name)) continue; // directory entry
+                    string norm = e.FullName.Replace('\\', '/').TrimStart('/');
+                    if (norm.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase) || e.Name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase) || e.Name.Equals(".DS_Store", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (norm.Contains("..") || norm.Contains(':')) throw new InvalidDataException("存档包包含非法路径");
+                    files.Add((e, norm));
+                }
+                if (files.Count == 0) throw new InvalidDataException("存档包为空");
+                // Allow either flat ZIP (save.json at root) or single top-level folder (folder/save.json).
+                string commonDir = null; bool allUnderSameDir = true;
+                foreach (var (_, rel) in files)
+                {
+                    int slash = rel.IndexOf('/');
+                    if (slash <= 0 || rel.IndexOf('/', slash + 1) >= 0) { allUnderSameDir = false; break; }
+                    string d = rel.Substring(0, slash + 1);
+                    if (commonDir == null) commonDir = d; else if (!commonDir.Equals(d, StringComparison.OrdinalIgnoreCase)) { allUnderSameDir = false; break; }
+                }
+                foreach (var (e, rel) in files)
+                {
+                    string name = allUnderSameDir ? rel.Substring(commonDir.Length) : rel;
+                    if (name.Contains('/')) throw new InvalidDataException("存档包目录层级不符：" + rel);
+                    if (TryParseSlot(name, ".json", out int jSlot))
+                    {
+                        if (jsons.ContainsKey(jSlot)) throw new InvalidDataException("存档包包含重复存档位：" + name);
+                        byte[] bytes; using (Stream s = e.Open()) bytes = ReadBounded(s, 32 << 20);
+                        GameState parsed;
+                        try { parsed = JsonUtility.FromJson<GameState>(System.Text.Encoding.UTF8.GetString(bytes)); }
+                        catch (ArgumentException) { throw new InvalidDataException("存档格式不符：" + name); }
+                        if (parsed == null || parsed.Shared == null || parsed.Shared.Length != 64 || parsed.Version != 1 || string.IsNullOrEmpty(parsed.World))
+                            throw new InvalidDataException("存档格式不符：" + name);
+                        jsons[jSlot] = (bytes, e.LastWriteTime.LocalDateTime);
+                    }
+                    else if (TryParseSlot(name, ".jpg", out int pSlot))
+                    {
+                        if (pics.ContainsKey(pSlot)) continue;
+                        byte[] bytes; using (Stream s = e.Open()) bytes = ReadBounded(s, 8 << 20);
+                        pics[pSlot] = (bytes, e.LastWriteTime.LocalDateTime);
+                    }
+                    else throw new InvalidDataException("存档包包含无关文件：" + name);
+                }
+            }
+            catch (InvalidDataException) { throw; }
+            catch (Exception e) when (!(e is OutOfMemoryException)) { throw new InvalidDataException("不是有效的 ZIP 存档包：" + e.Message); }
+            if (jsons.Count == 0) throw new InvalidDataException("存档包中没有有效存档");
+            Directory.CreateDirectory(Root);
+            for (int i = 0; i < 100; i++)
+            {
+                string jf = PathOf(i), pf = PictureOf(i);
+                foreach (string f in new[] { jf, pf, jf + ".bak", jf + ".tmp" }) if (File.Exists(f)) File.Delete(f);
+            }
+            foreach (var kv in jsons)
+            {
+                string jf = PathOf(kv.Key); File.WriteAllBytes(jf, kv.Value.data);
+                if (kv.Value.time.Year >= 1980) try { File.SetLastWriteTime(jf, kv.Value.time); } catch (IOException) { }
+                if (pics.TryGetValue(kv.Key, out var pic))
+                {
+                    string pf = PictureOf(kv.Key); File.WriteAllBytes(pf, pic.data);
+                    if (pic.time.Year >= 1980) try { File.SetLastWriteTime(pf, pic.time); } catch (IOException) { }
+                }
+            }
+            return jsons.Count;
+        }
         public static GameState Load(int slot = 0) { var s = JsonUtility.FromJson<GameState>(File.ReadAllText(PathOf(slot))); if (s == null || s.Shared == null || s.Shared.Length != 64 || s.Version != 1) throw new InvalidDataException("存档格式不符"); return s; }
         /// For lists: a file that cannot be read counts as not there, but it is never touched.
         public static GameState Peek(int slot) { if (!At(slot)) return null; try { return Load(slot); } catch (Exception e) { Debug.LogWarning($"save {slot}: {e.Message}"); return null; } }
@@ -81,7 +170,7 @@ namespace Pal4.Game
                 if (c.Finished) { _stack.Remove(c); if (_stack.Count == 0) _g.ScriptsIdle(); continue; } if (_stack.Count == depth && c.Waiting) break; if (_stack.Count == depth) break;
             }
         }
-        static Func<bool> Until(Func<bool> f) => f; static Func<bool> Seconds(double s) { float end = Time.time + (float)s; return () => Time.time >= end; }
+        static Func<bool> Until(Func<bool> f) => f; Func<bool> Seconds(double s) { float end = Time.time + (float)s; return () => _g.Story.Skipping || Time.time >= end; }
         static Func<bool> Moved(Actor a) => () => a == null || !a.Visible || !a.Moving; static Func<bool> Turned(Actor a) => () => a == null || !a.Visible || !a.Turning;
 
         public object Invoke(ScriptArgs c, out Func<bool> wait)
@@ -89,7 +178,8 @@ namespace Pal4.Game
             wait = null; Calls++; string n = GameFunctions.All[c.Id].Name; SceneView s = _g.Scene; GameState st = _g.State; Ui ui = _g.Ui; CameraRig cam = _g.Rig; if (_g.Trace) Debug.Log($"[call] {n}({string.Join(", ", c.Values)})"); Actor a;
             switch (n)
             {
-                case "giIMMBegin": case "giIMMEnd": case "giFlushTailYAngle": case "giEnableShadow": case "giScriptClearCTXButCurrent": case "giNpcPauseBeh": case "giNpcResumeBeh":  case "giAlwaysJump": return null;
+                case "giIMMBegin": case "giIMMEnd": case "giFlushTailYAngle": case "giEnableShadow": case "giScriptClearCTXButCurrent": case "giAlwaysJump": return null;
+                case "giNpcPauseBeh": s?.PauseNpcBehavior(c.S(0)); return null; case "giNpcResumeBeh": s?.ResumeNpcBehavior(c.S(0)); return null;
                 case "giCameraSetDistOptEnable": if (s != null) s.Endless = !c.B(0); return null;
                 // ---- battles
                 case "giMonsterStopPursuit": if (s != null) foreach (SceneMonsterView m in s.Monsters) { m.Chasing = false; m.Pause = 3; } return null; case "giConfigCombatParam": _fight.CanFlee = c.B(0); _fight.VipTurns = c.I(1); _fight.Vip = c.I(2); _fight.VipResult = c.I(3) >= 0 && c.I(3) <= 2 ? c.I(3) : 1; return null; case "giConfigCombatCamera": _fight.Opening = c.S(0); return null; case "giConfigCombatGroundCamera": _fight.Ground = c.S(0); return null; case "giConfigCombatBgm": _fight.Music = c.S(0); return null; case "giConfigCombatVipMonster": _fight.Vip = c.I(0); return null; case "giAddCombatMonster": _fight.Monsters.Add(c.I(0)); _fight.Seats.Add(c.I(1)); return null;
@@ -108,9 +198,9 @@ namespace Pal4.Game
                 case "giPlayMovie": case "giPlayMovieFinal": if (_g.PlayMovie(c.S(0))) wait = () => _g.Movie.Finished; return null; case "giGotoLogo": _g.ToTitle(); return null;
                 // ---- talk
                 case "giSetPortrait": _portrait = c.S(0); return null;
-                case "giTalk": _g.Talk(c.S(0), c.S(1), _portrait); _portrait = ""; wait = () => !ui.DialogOpen; return null;
-                case "giRandTalkPush": _rand.Add(c.S(0)); return null; case "giRandTalkRelease": _rand.Clear(); return null; case "giRandTalk": if (_rand.Count > 0) { _g.Talk(_rand[UnityEngine.Random.Range(0, _rand.Count)], "", _portrait); _portrait = ""; wait = () => !ui.DialogOpen; } return null;
-                case "giShowHint": _g.Hud.Hint(c.S(0), c.F(1), c.F(2), 2.5f); return null; case "giShowPoetry": { bool done = false; _g.StartCoroutine(_g.Hud.Poem(c.I(0), () => done = true)); if (c.B(1)) wait = () => done; return null; }
+                case "giTalk": if (_g.Story.Skipping) { _portrait = ""; _g.Story.CountSkipLine(); return null; } _g.Talk(c.S(0), c.S(1), _portrait); _portrait = ""; wait = () => !ui.DialogOpen; return null;
+                case "giRandTalkPush": _rand.Add(c.S(0)); return null; case "giRandTalkRelease": _rand.Clear(); return null; case "giRandTalk": if (_rand.Count > 0) { if (_g.Story.Skipping) { _portrait = ""; _g.Story.CountSkipLine(); return null; } _g.Talk(_rand[UnityEngine.Random.Range(0, _rand.Count)], "", _portrait); _portrait = ""; wait = () => !ui.DialogOpen; } return null;
+                case "giShowHint": if (!_g.Story.Skipping) _g.Hud.Hint(c.S(0), c.F(1), c.F(2), 2.5f); return null; case "giShowPoetry": { if (_g.Story.Skipping) return null; bool done = false; _g.StartCoroutine(_g.Hud.Poem(c.I(0), () => done = true)); if (c.B(1)) wait = () => done; return null; }
                 case "giShowQuestDialog": ui.Choose(c.S(0), new[] { "接受", "拒绝" }, 0); wait = _g.MenuDone(i => _dialogResult = i == 0 ? 1 : 0); return null;
                 case "giShowTutorial": { string t = _g.Text("Tutorial", c.I(0)); if (t != null && Options.Hints) { bool done = false; GameWindow.Open<TutorialWindow>(_g, w => w.Words = t, () => done = true); wait = () => done; } return null; }
                 case "giSelectDialogAddItem": _items.Add(c.S(0)); return null; case "giSelectDialogSetDefaultSelect": _default = c.I(0); return null; case "giSelectDialogGetLastSelect": return _last;
@@ -130,14 +220,14 @@ namespace Pal4.Game
                 case "giPlayerCurrentGetPosX": return _g.Player == null ? 0f : -_g.Player.transform.position.x; case "giPlayerCurrentGetPosY": return _g.Player == null ? 0f : _g.Player.transform.position.y; case "giPlayerCurrentGetPosZ": return _g.Player == null ? 0f : _g.Player.transform.position.z;
                 case "giPlayerSetPos": a = _g.PlayerAt(c.I(0)); if (a != null) { a.CancelMove(); a.transform.position = Space.V(c.F(1), c.F(2), c.F(3)); } return null; case "giPlayerSetPosRot": a = _g.PlayerAt(c.I(0)); if (a != null) a.Place(Space.V(c.F(1), c.F(2), c.F(3)), c.F(4)); return null; case "giPlayerSetAng": _g.PlayerAt(c.I(0))?.Face(c.F(1)); return null;
                 case "giPlayerSetDir": a = _g.PlayerAt(c.I(0)); a?.Turn(c.F(1)); if (c.B(2)) wait = Turned(a); return null; case "giPlayerSetVisible": a = _g.PlayerAt(c.I(0)); if (a != null) a.Visible = c.B(1); return null; case "giPlayerBlendIn": case "giPlayerBlendOut": a = _g.PlayerAt(c.I(0)); if (a != null) a.Visible = n == "giPlayerBlendIn"; return null;
-                case "giPlayerDoAction": a = _g.PlayerAt(c.I(0)); return Do(a, c.S(1), c.I(2), c.B(3), out wait); case "giPlayerCurrentDoAction": return Do(_g.Player, c.S(0), c.I(1), c.B(2), out wait); case "giPlayerEndAction": return EndAction(_g.PlayerAt(c.I(0)), out wait); case "giPlayerCurrentEndAction": return EndAction(_g.Player, out wait); case "giPlayerUnHoldAct": _g.PlayerAt(c.I(0))?.Release(); return null;
-                case "giPlayerWalkTo": case "giPlayerRunTo": case "giPlayerBackTo": a = _g.PlayerAt(c.I(0)); if (a != null) { a.MoveTo(Space.V(c.F(1), c.F(2), c.F(3)), n == "giPlayerRunTo"); if (c.B(4)) wait = Moved(a); } return null; case "giPlayerCurrentWalkTo": a = _g.Player; if (a != null) { a.MoveTo(Space.V(c.F(0), c.F(1), c.F(2)), false); if (c.B(3)) wait = Moved(a); } return null; case "giPlayerEndMove": wait = Moved(_g.PlayerAt(c.I(0))); return null;
-                case "giPlayerFaceToPlayer": { a = _g.PlayerAt(c.I(0)); Actor o = _g.PlayerAt(c.I(1)); if (a != null && o != null) { a.TurnTo(o.transform.position); if (c.B(2)) wait = Turned(a); } return null; } case "giPlayerFaceToNpc": return FaceNpc(_g.PlayerAt(c.I(0)), c.S(1), c.B(2), out wait); case "giCurrentPlayerFaceToNpc": return FaceNpc(_g.Player, c.S(0), c.B(1), out wait);
+                case "giPlayerDoAction": a = _g.PlayerAt(c.I(0)); return Do(a, c.S(1), c.I(2), c.B(3), out wait); case "giPlayerCurrentDoAction": return Do(_g.Player, c.S(0), c.I(1), c.B(2), out wait); case "giPlayerEndAction": return EndAction(_g.PlayerAt(c.I(0)), out wait); case "giPlayerCurrentEndAction": return EndAction(_g.Player, out wait); case "giPlayerDoActionRepeat": return Do(_g.PlayerAt(c.I(0)), c.S(1), 0, false, out wait); case "giPlayerEndActionRepeat": return EndAction(_g.PlayerAt(c.I(0)), out wait); case "giPlayerUnHoldAct": _g.PlayerAt(c.I(0))?.Release(); return null;
+                case "giPlayerWalkTo": case "giPlayerRunTo": case "giPlayerBackTo": a = _g.PlayerAt(c.I(0)); if (a != null) { a.MoveTo(Space.V(c.F(1), c.F(2), c.F(3)), n == "giPlayerRunTo"); if (c.B(4)) wait = Moved(a); } return null; case "giPlayerCurrentWalkTo": a = _g.Player; if (a != null) { a.MoveTo(Space.V(c.F(0), c.F(1), c.F(2)), false); if (c.B(3)) wait = Moved(a); } return null; case "giPlayerEndMove": wait = Moved(_g.PlayerAt(c.I(0))); return null; case "giCurrentPlayerEndMove": wait = Moved(_g.Player); return null;
+                case "giPlayerFaceToPlayer": { a = _g.PlayerAt(c.I(0)); Actor o = _g.PlayerAt(c.I(1)); if (a != null && o != null) { a.TurnTo(o.transform.position); if (c.B(2)) wait = Turned(a); } return null; } case "giPlayerFaceToCurrentPlayer": { a = _g.PlayerAt(c.I(0)); Actor o = _g.Player; if (a != null && o != null) { a.TurnTo(o.transform.position); if (c.B(1)) wait = Turned(a); } return null; } case "giPlayerFaceToNpc": return FaceNpc(_g.PlayerAt(c.I(0)), c.S(1), c.B(2), out wait); case "giCurrentPlayerFaceToNpc": return FaceNpc(_g.Player, c.S(0), c.B(1), out wait);
                 case "giPlayerCurrentFaceToGOB": { SceneObjectView o = s?.Object(c.S(0)); if (o != null && _g.Player != null) { _g.Player.TurnTo(o.Position); if (c.B(1)) wait = Turned(_g.Player); } return null; }
                 // ---- NPC
-                case "giSetNpcVisible": s?.SetNpc(c.S(0), c.B(1)); return null; case "giNpcBlendIn": case "giNpcBlendOut": s?.SetNpc(c.S(0), n == "giNpcBlendIn"); return null; case "giNpcSetPos": { SceneNpcView v = s?.Npc(c.S(0)); if (v != null) { v.Position = Space.V(c.F(1), c.F(2), c.F(3)); if (v.Actor != null) v.Actor.Place(v.Position, v.Actor.Yaw); } return null; }
-                case "giNpcSetAng": { SceneNpcView v = s?.Npc(c.S(0)); if (v != null) { v.Yaw = c.F(1); v.Actor?.Face(v.Yaw); } return null; } case "giNpcSetDir": a = Npc(c.S(0)); a?.Turn(c.F(1)); if (c.B(2)) wait = Turned(a); return null; case "giNpcResetDir": { SceneNpcView v = s?.Npc(c.S(0)); v?.Actor?.Turn(v.Yaw); return null; }
-                case "giNpcDoAction": return Do(Npc(c.S(0)), c.S(1), c.I(2), c.B(3), out wait); case "giNpcEndAction": { EndAction(Npc(c.S(0)), out wait); if (!c.B(1)) wait = null; return null; } case "giNpcUnHoldAct": Npc(c.S(0))?.Release(); return null;
+                case "giSetNpcVisible": s?.SetNpc(c.S(0), c.B(1)); return null; case "giNpcBlendIn": case "giNpcBlendOut": s?.SetNpc(c.S(0), n == "giNpcBlendIn"); return null; case "giNpcSetPos": { SceneNpcView v = s?.Npc(c.S(0)); if (v != null) { v.Position = Space.V(c.F(1), c.F(2), c.F(3)); if (v.Actor != null) v.Actor.Place(v.Position, v.Actor.Yaw); v.Patrol?.Teleport(Space.Back(v.Position)); } return null; }
+                case "giNpcSetAng": { SceneNpcView v = s?.Npc(c.S(0)); if (v != null) { v.Yaw = c.F(1); v.Actor?.Face(v.Yaw); } return null; } case "giNpcSetDir": a = Npc(c.S(0)); a?.Turn(c.F(1)); if (c.B(2)) wait = Turned(a); return null; case "giNpcResetDir": { SceneNpcView v = s?.Npc(c.S(0)); if (v?.Actor != null) { v.Actor.Turn(v.Yaw); wait = Turned(v.Actor); } return null; }
+                case "giNpcDoAction": return Do(Npc(c.S(0)), c.S(1), c.I(2), c.B(3), out wait); case "giNpcEndAction": { EndAction(Npc(c.S(0)), out wait); if (!c.B(1)) wait = null; return null; } case "giNpcDoActionRepeat": return Do(Npc(c.S(0)), c.S(1), 0, false, out wait); case "giNpcEndActionRepeat": return EndAction(Npc(c.S(0)), out wait); case "giNpcUnHoldAct": Npc(c.S(0))?.Release(); return null;
                 case "giNpcWalkTo": case "giNpcRunTo": case "giNpcBackTo": case "giNPCFlyTo": a = Npc(c.S(0)); if (a != null) { a.MoveTo(Space.V(c.F(1), c.F(2), c.F(3)), n == "giNpcRunTo" || n == "giNPCFlyTo"); if (c.B(4)) wait = Moved(a); } return null; case "giNpcEndMove": wait = Moved(Npc(c.S(0))); return null;
                 case "giNpcFaceToCurrentPlayer": a = Npc(c.S(0)); if (a != null && _g.Player != null) { a.TurnTo(_g.Player.transform.position); if (c.B(1)) wait = Turned(a); } return null; case "giNpcFaceToPlayer": { a = Npc(c.S(0)); Actor o = _g.PlayerAt(c.I(1)); if (a != null && o != null) { a.TurnTo(o.transform.position); if (c.B(2)) wait = Turned(a); } return null; } case "giNpcFaceToNpc": return FaceNpc(Npc(c.S(0)), c.S(1), c.B(2), out wait);
                 case "giNpcCreate": s?.AddNpc(c.S(0), c.S(1), Space.V(c.F(2), c.F(3), c.F(4))); return null; case "giNpcDelete": s?.RemoveNpc(c.S(0)); return null;
@@ -146,7 +236,7 @@ namespace Pal4.Game
                 // ---- objects, events
                 case "giSetObjectVisible": s?.SetObject(c.S(0), c.B(1)); return null; case "giOBJBlendIn": case "giOBJBlendOut": s?.SetObject(c.S(0), n == "giOBJBlendIn"); return null; case "giGetVisibleObject": return s?.Object(c.S(0))?.Visible ?? false; case "giGameObjectSetResearch": s?.SetResearch(c.S(0), c.B(1)); return null; case "giEventVolumeVisible": s?.SetEvent(c.S(0), c.B(1)); return null;
                 case "giGOBSetPosition": { SceneObjectView o = s?.Object(c.S(0)); if (o?.Object != null) o.Object.transform.position = Space.V(c.F(1), c.F(2), c.F(3)); return null; } case "giGOBMovment": { SceneObjectView o = s?.Object(c.S(0)); if (o?.Object != null) { bool done = false; _g.StartCoroutine(_g.Slide(o.Object.transform, Space.V(c.F(1), c.F(2), c.F(3)), c.F(4), () => done = true)); if (c.B(5)) wait = () => done; } return null; }
-                case "giGetVisibleMonster": return s?.Monster(c.S(0))?.Visible ?? false; case "giMonsterSetHide": s?.SetMonster(c.S(0), !c.B(1)); return null; case "giMonsterSetVisible": s?.SetMonster(c.S(0), c.B(1)); return null;
+                case "giGetVisibleMonster": return s?.Monster(c.S(0))?.Visible ?? false; /* the name of the first one misleads: 0 takes the monster away and 1 brings it back, in all of the 360 calls of the game, side by side with giSetObjectVisible */ case "giMonsterSetHide": case "giMonsterSetVisible": s?.SetMonster(c.S(0), c.B(1)); return null;
                 // ---- belongings
                 case "giGetMoney": return st.Money; case "giAddMoney": _g.Pay(c.I(0), c.B(1)); return null; case "giPayMoney": _g.Pay(-c.I(0), c.B(1)); return null; case "giCheckPackProperty": return st.Count(c.I(0)) >= Mathf.Max(1, c.I(1)); case "giGetPropertyNumb": return st.Count(c.I(0)); case "giCheckEquipInInventory": return st.Count(c.I(0)) > 0;
                 case "giAddProperty": _g.Give(c.I(0), c.I(1), c.B(2)); return null; case "giDelProperty": _g.Give(c.I(0), -c.I(1), c.B(2)); return null; case "giAddEquipment": _g.Give(c.I(0), 1, c.B(1)); return null; case "giRemoveEquipment": _g.Give(c.I(0), -1, c.B(1)); return null; case "giAddPlayerEquip": _g.Party.WearGiven(c.I(0), c.I(1)); return null;
@@ -172,7 +262,7 @@ namespace Pal4.Game
                 case "giResetPlayerToJumpStart": _g.Leap.Back(); return null; case "giEnableSTS": { int mode = c.I(0); if (mode >= 1 && mode <= 3 && _g.Player != null) { _g.Player.CancelMove(); _g.Player.Play(_g.Player.Idle); GameWindow.Open<SkillWindow>(_g, w => w.Mode = mode); } return null; } case "giPetShow": st.Set("pet", c.B(0) ? 1 : 0); return null;
                 case "giPlayerGarb1": _g.Garb(c.I(0), false); return null; case "giPlayerGarb2": _g.Garb(c.I(0), true); return null; case "giAllPlayerGarb1": case "giAllPlayerGarb2": for (int i = 0; i < 4; i++) _g.Garb(i, n == "giAllPlayerGarb2"); return null;
                 case "giPlayerCurrentRandomPosition": Wander(_g.Player, c.F(0), c.F(1)); return null; case "giPlayerRandomPosition": Wander(_g.PlayerAt(c.I(0)), c.F(1), c.F(2)); return null;
-                case "giObjectDoAction": { Actor o = s?.Moving(c.S(0)); if (o == null) return null; int loops = c.I(2); if (!(loops < 0 ? o.Once(c.S(1)) : o.Play(c.S(1), Mathf.Max(1, loops)))) { Debug.LogWarning($"object {c.S(0)} has no action {c.S(1)}"); return null; } if (c.B(3)) wait = () => o == null || !o.Visible || o.Held || !o.Playing; return null; }
+                case "giObjectDoAction": { Actor o = s?.Moving(c.S(0)); if (o == null) return null; int loops = c.I(2); if (!(loops < 0 ? o.Once(c.S(1)) : o.Play(c.S(1), loops, 0.2f, true))) { Debug.LogWarning($"object {c.S(0)} has no action {c.S(1)}"); return null; } if (c.B(3) && loops != 0) wait = () => o == null || !o.Visible || o.Held || !o.Playing; return null; }
                 case "giShowSignpost": _g.Skills.Show(); return null; case "giHideGASkillObject": _g.Skills.Hide(); return null; case "giArenaSkillEnable": _g.Grant(26, c.B(0)); return null;
                 default: Missing(n); char r = GameFunctions.All[c.Id].Result; return r == 'i' ? 0 : r == 'b' ? false : r == 'f' ? 0f : r == 's' ? "" : (object)null;
             }
@@ -182,7 +272,7 @@ namespace Pal4.Game
         void Effect(string name, int times, Vector3 at) { if (_g.Scene != null) EffectView.Create(name, _g.Scene.transform, at, Quaternion.identity, 1, Mathf.Max(0, times)); }
         void Missing(string n) { Unsupported.TryGetValue(n, out int k); Unsupported[n] = k + 1; if (k == 0) Debug.Log("[unsupported] " + n); }
         Actor Npc(string n) { SceneNpcView v = _g.Scene?.Npc(n); if (v == null) return null; if (v.Actor == null) _g.Scene.Show(v); return v.Actor; }
-        object Do(Actor a, string action, int loops, bool block, out Func<bool> wait) { wait = null; if (a == null || !a.Play(action, loops == 0 ? 1 : loops)) return null; if (block && a.Visible && (loops > 0 || a.HasHold)) wait = () => !a.Visible || a.ReachedHoldOrEnd && (loops < 0 || !a.Playing); return null; }
+        object Do(Actor a, string action, int loops, bool block, out Func<bool> wait) { wait = null; if (a == null || !a.Play(action, loops, 0.2f, true)) return null; if (block && a.Visible && (loops > 0 || loops < 0 && a.HasHold)) wait = () => !a.Visible || a.ReachedHoldOrEnd && (loops < 0 || !a.Playing); return null; }
         object EndAction(Actor a, out Func<bool> wait) { wait = null; if (a == null || !a.Visible) { a?.Stop(); return null; } if (!a.End()) wait = () => !a.Visible || a.End(); return null; }
         object FaceNpc(Actor a, string npc, bool block, out Func<bool> wait) { wait = null; SceneNpcView v = _g.Scene?.Npc(npc); if (a == null || v == null) return null; a.TurnTo(v.Actor != null ? v.Actor.transform.position : v.Position); if (block) wait = Turned(a); return null; }
     }

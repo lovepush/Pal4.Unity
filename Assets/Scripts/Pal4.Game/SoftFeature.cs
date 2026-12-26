@@ -10,5 +10,6 @@ namespace Pal4.Game
         {
             settings.Event = RenderPassEvent.AfterRenderingSkybox; settings.filterSettings.RenderQueueType = RenderQueueType.Opaque; settings.filterSettings.LayerMask = ~0; settings.filterSettings.PassNames = new[] { "Pal4Soft" }; settings.overrideMode = RenderObjectsSettings.OverrideMaterialMode.None; base.Create();
         }
+        public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData data) { Visuals v = Visuals.Instance; if (v != null && v.Eye != null && data.cameraData.camera != v.Eye) return; base.AddRenderPasses(renderer, ref data); }
     }
 }

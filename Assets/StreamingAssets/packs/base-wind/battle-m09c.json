@@ -1,0 +1,10 @@
+{
+  "strength": 1,
+  "direction": 35,
+  "plants": [
+    { "texture": "s01", "kind": "tree", "root": "bottom" },
+    { "texture": "s01-2", "kind": "tree", "root": "bottom" },
+    { "texture": "s02_1", "kind": "leaf", "root": "bottom", "sway": 0.5},
+    { "texture": "t_h2", "kind": "leaf", "root": "right", "area": [0.33, 0, 1, 1] }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "strength": 1,
+  "direction": 35,
+  "plants": [
+    { "texture": "03", "kind": "grass", "area": [0, 0, 1, 0.24] },
+    { "texture": "s01", "kind": "tree", "root": "bottom" },
+    { "texture": "s_cs", "kind": "leaf", "root": "right", "area": [0.33, 0, 1, 1] },
+    { "texture": "s_sg", "kind": "leaf", "root": "bottom", "area": [0.41, 0, 1, 1] },
+    { "texture": "s_sg1", "kind": "leaf", "root": "bottom", "area": [0.41, 0, 1, 1] },
+    { "texture": "th", "kind": "tree", "root": "bottom" }
+  ]
+}

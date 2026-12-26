@@ -126,7 +126,7 @@ namespace Pal4.Game
             static readonly string[] Class = { "PropCure", "Attack", "Auxiliary", "PropMaterial", "PropScenario", "NewProp" }, Caption = { "huifu", "gongjiwupin", "fuzhuwuping", "cailiao", "juqing", "xinzenga" }, Side = { "zi", "zi1", "zi2", "zi3", "zi4", "xinzeng" }; int _class; ListView _list; protected override string File => "PropertyWindow";
             protected override void Fill()
             {
-                for (int i = 0; i < 6; i++) { int n = i; V.Click(Class[i], () => Turn(n)); } V.Click("PropertyLeftArrowButton", () => Turn(_class - 1)); V.Click("PropertyRightArrowButton", () => Turn(_class + 1)); V.Lists.TryGetValue("PropertyList", out _list); if (_list == null) return; _list.Header = new[] { "mingcheng|名称", "shuliang|数量" }; _list.Widths = new[] { 0.5f, 0.4f };
+                for (int i = 0; i < 6; i++) { int n = i; V.Click(Class[i], () => Turn(n)); } V.Click("PropertyLeftArrowButton", () => Turn(_class - 1)); V.Click("PropertyRightArrowButton", () => Turn(_class + 1)); V.Lists.TryGetValue("PropertyList", out _list); if (_list == null) return; _list.Long = n => { _list.Select(n); Drop(_list.Rows[n].Tag as Row); }; _list.Header = new[] { "mingcheng|名称", "shuliang|数量" }; _list.Widths = new[] { 0.5f, 0.4f };
                 _list.Change = i => { Row r = _list.Current?.Tag as Row; V.Write("PropertyDescription", r == null ? "" : Ui.Rich(r.S("PA_DESCRIPTION"))); V.Write("PropertyProp", r == null ? "" : Ui.Rich(r.S("PA_PROPERTY"))); }; _list.Pick = i => Use(_list.Current?.Tag as Row); Turn(0);
             }
             void Turn(int n) { V.Glow(Class[_class], false); _class = (n + 6) % 6; V.Glow(Class[_class], true); V.Image("PropertyText", Atlas.Get("zi0", Caption[_class])); V.Image("PropertyClassImage", Atlas.Get("zi0", Side[_class])); List(0); }
@@ -156,7 +156,7 @@ namespace Pal4.Game
             protected override void Fill()
             {
                 _p = G.State.Leader; for (int i = 0; i < 6; i++) { int n = i; V.Click("BtnEquipmentClass" + i, () => Class(n)); int slot = Order[i]; V.Click("ImageRoleEquip" + (i + 1), () => { if (P.Worn(_p, slot) != 0) { P.Wear(_p, slot, 0, true); G.Sound.Effect("wa13", 1); Class(_class); } }); }
-                V.Click("BtnLeftArrow", () => Who(-1)); V.Click("BtnRightArrow", () => Who(1)); V.Lists.TryGetValue("List", out _list); if (_list == null) return; _list.Header = new[] { "mingcheng|名称", "dengji|等级" }; _list.Widths = new[] { 0.5f, 0.4f }; _list.Change = i => Preview(); _list.Pick = i => Wear(); Who(0);
+                V.Click("BtnLeftArrow", () => Who(-1)); V.Click("BtnRightArrow", () => Who(1)); V.Lists.TryGetValue("List", out _list); if (_list == null) return; _list.Long = n => { _list.Select(n); if (_list.Rows[n].Tag is int id) Drop(id, true, () => Class(_class), true); }; _list.Header = new[] { "mingcheng|名称", "dengji|等级" }; _list.Widths = new[] { 0.5f, 0.4f }; _list.Change = i => Preview(); _list.Pick = i => Wear(); Who(0);
             }
             void Who(int d) { List<int> l = P.Members().ToList(); if (l.Count == 0) return; _p = Turn(l, _p, d); for (int i = 0; i < 4; i++) V.On("ImgRole" + i, i == _p); V.Image("StaticRoleName", Atlas.Get("zi0", Heading[_p])); V.Note("StaticRoleName", P.Level(_p).ToString(), 48, 0, 30, 18, 14, Color.black); V.Level("StaticLevel", P.Level(_p), Color.black); Class(_class); }
             void Class(int n)
@@ -241,12 +241,14 @@ namespace Pal4.Game
 
         sealed class DataPage : SystemPage
         {
-            int _mode = -1; SaveList _saves; protected override string File => "SystemSetting"; static readonly string[] Tab = { "BtnSaveData", "BtnLoadData", "BtnSystemSetting", "BtnExit" }; Slide _music, _sound;
+            int _mode = -1; SaveList _saves; protected override string File => "SystemSetting"; static readonly string[] Tab = { "BtnSaveData", "BtnLoadData", "BtnSystemSetting", "BtnExit" }; Slide _music, _sound; float _sfxPreviewAt = -10, _sfxPreviewVal = -1;
             protected override void Fill()
             {
-                V.Click("BtnSaveData", () => Page(0)); V.Click("BtnLoadData", () => Page(1)); V.Click("BtnSystemSetting", () => Page(2)); V.Click("BtnExit", Leave); V.Lists.TryGetValue("List", out ListView l); _saves = new SaveList(V, l, "BtnData", "ImgDataMask", "StaticDataMask"); _music = new Slide(Ui, V.At("ScroolAudio1"), Options.Music, v => { Options.Music = v; }); _sound = new Slide(Ui, V.At("ScroolAudio2"), Options.Sound, v => { Options.Sound = v; G.Sound.Effect("wa01", 1); });
+                V.Click("BtnSaveData", () => Page(0)); V.Click("BtnLoadData", () => Page(1)); V.Click("BtnSystemSetting", () => Page(2)); V.Click("BtnExit", Leave); V.Lists.TryGetValue("List", out ListView l); _saves = new SaveList(V, l, "BtnData", "ImgDataMask", "StaticDataMask");
+                _music = new Slide(Ui, V.At("ScroolAudio1"), Options.Music, (v, final) => Options.SetMusic(v, final));
+                _sound = new Slide(Ui, V.At("ScroolAudio2"), Options.Sound, (v, final) => { Options.SetSound(v, final); float now = Time.unscaledTime; bool moved = Mathf.Abs(v - _sfxPreviewVal) > 0.01f; if ((final && now - _sfxPreviewAt >= 0.08f) || (!final && moved && now - _sfxPreviewAt >= 0.15f)) { _sfxPreviewAt = now; _sfxPreviewVal = v; G.Sound.Effect("wa01", 1); } });
                 for (int i = 1; i <= 3; i++) { int n = i; V.Click("BtnSeq" + i, () => { Options.Bars = n; Marks(); }); V.Click("BtnAuto" + i, () => { Options.Auto = n; Marks(); }); if (i > 2) continue; V.Click("BtnClip" + i, () => { Options.Near = n == 2; Marks(); }); V.Click("BtnIntro" + i, () => { Options.Hints = n == 1; Marks(); }); }
-                string K(Deed d) => Keys.Name(d); string[] help = { $"移动：{Keys.Walks} / 方向键 / 按住左键", $"走、跑、快跑：{K(Deed.Again)}；慢走：按住{K(Deed.Walk)}", $"确认、交谈：{K(Deed.Confirm)} / 回车 / {K(Deed.Use)}", $"取消：{K(Deed.Menu)} / 右键 / 手柄 B", $"菜单：{K(Deed.Menu)} / {K(Deed.Page1)}–{K(Deed.Page7)} / 点右上头像", $"转动镜头：按住右键 / {K(Deed.TurnLeft)}、{K(Deed.TurnRight)}", $"拉近拉远：滚轮；自动行走：{K(Deed.March)}", $"换领队、菜单换页：{K(Deed.Next)} / LB、RB", "换人物、队列、分类：左右方向", $"换列表：{K(Deed.Extra)} / 手柄 X", $"丢弃物品：在物品上按右键 / {K(Deed.Extra)} / 手柄 X", $"场景技能：{K(Deed.Skill)}；放路标：{K(Deed.Mark)}", $"小地图：{K(Deed.Map)}", "手机：左下摇杆，右下确认、换人" }; for (int i = 0; i < help.Length; i++) { V.Write("StaticInfo" + (i + 1), help[i], Color.black); V.Front("StaticInfo" + (i + 1)); } V.Enable("BtnSaveData", May); if (!May && W.Tab == 0) W.Tab = 1; RectTransform top = V.At("SettingWindow0"); if (top != null) { top.SetAsLastSibling(); /* the band at the top is drawn after it */ Ui.Plate(top, "更多设置", 540, 8, 92, 27, 14, More); } Page(W.Tab);
+                string K(Deed d) => Keys.Name(d); string[] help = { $"移动：{Keys.Walks} / 方向键 / 按住左键", $"走、跑、快跑：{K(Deed.Again)}；慢走：按住{K(Deed.Walk)}", $"确认、交谈：{K(Deed.Confirm)} / 回车 / {K(Deed.Use)}", $"取消：{K(Deed.Menu)} / 右键 / 手柄 B", $"菜单：{K(Deed.Menu)} / {K(Deed.Page1)}–{K(Deed.Page7)} / 点右上头像", $"转动镜头：按住右键 / {K(Deed.TurnLeft)}、{K(Deed.TurnRight)}", $"拉近拉远：滚轮；自动行走：{K(Deed.March)}", $"换领队、菜单换页：{K(Deed.Next)} / LB、RB", "换人物、队列、分类：左右方向", $"换列表：{K(Deed.Extra)} / 手柄 X", $"丢弃物品：在物品上按右键 / {K(Deed.Extra)} / 手柄 X", $"场景技能：{K(Deed.Skill)}；放路标：{K(Deed.Mark)}", $"小地图：{K(Deed.Map)}", "" }; if (G.Touching) help = new[] { "移动：在画面左半边按住并推动", "快慢：点头像下的按钮；轻推慢走", "转动镜头：在画面右半边拖动", "拉近拉远：两指张开或合拢", "交谈、调查：点对象，或走近后点画面", "跳跃：按住右下“跳跃”，松开起跳", "菜单：点右上头像，或用返回键", "取消：返回键，或点 ×", "换领队、场景技能、路标：右下按钮", "选中物品：点一下；使用：再点一下", "丢弃物品：按住物品不放", "战斗：点怪物或空白处直接攻击", "小地图：点左上角的指北针", "剧情：点画面看下一句，按住 3 秒跳过" }; for (int i = 0; i < help.Length; i++) { V.Write("StaticInfo" + (i + 1), help[i], Color.black); V.Front("StaticInfo" + (i + 1)); } V.Enable("BtnSaveData", May); if (!May && W.Tab == 0) W.Tab = 1; RectTransform top = V.At("SettingWindow0"); if (top != null) { top.SetAsLastSibling(); /* the band at the top is drawn after it */ Ui.Plate(top, "更多设置", 540, 8, 92, 27, 14, More); } Page(W.Tab);
             }
             /// In a maze the page saves only after the thing for it has been used.
             bool May => G.MaySaveHere || W.Anywhere;
@@ -310,28 +312,54 @@ namespace Pal4.Game
     /// A handle on a bar; the layouts name the place, the drawing is done here.
     public sealed class Slide
     {
-        readonly RectTransform _knob; readonly float _w; readonly Action<float> _set;
-        public Slide(Ui ui, RectTransform at, float value, Action<float> set) { _set = set; if (at == null) return; _w = at.sizeDelta.x; Sprite bar = Atlas.Get("gy0", "tuodongtiao"), knob = Atlas.Get("gy0", "huakuai"); var b = ui.Picture(at, bar, 0, 0, _w, at.sizeDelta.y); if (bar == null) b.color = new Color(0.4f, 0.3f, 0.2f, 0.6f); b.raycastTarget = true; _knob = ui.Picture(at, knob, 0, 0, 25, at.sizeDelta.y).rectTransform; Show(value); var p = b.gameObject.AddComponent<PressArea>(); void To(UnityEngine.EventSystems.PointerEventData e, bool final) { if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(at, e.position, e.pressEventCamera, out Vector2 v)) return; float k = Mathf.Clamp01((v.x - 12) / (_w - 25)); Show(k); if (final) _set(k); } p.Down = p.Drag = e => To(e, false); p.Up = e => To(e, true); }
-        public void Show(float k) { if (_knob != null) _knob.anchoredPosition = new Vector2(Mathf.Clamp01(k) * (_w - 25), 0); }
+        readonly RectTransform _knob; readonly float _w; readonly Action<float, bool> _set; float _value;
+        public Slide(Ui ui, RectTransform at, float value, Action<float> set) : this(ui, at, value, (v, final) => { if (final) set(v); }) { }
+        public Slide(Ui ui, RectTransform at, float value, Action<float, bool> set)
+        {
+            _set = set; _value = Mathf.Clamp01(value); if (at == null) return; _w = at.sizeDelta.x; Sprite bar = Atlas.Get("gy0", "tuodongtiao"), knob = Atlas.Get("gy0", "huakuai"); var b = ui.Picture(at, bar, 0, 0, _w, at.sizeDelta.y); if (bar == null) b.color = new Color(0.4f, 0.3f, 0.2f, 0.6f); b.raycastTarget = true; _knob = ui.Picture(at, knob, 0, 0, 25, at.sizeDelta.y).rectTransform; Show(_value);
+            var p = b.gameObject.AddComponent<PressArea>();
+            void To(UnityEngine.EventSystems.PointerEventData e, bool final)
+            {
+                if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(at, e.position, e.pressEventCamera, out Vector2 v)) return;
+                float k = Mathf.Clamp01((v.x - 12) / (_w - 25)); bool changed = Mathf.Abs(k - _value) > 0.0005f; Show(k);
+                if (final || changed) _set(k, final);
+            }
+            p.Down = e => { if (RectTransformUtility.ScreenPointToLocalPointInRectangle(at, e.position, e.pressEventCamera, out Vector2 v)) { float k = Mathf.Clamp01((v.x - 12) / (_w - 25)); Show(k); _value = k; _set(k, false); } };
+            p.Drag = e => To(e, false); p.Up = e => To(e, true);
+        }
+        public void Show(float k) { _value = Mathf.Clamp01(k); if (_knob != null) _knob.anchoredPosition = new Vector2(_value * (_w - 25), 0); }
     }
 
     /// Settings of this device, not of a save.
     public static class Options
     {
         /* a test run keeps its own */ public static readonly string Root = Array.IndexOf(Environment.GetCommandLineArgs(), "-autotest") is int i && i >= 0 && i + 1 < Environment.GetCommandLineArgs().Length ? "pal4test-" + System.IO.Path.GetFileName(Environment.GetCommandLineArgs()[i + 1]) + "." : "pal4.";
-        static int I(string k, int d) => PlayerPrefs.GetInt(Options.Root + k, d); static void I(string k, int v, bool _) { PlayerPrefs.SetInt(Options.Root + k, v); PlayerPrefs.Save(); }
-        public static float Music { get => PlayerPrefs.GetFloat(Options.Root + "music", 0.7f); set { PlayerPrefs.SetFloat(Options.Root + "music", value); PlayerPrefs.Save(); } } public static float Sound { get => PlayerPrefs.GetFloat(Options.Root + "sound", 1); set { PlayerPrefs.SetFloat(Options.Root + "sound", value); PlayerPrefs.Save(); } }
+        static readonly Dictionary<string, int> _ints = new Dictionary<string, int>(); static readonly Dictionary<string, float> _floats = new Dictionary<string, float>();
+        public static void ClearCache() { _ints.Clear(); _floats.Clear(); }
+        static int I(string k, int d) { if (!_ints.TryGetValue(k, out int v)) _ints[k] = v = PlayerPrefs.GetInt(Root + k, d); return v; }
+        static void I(string k, int v, bool _) { _ints[k] = v; PlayerPrefs.SetInt(Root + k, v); PlayerPrefs.Save(); }
+        static float F(string k, float d) { if (!_floats.TryGetValue(k, out float v)) _floats[k] = v = PlayerPrefs.GetFloat(Root + k, d); return v; }
+        static void F(string k, float v, bool save) { _floats[k] = v; if (!save) return; PlayerPrefs.SetFloat(Root + k, v); PlayerPrefs.Save(); }
+        public static float Music { get => F("music", 0.7f); set => F("music", value, true); } public static float Sound { get => F("sound", 1); set => F("sound", value, true); }
+        public static void SetMusic(float value, bool save) => F("music", Mathf.Clamp01(value), save);
+        public static void SetSound(float value, bool save) => F("sound", Mathf.Clamp01(value), save);
+        public static void SetTurnSpeed(float value, bool save) => F("turn", Mathf.Clamp(value, 0.5f, 2), save);
         /// Whose health bars are drawn over their heads in battle: 1 the party, 2 the enemies, 3 everyone.
         public static int Bars { get => I("bars", 3); set => I("bars", value, true); }
         /// The quick fight in a small window, for monsters met in the field: 1 always, 2 never, 3 ask. Fights of the story are always played out.
         public static int Auto { get => I("auto", 2); set => I("auto", value, true); }
-        static bool B(string k, bool d) => I(k, d ? 1 : 0) != 0; static void B(string k, bool v, bool _) => I(k, v ? 1 : 0, true); static float F(string k, float d) => PlayerPrefs.GetFloat(Options.Root + k, d); static void F(string k, float v, bool _) { PlayerPrefs.SetFloat(Options.Root + k, v); PlayerPrefs.Save(); }
+        static bool B(string k, bool d) => I(k, d ? 1 : 0) != 0; static void B(string k, bool v, bool _) => I(k, v ? 1 : 0, true);
         // ---- picture
         public static Scaling Method { get => (Scaling)I("scaling", 1); set => I("scaling", (int)value, true); } public static Sharpness Sharp { get => (Sharpness)I("sharpness", 1); set => I("sharpness", (int)value, true); } public static float Scale { get => F("scale", 0.75f); set => F("scale", value, true); }
         public static bool VSync { get => B("vsync", true); set => B("vsync", value, true); } /* 0: as the screen */ public static int Rate { get => I("rate", 0); set => I("rate", value, true); }
-        public static bool Enhanced { get => B("enhanced", true); set => B("enhanced", value, true); } public static bool Occlusion { get => B("occlusion", !Application.isMobilePlatform); set => B("occlusion", value, true); } public static bool Water { get => B("water", !Application.isMobilePlatform); set => B("water", value, true); } public static bool Fire { get => B("fire", !Application.isMobilePlatform); set => B("fire", value, true); }
+        /* telephones: a little less fine while the pace is not reached */ public static bool Eased { get => B("eased", true); set => B("eased", value, true); }
+        public static bool Enhanced { get => B("enhanced", true); set => B("enhanced", value, true); } public static bool Occlusion { get => B("occlusion", !Application.isMobilePlatform); set => B("occlusion", value, true); } public static bool Water { get => B("water", !Application.isMobilePlatform); set => B("water", value, true); } public static bool Fire { get => B("fire", !Application.isMobilePlatform); set => B("fire", value, true); } /* off until somebody wants it */ public static Blur Lens { get => (Blur)Mathf.Clamp(I("lens", 0), 0, 2); set => I("lens", (int)value, true); } /* what lights out of focus look like, whether they turn around the middle, dark corners, and the same in fights */ public static Opening LensShape { get => (Opening)Mathf.Clamp(I("lensshape", 0), 0, 3); set => I("lensshape", (int)value, true); } public static bool Swirl { get => B("lensswirl", false); set => B("lensswirl", value, true); } public static bool Vignette { get => B("lensdark", false); set => B("lensdark", value, true); } public static bool LensFight { get => B("lensfight", true); set => B("lensfight", value, true); } public static bool Sun { get => B("sun", !Application.isMobilePlatform); set => B("sun", value, true); }
         // ---- controls
         public static float TurnSpeed { get => Mathf.Clamp(F("turn", 1), 0.5f, 2); set => F("turn", value, true); } /* 0 by the device in use, 1 keys and mouse, 2 gamepad, 3 touch */ public static int Prompts { get => Mathf.Clamp(I("prompts", 0), 0, 3); set => I("prompts", value, true); } public static bool Rumble { get => B("rumble", true); set => B("rumble", value, true); } /* 0 nothing, 1 the frames, 2 more */ public static int Info { get => Mathf.Clamp(I("info", 1), 0, 2); set => I("info", value, true); }
+        /* the ring under the left thumb: whoever walks with it needs not see it */ public static bool Stick { get => B("stick", false); set => B("stick", value, true); }
+        // ---- sizes: 0 small, 1 middle, 2 large
+        public static readonly string[] Sizes = { "小", "中", "大" }; public static int Buttons { get => Mathf.Clamp(I("buttons", 1), 0, 2); set => I("buttons", value, true); } public static float ButtonScale => Buttons == 0 ? 0.8f : Buttons == 1 ? 1 : 1.25f;
+        /* small is the size of the original */ public static int Letters { get => Mathf.Clamp(I("letters", Application.isMobilePlatform ? 1 : 0), 0, 2); set => I("letters", value, true); } public static float LetterScale => Letters == 0 ? 1 : Letters == 1 ? 1.2f : 1.4f;
         // ---- story
         public static bool AutoStory { get => B("autostory", false); set => B("autostory", value, true); } public static bool HoldSkip { get => B("holdskip", true); set => B("holdskip", value, true); } public static float StorySpeed { get => Mathf.Clamp(F("storyspeed", 1), 1, 10); set => F("storyspeed", value, true); }
         /* the music gives way to the voices */ public static bool Duck { get => B("duck", true); set => B("duck", value, true); } /* 0 above in the middle, 1 above left, 2 above right, 3 below in the middle, 4 below left, 5 below right */ public static int InfoAt { get => Mathf.Clamp(I("infoat", 0), 0, 5); set => I("infoat", value, true); }

@@ -1,0 +1,8 @@
+{
+  "strength": 1,
+  "direction": 35,
+  "plants": [
+    { "texture": "shu2", "kind": "vine", "root": "top", "area": [0, 0, 0.45, 1] },
+    { "texture": "shu2", "kind": "grass", "area": [0.5, 0.6, 1, 1] }
+  ]
+}

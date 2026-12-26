@@ -1,0 +1,16 @@
+{
+  "cover": 0.6,
+  "sky": [
+    "yun",
+    "yun2",
+    "yun3"
+  ],
+  "low": 17,
+  "full": 32,
+  "height": 1.2,
+  "calm": 0,
+  "mist": 0.775,
+  "mistto": 110,
+  "mistmost": 0.54,
+  "mistcolor": "#E4EEF0"
+}

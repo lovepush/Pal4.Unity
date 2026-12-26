@@ -1,0 +1,6 @@
+{
+  "soil": ["di1", "di2"],
+  "cliff": ["dong2", "suishi"],
+  "stone": ["di3", "di4", "di5", "di6", "di7"],
+  "building": ["hu", "men2", "menmen1", "neiqiang", "qiang1", "qiang3", "qiang4", "qiang5", "qiang6", "qiang7"]
+}

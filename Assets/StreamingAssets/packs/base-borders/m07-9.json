@@ -1,0 +1,4 @@
+{
+  "ground": ["dm01", "dm01_1", "dm02", "dm03", "dm04", "dm05", "dm06", "dm11", "load_1", "load_2", "load_3", "load_4", "load_5", "load_6", "loadjr_1", "loadjr_2", "loadjr_3", "SH01", "Sh02_1", "Sh03", "Sh03_1"],
+  "cliffs": ["di1", "di2", "Sh02", "shibi1", "shibi2", "shibi3", "shibi4"]
+}
