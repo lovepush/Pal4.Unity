@@ -41,7 +41,7 @@ To build the game yourself, see [How to build](#how-to-build).
 
 | Game | Windows x64 | Android |
 | --- | :---: | :---: |
-| Sword and Fairy 4 | [Download v0.9.1](https://github.com/lovepush/Pal4.Unity/releases/download/v0.9.1/Pal4.Unity-v0.9.1-Windows-x64-IL2CPP.zip) | Code and build entry exist; this version has not been built or tested on a device |
+| Sword and Fairy 4 | [Download v1.0 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.0-alpha/Pal4.Unity-v1.0-alpha-Windows-x64.zip) | [Download v1.0 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.0-alpha/Pal4.Unity-v1.0-alpha-Android-arm64.apk) (64-bit, Android 8.0 or later) |
 
 ## How to run the project
 Open the project with the Unity version specified in [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) (6000.7.0f1). The project uses Unity 6.7 / URP 17.7.
@@ -50,7 +50,7 @@ Since the project itself does not contain any game data, you will need a copy of
   - The first time you open the project, choose `PAL4 → Prepare project` from the menu, then open the scene `Assets/Main` and press Play.
   - If no game data is found, the import screen opens. Choose “导入数据” (Import data) → “选择目录” (Choose folder) and select the game folder, the one that contains `gamedata`. Its parent folder or `gamedata` itself is accepted too.
   - The files are read where they are; nothing is copied or changed, so do not move or delete that folder afterwards. If the folder is wrong or files are missing, the game says what is missing and keeps the current setting.
-  - To change the folder later, use “导入数据” at the bottom of the title screen or in the game settings. It takes effect after a restart.
+  - To change the folder later, use “导入数据” (Import data) on the page “数据与存档” (Data and saves) of the settings. It takes effect after a restart.
 
 ### How to build
 Once the project has been opened in Unity, it can also be built from the command line:
@@ -85,7 +85,7 @@ A short status line (version, frame rate, resolution, author, QQ group) is shown
     2. `data_path.txt` in [Application.persistentDataPath](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Application-persistentDataPath.html) (one line with the path, written by the import), then `PAL4/gamedata` in the same folder
     3. `data_path.txt` next to the exe, then `PAL4/gamedata` next to the exe
   - On Windows the import screen opens if nothing is found. Select the folder of the original game.
-  - Android cannot use a game folder directly. It imports a data package (`PAL4.pal4data`, or a ZIP of the game folder) and checks every file while unpacking. You can also copy the data to `Android/data/com.pal4unity.game/files/PAL4/gamedata/`. The package picker for Android has only been written, not built into an APK or tried on a phone.
+  - Android cannot use a game folder directly. It imports a data package (`PAL4.pal4data`, or a ZIP of the game folder) and checks every file while unpacking. You can also copy the data to `Android/data/com.pal4unity.game/files/PAL4/gamedata/`. The Android version has been tried on a vivo V2425A with the data copied that way; importing a package through the file picker of the system has not been verified on a phone. Uninstalling the game also deletes its data and saves, so install updates over the old version.
 
 ## Controls
   - Mouse and keyboard: WASD or the arrow keys to move, or hold the left mouse button to walk forward; R switches between walking, running and fast running, hold Shift to walk slowly; Space, Enter or E to confirm, or click a person or an object directly; click the middle mouse button to keep walking forward; hold the right mouse button or press Z/X to turn the camera, scroll to zoom (during story scenes the wheel changes the music volume); Tab changes the leader, C uses the leader's field skill, V places a signpost, M opens or closes the minimap, Esc opens the menu, F1–F7 open its pages directly.
@@ -94,7 +94,7 @@ A short status line (version, frame rate, resolution, author, QQ group) is shown
   - Battle: click an enemy to attack it, or click an empty spot to attack the selected one; confirm or click when the joint-attack picture appears; R (gamepad Y) repeats the character's last spell or stunt.
   - Jumping: at a yellow arrow, hold confirm to charge and release to jump; the direction keys aim.
   - Story: use the buttons at the top right of the dialogue box for auto play and for speeds of 1 / 1.5 / 2 / 3 / 5 / 10; hold anywhere on the screen, or hold confirm, for 3 seconds to skip.
-  - Touchscreen: the stick at the bottom left moves, dragging turns the camera, the buttons at the bottom right confirm (hold to jump) and change the leader; tap the portrait at the top right for the menu and the small button below it for the pace.
+  - Touchscreen: push on the left half of the screen to move, drag on the right half to turn the camera, pinch to zoom; tap people and things to talk or pick up; the round buttons at the bottom right change the leader, use the skill and place a mark, and a jump button (hold to charge) appears where you can jump; tap the portrait at the top right for the menu and the small button below it for the pace.
   - These are the defaults. All 25 keyboard and mouse actions can be changed in “游戏设置 → 按键” (Game settings → Keys).
 
 ## Project State and Roadmap

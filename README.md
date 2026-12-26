@@ -35,13 +35,13 @@
 
 ## Release Status
 
-点击版本号下载 ZIP 包，解压后运行 `Pal4Unity.exe`，第一次启动时选择自己的仙剑四游戏目录即可。[发布记录](https://github.com/lovepush/Pal4.Unity/releases)
+点击版本号下载。Windows：解压 ZIP 后运行 `Pal4Unity.exe`，第一次启动时选择自己的仙剑四游戏目录即可；安卓：安装 APK 后导入游戏数据，方法见[如何在终端设备上运行游戏](#如何在终端设备上运行游戏)。[发布记录](https://github.com/lovepush/Pal4.Unity/releases)
 
 想自己编译的话，方法见[如何编译](#如何编译)。
 
 | 游戏版本 | Windows x64 | Android |
 | --- | :---: | :---: |
-| 仙剑奇侠传四 | [v0.9.1 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v0.9.1/Pal4.Unity-v0.9.1-Windows-x64-IL2CPP.zip) | 有代码和编译入口，当前版本没有编译和真机测试 |
+| 仙剑奇侠传四 | [v1.0 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.0-alpha/Pal4.Unity-v1.0-alpha-Windows-x64.zip) | [v1.0 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.0-alpha/Pal4.Unity-v1.0-alpha-Android-arm64.apk)（64 位，安卓 8.0 以上） |
 
 ## 如何运行项目
 使用 [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) 指定的 Unity 版本（6000.7.0f1）打开项目。项目使用 Unity 6.7 / URP 17.7。
@@ -50,7 +50,7 @@
   - 第一次打开 Unity 项目之后，先点菜单 `PAL4 → Prepare project`，再双击选择 `Assets/Main` 作为当前场景，然后点播放键即可。
   - 没有找到游戏数据时会自动进入导入画面。点“导入数据”→“选择目录”，选择仙剑四的游戏目录（里面有 `gamedata` 的那一层；选上一层或 `gamedata` 本身也认）。
   - 程序直接读取那里的文件，不复制、不改动，所以以后不要移动或删除那个目录。选错目录（例如仙剑三）或缺文件时会说明缺什么，不会改动现在的设置。
-  - 以后要换目录，用标题画面下方或游戏设置里的“导入数据”，重新启动以后生效。
+  - 以后要换目录，用“更多设置 → 数据与存档”里的“导入数据”，重新启动以后生效。
 
 ### 如何编译
 在 Unity 里打开过一次项目之后，也可以用命令行编译：
@@ -85,7 +85,7 @@ IL2CPP 版还需要 Unity 的 “Windows Build Support (IL2CPP)” 模块和 Vis
     2. 存档目录（[Application.persistentDataPath](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Application-persistentDataPath.html)）里的 `data_path.txt`（一行，写路径；导入时自动写），然后是存档目录里的 `PAL4/gamedata`
     3. exe 同目录里的 `data_path.txt`，然后是 exe 同目录里的 `PAL4/gamedata`
   - Windows 上都没有找到时自动进入导入画面，选择原版游戏的目录即可。
-  - 安卓不能直接选择游戏目录，需要导入数据包（`PAL4.pal4data`，或把游戏文件夹打成的 ZIP），解开时逐个文件核对；也可以把数据放到 `Android/data/com.pal4unity.game/files/PAL4/gamedata/`。安卓的数据包选择器只写了代码，没有编译成 APK，也没有在手机上试过。
+  - 安卓不能直接选择游戏目录，需要导入数据包（`PAL4.pal4data`，或把游戏文件夹打成的 ZIP），解开时逐个文件核对；也可以把数据放到 `Android/data/com.pal4unity.game/files/PAL4/gamedata/`。安卓版在 vivo V2425A 上试过（数据是用后一种方法放的）；用系统文件选择器导入数据包还没有在手机上验证。卸载程序会连游戏数据和存档一起删掉，更新时请直接覆盖安装。
 
 ## 按键以及操作
   - 鼠标键盘：WASD 或方向键走动，也可以按住鼠标左键往前走；R 切换走、跑、快跑，按住 Shift 慢走；空格、回车或 E 确认，左键直接点人或物也能交谈、拾取；按一下鼠标中键自动往前走；按住鼠标右键或 Z、X 转镜头，滚轮缩放（剧情中是调整背景音乐大小）；Tab 换领队，C 使用领队的场景技能，V 放路标，M 收放小地图，Esc 菜单，F1–F7 直接打开菜单各页。
@@ -94,7 +94,7 @@ IL2CPP 版还需要 Unity 的 “Windows Build Support (IL2CPP)” 模块和 Vis
   - 战斗：点怪物就打那一只，点空白处直接普通攻击当前选中的怪物；出现合击提示图时按确认或点击就会合击；R（手柄 Y）重复这个人上次放的仙术或特技。
   - 跳跃：有黄色箭头时按住确认键蓄力，松开起跳，方向键调方向。
   - 剧情：对话框右上方的“自动”和“N 倍”可以自动播放和加速（1 / 1.5 / 2 / 3 / 5 / 10 倍）；按住画面任意位置或确认键 3 秒跳过。
-  - 触屏：左下角摇杆走路，拖动画面转镜头，右下角按钮确认（跳跃时按住）和换人，点右上角头像开菜单，点头像下面的小按钮切换走跑。
+  - 触屏：左半屏按住推动走路，右半屏拖动转镜头，两指开合缩放；直接点人或物交谈、拾取；右下角圆形按钮是换人、技能、路标，能跳的地方会多出“跳跃”（按住蓄力）；点右上角头像开菜单，点头像下面的小按钮切换走跑。
   - 以上是默认键位，键盘和鼠标的 25 项按键可以在“游戏设置 → 按键”里逐项修改。
 
 ## 项目进度以及路线图
