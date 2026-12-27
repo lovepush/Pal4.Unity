@@ -15,11 +15,11 @@ namespace Pal4.Game
 {
     public sealed partial class AutoTest
     {
-        /// -mends M02/1 [-progress n] [-stage M02A] [-parts sky,theft,purse,revive,click,end] or [-parts stunts -garb 1 [-stunts 5501,5502]] or [-parts music,wheel,walk,notes]
+        /// -mends M02/1 [-progress n] [-stage M02A] [-parts sky,theft,purse,revive,click,end] or [-parts stunts -garb 1 [-stunts 5501,5502]] or [-parts music,wheel,walk,notes,aim]
         IEnumerator MendsTest()
         {
             yield return Ready(Arg("-mends"), int.Parse(Arg("-progress") ?? "10602")); string[] parts = (Arg("-parts") ?? "sky,theft,purse,revive,click,end").Split(','); bool Has(string p) => parts.Contains(p);
-            if (Arg("-garb") == "1") for (int i = 0; i < 4; i++) _g.Garb(i, true); yield return Wait(5); yield return Shot("place"); if (Has("music")) yield return MusicMend(); if (Has("wheel")) yield return WheelMend(); if (Has("walk")) yield return WalkMend(); if (Has("notes")) { foreach (SceneObjectView v in _g.Scene.Objects.Where(x => x.Data.Type == 7 && Main.Usable(x)).Take(2).ToArray()) { Vector3 stand = v.Position; for (int a = 0; a < 12; a++) { Vector3 c = v.Position + Quaternion.Euler(0, a * 30, 0) * Vector3.forward * 30; if (_g.Scene.Ground(c) is float g && Mathf.Abs(g - v.Position.y) < 60) { stand = c; stand.y = g; break; } } _g.PlaceLeader(stand); yield return Wait(20); Expect(_g.Ui.PromptFramed && _g.Ui.PromptText.Contains("拾取"), $"beside {v.Data.Name}, range {v.Range}: {_g.Ui.PromptText}"); yield return Shot("prompt"); } _g.Ui.Toast("已存档"); yield return Wait(5); yield return Shot("saved"); _g.Ui.Notice("背景音乐：65%"); yield return Wait(3); yield return Shot("notice"); } if (parts.All(p => p == "music" || p == "wheel" || p == "walk" || p == "notes")) { Finish(); yield break; }
+            if (Arg("-garb") == "1") for (int i = 0; i < 4; i++) _g.Garb(i, true); yield return Wait(5); yield return Shot("place"); if (Has("music")) yield return MusicMend(); if (Has("wheel")) yield return WheelMend(); if (Has("walk")) yield return WalkMend(); if (Has("aim")) yield return AimMend(); if (Has("notes")) { foreach (SceneObjectView v in _g.Scene.Objects.Where(x => x.Data.Type == 7 && Main.Usable(x)).Take(2).ToArray()) { Vector3 stand = v.Position; for (int a = 0; a < 12; a++) { Vector3 c = v.Position + Quaternion.Euler(0, a * 30, 0) * Vector3.forward * 30; if (_g.Scene.Ground(c) is float g && Mathf.Abs(g - v.Position.y) < 60) { stand = c; stand.y = g; break; } } _g.PlaceLeader(stand); yield return Wait(20); Expect(_g.Ui.PromptFramed && _g.Ui.PromptText.Contains("拾取"), $"beside {v.Data.Name}, range {v.Range}: {_g.Ui.PromptText}"); yield return Shot("prompt"); } _g.Ui.Toast("已存档"); yield return Wait(5); yield return Shot("saved"); _g.Ui.Notice("背景音乐：65%"); yield return Wait(3); yield return Shot("notice"); } if (parts.All(p => p == "music" || p == "wheel" || p == "walk" || p == "notes" || p == "aim")) { Finish(); yield break; }
             var s = new BattleSetup { Stage = Arg("-stage") ?? "M02A", First = 1 }; foreach (string m in (Arg("-monsters") ?? "2505,2505,2505").Split(',')) s.Monsters.Add(int.Parse(m)); BattleResult? result = null; _g.State.Money = 1000; foreach (int id in new[] { 3029, 3030 }) _g.State.Give(id, 5); _g.Fight(s, r => result = r); while (_g.Battle != null && !_g.Battle.Ready) yield return null; BattleView b = _g.Battle; if (b == null) { Debug.LogError("no fight"); Finish(); yield break; }
             IEnumerator Turn(float most = 40) { float end = Time.time + most; while (_g.Battle == b && b.Waiting != "command" && Time.time < end) { if (b.Waiting == "joint") _g.AutoCancel = true; yield return null; } yield return null; }
             yield return Turn(); if (Has("sky")) yield return Shot("stage"); foreach (Fighter f in b.Rules.All) { f.Gauge = 0; }
@@ -66,6 +66,20 @@ namespace Pal4.Game
             }
             Finish();
         }
+        /// What an effect throws points along its way: the swords of 上清破云剑 and 千方残光剑 and the ice of 风雪冰天 fall with the point down, the crystals of 燃冰焚炎 rise with the point up.
+        IEnumerator AimMend()
+        {
+            Vector3 at = _g.Player.transform.position; foreach ((string name, bool falls, float most) in new[] { ("H_TM02_3", true, 15f), ("H_TM04_3", true, 60f), ("H_XS005", true, 35f), ("H_B20_X01.1", true, 35f), ("H_B21_X01.1", false, 35f) })
+            {
+                EffectView v = EffectView.Create(name, null, at, Quaternion.identity, 1, 1); var angles = new Dictionary<Transform, float>(); bool shot = false; for (float end = Time.time + 6; v != null && !v.Finished && Time.time < end;)
+                {
+                    foreach (EffectView e in v.GetComponentsInChildren<EffectView>()) foreach (Transform t in e.Aimed) if (t != null && t.GetComponentsInChildren<Renderer>().Any(r => r.enabled)) angles[t] = Vector3.Angle(t.forward, Vector3.up);
+                    if (!shot && angles.Count > 0) { shot = true; yield return Shot("aim_" + name); } yield return null;
+                }
+                List<float> off = angles.Values.Select(a => falls ? 180 - a : a).ToList(); Expect(off.Count > 0 && off.Average() < most, $"{name}: {off.Count} things, {(off.Count > 0 ? off.Average() : 0):0} degrees from {(falls ? "straight down" : "straight up")} (at most {most:0}): {string.Join(" ", off.Select(a => a.ToString("0")))}"); if (v != null) Destroy(v.gameObject); yield return Wait(3);
+            }
+        }
+
         IEnumerator MusicMend()
         {
             Jukebox j = _g.Tune; IEnumerator Till(string want, float most) { float end = Time.realtimeSinceStartup + most; while (Time.realtimeSinceStartup < end && !(_g.Sound.Music.Equals(want, StringComparison.OrdinalIgnoreCase) && _g.Sound.Playing)) yield return null; } string home = _g.AreaMusic.Replace(".mp3", ""); Note($"tune of {_g.Scene.name}: {home}, plays {_g.Sound.Music} {_g.Sound.Playing}"); Expect(home.Length > 0, "the place has a tune"); yield return Till(home, 8); Expect(_g.Sound.Music == home && _g.Sound.Playing, "it plays");

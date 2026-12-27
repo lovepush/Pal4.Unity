@@ -42,6 +42,8 @@ namespace Pal4.Game
             /// Turning adds up in degrees per axis; what a revolution has added stays apart from it.
             public Vector3 Degrees; Vector3 _d; Quaternion _spun = Quaternion.identity; public void Turn(Vector3 degrees) { Degrees = degrees; T.localRotation = _spun * Space.Euler(new Vec3(degrees.x, degrees.y, degrees.z)); }
             protected void Hold(Quaternion q) { _spun = q; Degrees = Vector3.zero; T.localRotation = q; }
+            /// Whether a movement may turn the thing to where it goes; what always looks at the camera, and the cameras, have a direction of their own.
+            public virtual bool Aims => true; public void Aim(Quaternion q) => Hold(q);
             public void Revolve(Quaternion q, Vector3 center) { T.localPosition = center + q * (T.localPosition - center); _spun = q * _spun; T.localRotation = q * T.localRotation; }
             protected void Pose(Vector3 position, Vector3 degrees, Vector3 scale, Color c) { T.localPosition = _p = Mirror(position); _d = Degrees = degrees; T.localRotation = _r = Space.Euler(new Vec3(degrees.x, degrees.y, degrees.z)); T.localScale = _s = scale; Tint = Start0 = c; }
             public virtual void Reset() { T.localPosition = _p; T.localRotation = _r; Degrees = _d; _spun = Quaternion.identity; T.localScale = _s; Tint = Start0; Fade = 1; FadeSpeed = 0; Show(false); }
@@ -65,7 +67,7 @@ namespace Pal4.Game
 
         sealed class Card : Item
         {
-            readonly Material _m; readonly bool _face, _axis; readonly float _roll; Color _last = new Color(-1, -1, -1, -1);
+            readonly Material _m; readonly bool _face, _axis; readonly float _roll; Color _last = new Color(-1, -1, -1, -1); public override bool Aims => !_face;
             public Card(XmlNode n, Transform t)
             {
                 T = t; string tex; Mesh mesh; bool add = On(n, "Auto_AlphaBlend", 1), center = On(n, "Center", 1); int queue = On(n, "Render_Last") ? 3140 : n.Name == "CylinderObject" ? 3095 : 3085;
@@ -137,7 +139,7 @@ namespace Pal4.Game
         Vector3 Moved(string name) { for (EffectView v = this; v != null; v = v._above) if (v._live.TryGetValue(name, out Func<Vector3> at)) return transform.InverseTransformPoint(at()) - (_was.TryGetValue(name, out Vector3 w) ? w : Vector3.zero); return Vector3.zero; }
         sealed class Eye : Item
         {
-            readonly EffectView _v; readonly bool _add, _locked; public bool Lock; public readonly Vector3 Look; readonly string _target; Vector3 _eye; Quaternion _turn = Quaternion.identity;
+            public override bool Aims => false; readonly EffectView _v; readonly bool _add, _locked; public bool Lock; public readonly Vector3 Look; readonly string _target; Vector3 _eye; Quaternion _turn = Quaternion.identity;
             public Eye(XmlNode n, Transform t, EffectView v)
             {
                 T = t; _v = v; _add = On(n, "Camera_Inherit_Current"); _locked = Lock = !_add && On(n, "Camera_Lock_LookAt"); Look = V3(n, "Camera_LookAt"); _target = F(n, "Camera_Target_Mode") == 1 ? n.Text("Attr_Camera_Target_Name") : "";
@@ -329,7 +331,7 @@ namespace Pal4.Game
         // ---- the task list
         sealed class Job
         {
-            public XmlNode N; public EffectView Owner; public Item Target; public int Mode; public float Wait, Length, Ran, Finished = -1; public bool Running, Stuck; public bool Endless => Length < 0 || _back; Vector3 _rate, _rate1, _to, _from; bool _result, _grow, _back; Color _c0, _c1; Ghosts _ghosts; List<Vector3> _way; float[] _far; float _leg, _rest, _speed, _pull, _wobblePrev; int _side;
+            public XmlNode N; public EffectView Owner; public Item Target; public int Mode; public float Wait, Length, Ran, Finished = -1; public bool Running, Stuck; public bool Endless => Length < 0 || _back; Vector3 _rate, _rate1, _to, _from; bool _result, _grow, _back, _aims; Vector3 _aim; public bool Aims => _aims; Color _c0, _c1; Ghosts _ghosts; List<Vector3> _way; float[] _far; float _leg, _rest, _speed, _pull, _wobblePrev; int _side;
             public void Reset() { Running = Stuck = false; Ran = 0; Finished = -1; _wobblePrev = 0; Free(); } public void Free() { _ghosts?.Free(); _ghosts = null; }
             public void Begin()
             {
@@ -338,7 +340,7 @@ namespace Pal4.Game
                 {
                     case "ShowobjTask": i.Show(true); break; case "HideobjTask": i.Show(false); break; case "PlayEffectTask": i.Play(On(N, "Task_PlayEffect_Loop") ? 0 : 1); break; case "StopEffectTask": i.Stop(); break; case "PauseEffectTask": if (i is Nested p) p.Paused = true; break; case "PlaySound3DTask": i.Play(1); break; case "DecressTask": { bool inc = On(N, "Task_Decress_Incress"); i.Decrease(inc || On(N, "Task_Decress_Decress") ? F(N, "Task_Decress_Time", 1) : 0, inc); break; }
                     case "StartCameraTask": if (i is Eye) i.Play(1); break; case "StopCameraTask": if (i is Eye) i.Stop(); break; case "SlowMotionTask": Slow(F(N, "Task_SlowMotion_ScaleTime"), Owner); break;
-                    case "ScaleTask": Rate("Task_Scale", i.T.localScale); break; case "PositionTask": Rate("Task_Position", Mirror(i.T.localPosition)); break; case "RotateTask": (i as Eye)?.Release(); Rate("Task_Rotate", i.Degrees); break;
+                    case "ScaleTask": Rate("Task_Scale", i.T.localScale); break; case "PositionTask": Rate("Task_Position", Mirror(i.T.localPosition)); _aims = i.Aims && On(N, "Task_Position_Face_Target"); if (_aims) { _aim = V3(N, "Task_Position_Rot_Fixed") + Any(V3(N, "Task_Position_Rot_Bias")); Aim(i); } break; case "RotateTask": (i as Eye)?.Release(); Rate("Task_Rotate", i.Degrees); break;
                     case "RevoluteTask": _rate = V3(N, "Task_Revolute_Angle"); Growth(); _to = i is Eye c && c.Lock && On(N, "Task_Revolute_Camera_Target") ? c.Look : V3(N, "Task_Revolute_OriginPos"); _from = V3(N, "Task_Revolute_Center_Vel"); break;
                     case "RumpShahdowTask": if (i is Card || i is Model || i is Flipbook) _ghosts = new Ghosts(i, F(N, "Task_RumpShadow_Life", 0.5f), F(N, "Task_RumpShadow_Fps", 24), (int)F(N, "Task_RumpShadow_MaxCount", 5)); break;
                     case "TrackTask": _way = Track(N); if (_way.Count < 2) { _way = null; break; } _far = new float[_way.Count]; for (int k = 1; k < _way.Count; k++) _far[k] = _far[k - 1] + Vector3.Distance(_way[k - 1], _way[k]); { float all = _far[_far.Length - 1], least = F(N, "Task_Track_Min_Time"); _speed = all / Mathf.Max(0.01f, F(N, "Task_Track_Time", 5)); _pull = least <= 0 ? 0 : On(N, "Task_Track_Result") ? (all / least - _speed) / (all / ((all / least + _speed) / 2)) : 2 * (all - _speed * least) / (least * least); } i.T.localPosition = _way[0]; break;
@@ -361,6 +363,12 @@ namespace Pal4.Game
             }
             Vector3 Change(float t0, float dt) { float k = Mathf.Clamp01((t0 + dt / 2) / _leg); return (_grow ? Vector3.LerpUnclamped(_rate, _rate1, k) : _rate) * dt; }
             void Put(Item i, Vector3 v) { if (N.Name == "ScaleTask") i.T.localScale = v; else if (N.Name == "RotateTask") i.Turn(v); else i.T.localPosition = Mirror(v); }
+            /// Points the front (+Z) of a moving thing at the place it goes to and then turns it by the fixed angles, about its own axes one after the other: swords fall with the point first. This replaces the turn it had. A movement that is only a speed aims a hundred seconds ahead.
+            void Aim(Item i)
+            {
+                Vector3 d = Mirror((_result ? _to : Change(Ran, 0.001f) * 1e5f) - Now(i)); if (d.sqrMagnitude < 1e-6f) return;
+                i.Aim(Quaternion.LookRotation(d) * Quaternion.AngleAxis(_aim.x, Vector3.right) * Quaternion.AngleAxis(-_aim.y, Vector3.up) * Quaternion.AngleAxis(-_aim.z, Vector3.forward));
+            }
             Vector3 Now(Item i) => N.Name == "ScaleTask" ? i.T.localScale : N.Name == "RotateTask" ? i.Degrees : Mirror(i.T.localPosition);
             public void Step(float dt)
             {
@@ -368,7 +376,7 @@ namespace Pal4.Game
                 {
                     case "ScaleTask": case "PositionTask": case "RotateTask":
                         if (_back) { end = false; if (_rest > 0) { _rest -= dt; Ran = 0; break; } Vector3 d = Change(_side == 0 ? t0 : Mathf.Max(0, _leg - Ran), dt); Put(i, Now(i) + (_side == 0 ? d : -d)); if (Ran >= _leg) { if (_side == 1) Put(i, _from); _rest = F(N, _side == 0 ? "Time_Interval" : "Time_Interval2"); _side = 1 - _side; Ran = 0; } break; }
-                        Put(i, end && _result ? _to : Now(i) + Change(t0, part)); if (end && N.Name == "RotateTask" && i is Eye e && On(N, "Task_Rotate_LockedLookAt")) e.Lock = true; break;
+                        Put(i, end && _result ? _to : Now(i) + Change(t0, part)); if (_aims && !_result && N.Name == "PositionTask") Aim(i); if (end && N.Name == "RotateTask" && i is Eye e && On(N, "Task_Rotate_LockedLookAt")) e.Lock = true; break;
                     case "RevoluteTask": { Vector3 a = Change(t0, part), o = Mirror(_to); i.Revolve(Space.Euler(new Vec3(a.x, a.y, a.z)), o); Vector3 p = i.T.localPosition; for (int k = 0; k < 3; k++) p[k] = Mathf.MoveTowards(p[k], o[k], Mathf.Abs(_from[k]) * part); i.T.localPosition = p; break; }
                     case "WobbleTask": { float fps = F(N, "Task_Wobble_Fps"), cur = end ? 0 : Mathf.Sin(Ran * (fps <= 0 ? 10 : fps)) * F(N, "Task_Wobble_Range"); i.T.localPosition += Vector3.up * (cur - _wobblePrev); _wobblePrev = cur; break; }
                     case "RumpShahdowTask": _ghosts?.Step(dt); if (end) Free(); break;
@@ -381,7 +389,7 @@ namespace Pal4.Game
                 if (end) Running = false;
             }
         }
-        readonly List<Item> _items = new List<Item>(); readonly List<Job> _jobs = new List<Job>(); float _time; int _loops, _played; bool _child, _clip; public bool Finished { get; private set; } /* only tasks without an end are left */ public bool Idle { get; private set; } /* nobody holds this effect any more: it goes as soon as it is idle */ public bool Released; float _born = -1; public float Age => _born < 0 ? 0 : Time.time - _born; public bool Ends => _loops > 0;
+        readonly List<Item> _items = new List<Item>(); readonly List<Job> _jobs = new List<Job>(); float _time; int _loops, _played; bool _child, _clip; public bool Finished { get; private set; } /* only tasks without an end are left */ public bool Idle { get; private set; } /* nobody holds this effect any more: it goes as soon as it is idle */ public bool Released; float _born = -1; public float Age => _born < 0 ? 0 : Time.time - _born; public bool Ends => _loops > 0; /* what has been turned along its way (for the tests) */ public IEnumerable<Transform> Aimed { get { foreach (Job j in _jobs) if (j.Aims && j.Target != null) yield return j.Target.T; } }
         /// Called with the text of every message task; "ATK" is the moment of the blow.
         /* what an effect inside another one says stays there */ public Action<string> Message; EffectView _above; void Say(string what) => Message?.Invoke(what);
         /// How often an effect strikes by its own task list.
