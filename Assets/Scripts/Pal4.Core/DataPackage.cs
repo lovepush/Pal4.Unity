@@ -29,7 +29,8 @@ namespace Pal4.Core
         public long Total { get; private set; } long _done; public long Done => Interlocked.Read(ref _done); public volatile string Name = ""; public volatile bool Cancel;
 
         public DataPackage(Func<Stream> open) { _open = open; using (Stream s = open()) { Directory(s); Choose(s); } }
-        public static DataPackage File(string path) => new DataPackage(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16));
+        /// A path, or OpenFile.Prefix and the number of a file that is open already.
+        public static DataPackage File(string path) => path.StartsWith(OpenFile.Prefix, StringComparison.Ordinal) && int.TryParse(path.Substring(OpenFile.Prefix.Length), out int fd) ? new DataPackage(() => new BufferedStream(new OpenFile(fd), 1 << 16)) : new DataPackage(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16));
 
         // ---- the directory at the end of the file
         static byte[] Take(Stream s, long at, int n) { s.Position = at; var b = new byte[n]; Fill(s, b, n); return b; }
@@ -121,6 +122,22 @@ namespace Pal4.Core
             var l = new List<string>(); void Look(string d) { try { foreach (string f in System.IO.Directory.GetFiles(d, "*.pal4data")) if (!l.Contains(f)) l.Add(f); } catch (Exception e) when (!(e is OutOfMemoryException)) { } }
             for (var d = new DirectoryInfo(folder); d != null && up >= 0; d = d.Parent, up--) { Look(d.FullName); if (d.Parent == null) break; try { foreach (DirectoryInfo c in d.GetDirectories()) Look(c.FullName); } catch (Exception e) when (!(e is OutOfMemoryException)) { } } return l;
         }
+    }
+
+    /// Reads a file that the system chooser of Android has opened for the game, through that very descriptor. Opening /proc/self/fd/N instead opens the file anew under the rights of the game itself,
+    /// which has none in the shared storage: "access denied" from Android 11 on. Every reader keeps a place of its own, so several threads can share one descriptor; it stays open when a reader is closed.
+    public sealed class OpenFile : Stream
+    {
+        public const string Prefix = "/proc/self/fd/"; const int Interrupted = 4, End = 2;
+        [DllImport("libc", EntryPoint = "pread64", SetLastError = true)] static extern IntPtr Read(int fd, ref byte to, UIntPtr n, long at); [DllImport("libc", EntryPoint = "lseek64", SetLastError = true)] static extern long Seek(int fd, long at, int from);
+        readonly int _fd; readonly long _length; long _at;
+        public OpenFile(int fd) { _fd = fd; _length = Seek(fd, 0, End); if (_length < 0) throw new PackageException("这个位置的文件不能直接读取（例如网盘）。请先把数据包保存到本机的“下载”文件夹，再选择它。"); }
+        public override int Read(byte[] b, int o, int n)
+        {
+            if (n <= 0) return 0; for (; ; ) { long k = Read(_fd, ref b[o], (UIntPtr)(uint)n, _at).ToInt64(); if (k >= 0) { _at += k; return (int)k; } int e = Marshal.GetLastWin32Error(); if (e != Interrupted) throw new IOException($"选中的文件读不出来（错误 {e}）"); }
+        }
+        public override long Seek(long o, SeekOrigin w) => Position = w == SeekOrigin.Begin ? o : w == SeekOrigin.Current ? _at + o : _length + o; public override long Position { get => _at; set => _at = value >= 0 ? value : throw new IOException("before the beginning"); }
+        public override bool CanRead => true; public override bool CanSeek => true; public override bool CanWrite => false; public override long Length => _length; public override void Flush() { } public override void SetLength(long v) => throw new NotSupportedException(); public override void Write(byte[] b, int o, int n) => throw new NotSupportedException();
     }
 
     /// Starts another program on Windows. The class Process does not work in a program that was turned into C++.

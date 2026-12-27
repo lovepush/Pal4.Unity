@@ -2,7 +2,7 @@
 
 [返回 README](../README.md)
 
-- `Tools/ResourceTests`：不用 Unity，逐个解析数据里的全部资源和脚本；`ResourceTests <gamedata> package <临时文件夹> [数据包]` 测试导入；`ResourceTests none packs <临时文件夹> [高清界面 ZIP] [程序自带插件的文件夹]` 测试插件的清单、导入、更新、依赖和先后（不用游戏数据）；`ResourceTests <gamedata> patrol` 运行 NPC 巡逻单元测试与全游戏 121 个巡逻 NPC 120 秒仿真
+- `Tools/ResourceTests`：不用 Unity，逐个解析数据里的全部资源和脚本；`ResourceTests <gamedata> package <临时文件夹> [数据包]` 测试导入（在 Linux 上用普通用户运行时，还会测试安卓那种“文件已打开、但自己无权再打开”的情况）；`ResourceTests none packs <临时文件夹> [高清界面 ZIP] [程序自带插件的文件夹]` 测试插件的清单、导入、更新、依赖和先后（不用游戏数据）；`ResourceTests <gamedata> patrol` 运行 NPC 巡逻单元测试与全游戏 121 个巡逻 NPC 120 秒仿真
 - 无人值守试玩（截图和 result.txt 写到指定文件夹，不碰正式存档）：
   `-executeMethod Pal4Build.Play -data <gamedata> -autotest <文件夹>`，再加下面之一：
   不加 = 走开场剧情；`-scene Q01/Q01,Q02/Q02` = 场景巡览；`-systems Q02/Q02 -progress 20100` = 逐个交谈、逐个触发、存读档（加 `-shop shop031` 再试买卖）；
