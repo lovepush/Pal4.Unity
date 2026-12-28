@@ -323,26 +323,26 @@ namespace Pal4.Game
             foreach (string h in new[] { "hook_LHWeapon", "hook_RHWeapon" }) { Transform t = Hook(h) ?? transform; for (int i = t.childCount - 1; i >= 0; i--) if (t.GetChild(i).name == kind) Destroy(t.GetChild(i).gameObject); } Transform hand = Hook(left ? "hook_LHWeapon" : "hook_RHWeapon") ?? transform, tip = hand;
             if (thing != null) try
             {
-                GameData.Split(thing.Directory, out string cpk, out string dir); byte[] b = GameData.Read(cpk, dir + thing.Model + ".dff"); if (b == null) Debug.LogWarning("nothing to carry: " + thing.Model); else { GameObject o = Grasp(left, RenderWare.ReadClump(b), kind, hand, cpk, dir, Render.Kind.Object, thing.Variant, false, thing.Scale); tip = o.transform.Find("tip") ?? o.transform; }
+                GameData.Split(thing.Directory, out string cpk, out string dir); byte[] b = GameData.Read(cpk, dir + thing.Model + ".dff"); if (b == null) Debug.LogWarning("nothing to carry: " + thing.Model); else { GameObject o = Grasp(left, RenderWare.ReadClump(b), kind, hand, cpk, dir, thing.Model, Render.Kind.Object, thing.Variant, false, thing.Scale); tip = o.transform.Find("tip") ?? o.transform; }
             }
             catch (Exception e) when (!(e is OutOfMemoryException)) { Debug.LogWarning($"carrying {thing.Name}: {e.Message}"); }
             if (!string.IsNullOrEmpty(effect)) { EffectView e = EffectView.Create(effect, tip, tip.position, tip.rotation, 1); if (e != null) e.name = tip == hand ? kind : "glow"; }
         }
         /// A thing in a hand: its own "hook_hand" point meets the hand, turned as in the original engine. Its "hook_effect" point becomes the child "tip".
-        static GameObject Grasp(bool left, RwClump c, string name, Transform hand, string cpk, string dir, Render.Kind kind, string texture, bool mirrored, float scale)
+        static GameObject Grasp(bool left, RwClump c, string name, Transform hand, string cpk, string dir, string model, Render.Kind kind, string texture, bool mirrored, float scale)
         {
             Matrix4x4 grip = Matrix4x4.identity; int end = -1; foreach (RwAtomic x in c.Atomics) { string h = c.Geometries[x.Geometry].Hook; if (h.Equals("hook_hand", StringComparison.OrdinalIgnoreCase)) grip = Space.M(c.Frames[x.Frame].Local).inverse; else if (h.Equals("hook_effect", StringComparison.OrdinalIgnoreCase)) end = x.Frame; }
-            c.Frames[0].Local = Mat.Identity; GameObject o = Batch.Create(Batch.Clump(c), name, hand, cpk, dir, kind, SceneLook.Default, string.IsNullOrEmpty(texture) ? null : Textures.Get(cpk, dir, texture)); Quaternion turn = Quaternion.AngleAxis(mirrored && left ? -90 : 90, Vector3.right); if (!left) turn = Quaternion.AngleAxis(180, Vector3.forward) * turn;
+            c.Frames[0].Local = Mat.Identity; List<Batch.Piece> pieces = Batch.Prepare(Batch.Clump(c, false, kind == Render.Kind.Object), cpk, dir, kind, SceneLook.Default, string.IsNullOrEmpty(texture) ? null : Textures.Get(cpk, dir, texture)); Gloss.On(pieces, cpk, dir, model, texture); GameObject o = Batch.Instantiate(pieces, name, hand); Quaternion turn = Quaternion.AngleAxis(mirrored && left ? -90 : 90, Vector3.right); if (!left) turn = Quaternion.AngleAxis(180, Vector3.forward) * turn;
             Matrix4x4 m = Matrix4x4.TRS(Vector3.zero, turn, Vector3.one * scale) * grip; o.transform.localPosition = m.GetColumn(3); o.transform.localRotation = Quaternion.LookRotation(m.GetColumn(2), m.GetColumn(1)); o.transform.localScale = Vector3.one * scale;
             if (end >= 0) { Matrix4x4 t = Space.M(c.WorldFrames()[end]); var tip = new GameObject("tip").transform; tip.SetParent(o.transform, false); tip.localPosition = t.GetColumn(3); tip.localRotation = Quaternion.LookRotation(t.GetColumn(2), t.GetColumn(1)); } return o;
         }
-        /// Puts a weapon into a hand.
-        public bool Hold(bool left, string weapon, string texture, bool mirrored)
+        /// Puts a weapon into a hand. "Glows" are the trail of the blade and the spell in it, if there are any.
+        public bool Hold(bool left, string weapon, string texture, bool mirrored, params string[] glows)
         {
             Transform hand = Hook(left ? "hook_LHWeapon" : "hook_RHWeapon"); if (hand == null || string.IsNullOrEmpty(weapon)) return false; Transform old = hand.Find("weapon"); if (old != null) { old.name = "old"; Destroy(old.gameObject); }
             try
             {
-                const string cpk = "palweapon.cpk"; string dir = weapon + "\\"; byte[] b = GameData.Read(cpk, $"{dir}{weapon}.dff"); if (b == null) { Debug.LogWarning("weapon missing: " + weapon); return false; } _renderers.RemoveAll(r => r == null); _renderers.AddRange(Grasp(left, RenderWare.ReadClump(b), "weapon", hand, cpk, dir, Render.Kind.Actor, texture, mirrored, 1).GetComponentsInChildren<Renderer>()); if (_alpha < 0.99f) ApplyAlphaToRenderers(); return true;
+                const string cpk = "palweapon.cpk"; string dir = weapon + "\\"; byte[] b = GameData.Read(cpk, $"{dir}{weapon}.dff"); if (b == null) { Debug.LogWarning("weapon missing: " + weapon); return false; } _renderers.RemoveAll(r => r == null); RwClump c = RenderWare.ReadClump(b); GameObject o = Grasp(left, c, "weapon", hand, cpk, dir, weapon, Render.Kind.Actor, texture, mirrored, 1); _renderers.AddRange(o.GetComponentsInChildren<Renderer>()); EffectView.Glow.On(o, c, glows); if (_alpha < 0.99f) ApplyAlphaToRenderers(); return true;
             }
             catch (Exception e) when (!(e is OutOfMemoryException)) { Debug.LogWarning($"weapon {weapon}: {e.Message}"); return false; }
         }
@@ -392,6 +392,8 @@ namespace Pal4.Game
         public void FinishMove() { if (_target.HasValue) { transform.position = _target.Value; _target = null; Play(Idle); } }
         public void CancelMove() => _target = null;
 
+        /// Told when a foot comes down, true for the left one.
+        public Action<bool> Foot; void Feet(float from, float to) { foreach (ActionEvent e in _clip.Events) if (e.Time > from && e.Time <= to && (e.Name == "fl" || e.Name == "fr")) Foot(e.Name == "fl"); }
         void Update()
         {
             float dt = Time.deltaTime;
@@ -404,7 +406,7 @@ namespace Pal4.Game
             if (_clip == null) return; float len = Mathf.Max(0.01f, _clip.Animation.Duration);
             if (!Held)
             {
-                _time += dt * (_step != null && !Playing ? _stepPace : Tempo);
+                float was = _time; _time += dt * (_step != null && !Playing ? _stepPace : Tempo); if (Foot != null) Feet(was, Mathf.Min(_time, len));
                 float holdAt = _loops == -1 && !_released && _clip.Hold >= 0 ? Mathf.Min(_clip.Hold, len) : -1;
                 if (holdAt >= 0 && _time >= holdAt) { _time = holdAt; Held = true; _posedHeld = false; }
                 else if (_time >= len && _stay && !_ending) { _time = len - 0.0001f; _done = 1; Held = true; _posedHeld = false; }
@@ -412,7 +414,7 @@ namespace Pal4.Game
                 {
                     _done++;
                     if (_loops > 0 && _done >= _loops || Playing && _ending && _done >= _endAt || _loops == -1 && _released) Stop();
-                    else { _time %= len; if (_keyHint != null) Array.Clear(_keyHint, 0, _keyHint.Length); }
+                    else { _time %= len; if (Foot != null) Feet(-1, _time); if (_keyHint != null) Array.Clear(_keyHint, 0, _keyHint.Length); }
                 }
             }
             if (_culled && !_dirtyPose && !Moving && !Turning && !Playing) return;

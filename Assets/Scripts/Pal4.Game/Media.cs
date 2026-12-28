@@ -20,7 +20,18 @@ namespace Pal4.Game
         AudioSource _music, _past, _voice; /* the tune before fades out while the next one begins */ float _pastFade, _pastSpeed; bool _comes, _once, _held, _broken; readonly List<AudioSource> _fx = new List<AudioSource>(); readonly Dictionary<string, AudioClip> _clips = new Dictionary<string, AudioClip>(); public string Music { get; private set; } = ""; float _fade = 1, _fadeSpeed; int _voiceId; public bool VoicePlaying => _voice.isPlaying; public string LastError = "";
         void Awake() { _music = gameObject.AddComponent<AudioSource>(); _music.loop = true; _past = gameObject.AddComponent<AudioSource>(); _voice = gameObject.AddComponent<AudioSource>(); foreach (AudioSource a in new[] { _music, _past, _voice }) { a.playOnAwake = false; a.spatialBlend = 0; } }
         float _lastSfxVol = -1;
-        void Update() { if (_fadeSpeed != 0) { _fade = Mathf.Clamp01(_fade + _fadeSpeed * Time.unscaledDeltaTime); if (_fade <= 0 && _fadeSpeed < 0) { _music.Stop(); _fadeSpeed = 0; } } float sfx = Options.Sound; if (sfx != _lastSfxVol) { _lastSfxVol = sfx; _voice.volume = sfx; foreach (AudioSource a in _fx) a.volume = sfx; } float loud = Options.Music * (Options.Duck && _voice.isPlaying ? 0.6f : 1); _music.volume = loud * _fade; if (_past.clip != null) { _pastFade -= _pastSpeed * Time.unscaledDeltaTime; _past.volume = loud * Mathf.Max(0, _pastFade); if (_pastFade <= 0) Clear(_past); } }
+        void Update() { Guard(); if (_fadeSpeed != 0) { _fade = Mathf.Clamp01(_fade + _fadeSpeed * Time.unscaledDeltaTime); if (_fade <= 0 && _fadeSpeed < 0) { _music.Stop(); _fadeSpeed = 0; } } float sfx = Options.Sound; if (sfx != _lastSfxVol) { _lastSfxVol = sfx; _voice.volume = sfx; foreach (AudioSource a in _fx) a.volume = sfx; } float loud = Options.Music * (Options.Duck && _voice.isPlaying ? 0.6f : 1); _music.volume = loud * _fade; if (_past.clip != null) { _pastFade -= _pastSpeed * Time.unscaledDeltaTime; _past.volume = loud * Mathf.Max(0, _pastFade); if (_pastFade <= 0) Clear(_past); } }
+        // ---- other headphones, a call, another program that takes the sound: the system throws away everything that plays
+        int _lost; bool _sang, _talks; float _songAt, _talkAt, _from; string _line; readonly Dictionary<AudioSource, string> _loops = new Dictionary<AudioSource, string>(); /* for the tests */ public int Mended { get; private set; } public float MusicAt => _music.clip == null ? 0 : _music.time;
+        void OnEnable() => AudioSettings.OnAudioConfigurationChanged += Lost; void OnDisable() => AudioSettings.OnAudioConfigurationChanged -= Lost; void Lost(bool device) => _lost = 4; void OnApplicationPause(bool on) { if (!on && _lost == 0) _lost = 4; }
+        /// Remembers in every frame what plays, and brings it back a few frames after it was lost.
+        void Guard()
+        {
+            if (_lost == 0) { if (_sang = _music.isPlaying) _songAt = _music.time; if (_talks = _voice.isPlaying) _talkAt = _voice.time; return; } if (--_lost > 0) return; Mended++; Debug.Log($"[sound] output changed: music {_sang}/{_music.isPlaying} voice {_talks}/{_voice.isPlaying}");
+            if (_sang && !_music.isPlaying && !_held && !_comes && Music.Length > 0) { string name = Music; bool loop = _music.loop; string f = null; try { f = MusicFile(name); } catch (Exception e) { LastError = e.Message; } if (f != null) StartCoroutine(Load(f, AudioType.MPEG, false, (c, e) => { if (c == null) { LastError = e; return; } if (_comes || _music.isPlaying || !name.Equals(Music, StringComparison.OrdinalIgnoreCase)) { Destroy(c); return; } Clear(_music); _music.clip = c; _music.loop = loop; _music.time = Mathf.Clamp(_songAt, 0, Mathf.Max(0, c.length - 0.1f)); _music.Play(); })); }
+            if (_talks && !_voice.isPlaying && _line != null && _voice.clip != null && _talkAt < _voice.clip.length - 0.3f) { float at = _talkAt; Voice(_line); _from = at; }
+            if (_fx.Exists(a => a.isPlaying)) return; foreach (AudioClip c in _clips.Values) if (c != null) Destroy(c); _clips.Clear(); var again = new List<string>(_loops.Values); _loops.Clear(); foreach (AudioSource a in _fx) a.clip = null; foreach (string n in again) Effect(n, 0);
+        }
         static void Clear(AudioSource a) { a.Stop(); if (a.clip != null) Destroy(a.clip); a.clip = null; }
         static IEnumerator Load(string file, AudioType type, bool stream, Action<AudioClip, string> done)
         {
@@ -44,7 +55,7 @@ namespace Pal4.Game
         public bool Endless => _music.loop; public bool Playing => _music.isPlaying; /// A tune that plays once has come to its end.
         /* for tests: near the end of the tune */ public void Hasten(float left) { if (_music.clip != null) _music.time = Mathf.Max(0, _music.clip.length - left); } public bool Over => Music.Length > 0 && !_comes && !_held && (_broken || !_music.loop && !_music.isPlaying); /* the tune that plays may go to its end, but not begin again */ public void Last() { _once = true; if (!_comes) _music.loop = false; }
         public void StopMusic(float fade) { Music = ""; _comes = _held = false; _fadeSpeed = -1 / Mathf.Max(0.1f, fade); }
-        public void PauseMusic(bool on) { _held = on; if (on) _music.Pause(); else _music.UnPause(); }
+        public void PauseMusic(bool on) { _held = on; if (on) _music.Pause(); else { _music.UnPause(); if (!_music.isPlaying && _music.clip != null && Music.Length > 0) _music.Play(); } }
         /// Nothing new is heard while a scene is skipped.
         public bool Hush; bool _voiceComes; /* the line has a voice that has not ended yet */ public bool VoiceBusy => _voiceComes || _voice.isPlaying; public bool Spoke { get; private set; } public float VoiceLength => _voice.clip == null ? 0 : _voice.clip.length;
         IEnumerator Quicker(AudioClip c, float speed, int id)
@@ -52,8 +63,8 @@ namespace Pal4.Game
             var x = new float[c.samples * c.channels]; int ch = c.channels, rate = c.frequency; if (!c.GetData(x, 0)) { Say(c, id); yield break; } var t = System.Threading.Tasks.Task.Run(() => Stretch.Faster(x, ch, rate, speed)); while (!t.IsCompleted) yield return null; if (t.IsFaulted || t.Result.Length < ch) { Say(c, id); yield break; }
             AudioClip f = AudioClip.Create(c.name, t.Result.Length / ch, ch, rate, false); f.SetData(t.Result, 0); Destroy(c); Say(f, id);
         }
-        void Say(AudioClip c, int id) { if (id != _voiceId) { Destroy(c); return; } _voiceComes = false; Spoke = true; _voice.clip = c; _voice.Play(); }
-        public void Voice(string id) { StopVoice(); Spoke = false; if (Hush) return; if (string.IsNullOrEmpty(id)) return; string f = GameData.Loose($"PALSound/{id}.mp3"); if (f == null) return; int n = ++_voiceId; _voiceComes = true; StartCoroutine(Load(f, AudioType.MPEG, false, (c, e) => { if (c == null) { LastError = e; if (n == _voiceId) _voiceComes = false; return; } if (n != _voiceId) { Destroy(c); return; } if (Options.StorySpeed > 1) StartCoroutine(Quicker(c, Options.StorySpeed, n)); else Say(c, n); })); }
+        void Say(AudioClip c, int id) { if (id != _voiceId) { Destroy(c); return; } _voiceComes = false; Spoke = true; _voice.clip = c; if (_from > 0 && _from < c.length) _voice.time = _from; _from = 0; _voice.Play(); }
+        public void Voice(string id) { StopVoice(); _line = id; _from = 0; Spoke = false; if (Hush) return; if (string.IsNullOrEmpty(id)) return; string f = GameData.Loose($"PALSound/{id}.mp3"); if (f == null) return; int n = ++_voiceId; _voiceComes = true; StartCoroutine(Load(f, AudioType.MPEG, false, (c, e) => { if (c == null) { LastError = e; if (n == _voiceId) _voiceComes = false; return; } if (n != _voiceId) { Destroy(c); return; } if (Options.StorySpeed > 1) StartCoroutine(Quicker(c, Options.StorySpeed, n)); else Say(c, n); })); }
         public void StopVoice() { _voiceId++; _voiceComes = false; if (_voice.clip != null) { _voice.Stop(); Destroy(_voice.clip); _voice.clip = null; } }
         /// The small sounds of the windows, from the weakest to the strongest: another row, a button, a question, a message, something that cannot be pressed.
         static readonly string[] Softs = { "wa02", "wa01", "wa03", "wa04", "wa05" }; string _soft; int _heard = -1; /* for the tests */ public readonly List<string> Told = new List<string>();
@@ -63,9 +74,15 @@ namespace Pal4.Game
         public void Effect(string name, int loops)
         {
             _heard = Time.frameCount; Told.Add(name); if (Told.Count > 60) Told.RemoveRange(0, 30); if (Hush) return; string f = GameData.Loose($"PALSound/{name}.wav") ?? GameData.Loose($"PALSound/{name}.mp3") ?? GameData.Loose($"PALSound/{name}"); if (f == null) { Debug.LogWarning("sound missing: " + name); return; } AudioSource s = _fx.Find(a => !a.isPlaying); if (s == null) { s = gameObject.AddComponent<AudioSource>(); s.playOnAwake = false; s.volume = Options.Sound; _fx.Add(s); } bool loop = loops <= 0;
-            void Go(AudioClip c) { s.clip = c; s.loop = loop; s.Play(); } if (_clips.TryGetValue(f, out AudioClip k)) { Go(k); return; } StartCoroutine(Load(f, f.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ? AudioType.MPEG : AudioType.WAV, false, (c, e) => { if (c == null) { LastError = e; Debug.LogWarning($"sound {name}: {e}"); return; } _clips[f] = c; Go(c); }));
+            _loops.Remove(s); if (loop) _loops[s] = name; void Go(AudioClip c) { s.clip = c; s.loop = loop; s.Play(); } if (_clips.TryGetValue(f, out AudioClip k)) { Go(k); return; } StartCoroutine(Load(f, f.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ? AudioType.MPEG : AudioType.WAV, false, (c, e) => { if (c == null) { LastError = e; Debug.LogWarning($"sound {name}: {e}"); return; } _clips[f] = c; Go(c); }));
         }
-        public void StopEffects() { foreach (AudioSource a in _fx) a.Stop(); }
+        /* the steps are no news: they neither hush the small sounds of the windows nor count as told */ AudioSource _feet; public int Steps { get; private set; } public string Trod { get; private set; } = "";
+        public void Step(string name, float loud)
+        {
+            if (Hush || loud <= 0) return; string f = GameData.Loose($"PALSound/{name}.wav"); if (f == null) return; Steps++; Trod = name; if (_feet == null) { _feet = gameObject.AddComponent<AudioSource>(); _feet.playOnAwake = false; } void Go(AudioClip c) => _feet.PlayOneShot(c, loud * Options.Sound);
+            if (_clips.TryGetValue(f, out AudioClip k) && k != null) { Go(k); return; } StartCoroutine(Load(f, AudioType.WAV, false, (c, e) => { if (c == null) { LastError = e; return; } _clips[f] = c; Go(c); }));
+        }
+        public void StopEffects() { _loops.Clear(); foreach (AudioSource a in _fx) a.Stop(); }
     }
 
     /// Decides which music plays, by the rules of the original. Every scene has a tune (or none). A script may put one in front of it: 0 until it is stopped, even in other scenes; 1 once; 2 as long as the scene lasts. When that one ends or is taken away, the tune of the scene comes back.
@@ -98,12 +115,14 @@ namespace Pal4.Game
                 try { while (!_stop) { if (_frames.Count >= 12) { Thread.Sleep(3); continue; } if (!p.DecodeNextFrame()) break; if (!_free.TryDequeue(out byte[] f)) f = new byte[size]; p.Video.CopyRgba32(f); _frames.Enqueue(f); for (int n; (n = p.ReadAudioSamples(pcm)) > 0;) { var c = new float[n]; Array.Copy(pcm, c, n); _audio.Enqueue(c); _buffered += n; } } }
                 catch (Exception e) { Error = e.Message; } _end = true;
             }) { IsBackground = true, Name = "bink" }; _thread.Start();
-            if (_source == null) { _source = gameObject.AddComponent<AudioSource>(); _source.playOnAwake = false; _source.loop = true; } if (p.HasAudio) { _source.clip = AudioClip.Create("movie", AudioSettings.outputSampleRate, 2, AudioSettings.outputSampleRate, true, Fill); _source.Play(); } return true;
+            if (_source == null) { _source = gameObject.AddComponent<AudioSource>(); _source.playOnAwake = false; _source.loop = true; } if (p.HasAudio) { _rate = AudioSettings.outputSampleRate; Listen(); } return true;
         }
+        int _rate, _lost; void Listen() { _source.clip = AudioClip.Create("movie", _rate, 2, _rate, true, Fill); _source.Play(); if (_paused) _source.Pause(); }
+        void OnEnable() => AudioSettings.OnAudioConfigurationChanged += Lost; void OnDisable() => AudioSettings.OnAudioConfigurationChanged -= Lost; void Lost(bool device) => _lost = 4;
         void Fill(float[] d) { for (int i = 0; i < d.Length;) { if (_part == null && !_audio.TryDequeue(out _part)) { Array.Clear(d, i, d.Length - i); return; } int n = Math.Min(d.Length - i, _part.Length - _at); Array.Copy(_part, _at, d, i, n); i += n; _at += n; if (_at >= _part.Length) { _part = null; _at = 0; } } }
         void Update()
         {
-            if (Finished || _paused) return; if (_shown == 0 && _frames.Count < 4 && !_end) return; _clock += Time.unscaledDeltaTime; bool got = false; byte[] f = null; while (_shown * _frame <= _clock && _frames.TryDequeue(out byte[] n)) { if (f != null) _free.Enqueue(f); f = n; _shown++; got = true; }
+            if (_lost > 0 && --_lost == 0 && !Finished && _source != null && _source.clip != null && (_paused || !_source.isPlaying)) Listen(); if (Finished || _paused) return; if (_shown == 0 && _frames.Count < 4 && !_end) return; _clock += Mathf.Min(0.25f, Time.unscaledDeltaTime); /* no leap after a call */ bool got = false; byte[] f = null; while (_shown * _frame <= _clock && _frames.TryDequeue(out byte[] n)) { if (f != null) _free.Enqueue(f); f = n; _shown++; got = true; }
             if (got) { Texture.LoadRawTextureData(f); Texture.Apply(false); _free.Enqueue(f); } else if (_end && _frames.IsEmpty) Close();
         }
         public void Close() { _stop = true; _paused = false; if (_thread != null) { _thread.Join(2000); _thread = null; } if (_source != null) { _source.Stop(); _source.clip = null; } _player?.Dispose(); _player = null; while (_frames.TryDequeue(out _)) { } while (_free.TryDequeue(out _)) { } while (_audio.TryDequeue(out _)) { } _part = null; _at = 0; if (Texture != null) { Destroy(Texture); Texture = null; } Finished = true; }

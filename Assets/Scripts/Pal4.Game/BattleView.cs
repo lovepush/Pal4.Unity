@@ -131,7 +131,7 @@ namespace Pal4.Game
         /// The quick fight: everybody acts alone behind a small window with a moving picture, the field stays in view. After very many turns both sides let go.
         IEnumerator Hurry(Action<BattleResult> done)
         {
-            Muster(); foreach (Fighter f in Foes().ToList()) Rules.Join(f); Rules.Start(_setup.First); Daze(); _ui = _g.Ui.Layer("battle", out RectTransform stage); LayoutView v = LayoutView.Open(_g.Ui, stage, "quickCombat"); _g.Sound.Effect("WA14", 1); Ready = true; Debug.Log("[battle] quick: " + string.Join(",", _setup.Monsters)); if (_setup.Groups > 1) Hint(Words(256, "混战怪物%d队").Replace("%d", _setup.Groups.ToString()), 120, 4);
+            Muster(); /* nobody is there to answer an offer */ Rules.AsksForJoint = false; foreach (Fighter f in Foes().ToList()) Rules.Join(f); Rules.Start(_setup.First); Daze(); _ui = _g.Ui.Layer("battle", out RectTransform stage); LayoutView v = LayoutView.Open(_g.Ui, stage, "quickCombat"); _g.Sound.Effect("WA14", 1); Ready = true; Debug.Log("[battle] quick: " + string.Join(",", _setup.Monsters)); if (_setup.Groups > 1) Hint(Words(256, "混战怪物%d队").Replace("%d", _setup.Groups.ToString()), 120, 4);
             float shown = 0, step = 0; int turns = 0; while (!Rules.Over || shown < 1.6f)
             {
                 shown += Time.deltaTime; v?.Image("tianhe1", Atlas.Get("gy0", (int)(shown * 6) % 2 == 0 ? "tianheb" : "tianhea")); for (step += Mathf.Min(0.2f, Time.deltaTime); step > 0.05f && !Rules.Over; step -= 0.05f)
@@ -164,9 +164,9 @@ namespace Pal4.Game
                 else if (a.Hold(p != 3, "WTA", "WTA1", false)) held++;
                 Debug.Log($"[battle] {a.name} holds {held} default weapon(s)"); return;
             }
-            string model = w.S("EA_MODEL"), skin = w.S("EA_TEXTURE"); string Or(string s) => s.Length > 0 ? s : model;
-            if (p == 1) { if (a.Hold(true, Or(w.S("EA_LHAND")), skin, true)) held++; if (a.Hold(false, Or(w.S("EA_RHAND")), skin, true)) held++; }
-            else if (a.Hold(p != 3, model, skin, false)) held++;
+            string model = w.S("EA_MODEL"), skin = w.S("EA_TEXTURE"); /* what a spell looks like on a sword, on a pair of blades and on an instrument */ string[] glows = { w.S("EA_EF1"), _party.Forge.Enchantment(_party.Worn(p, 0))?.S(p == 1 ? "PRA_EF3" : p == 2 ? "PRA_EF4" : "PRA_EF2") ?? "" }; string Or(string s) => s.Length > 0 ? s : model;
+            if (p == 1) { if (a.Hold(true, Or(w.S("EA_LHAND")), skin, true, glows)) held++; if (a.Hold(false, Or(w.S("EA_RHAND")), skin, true, glows)) held++; }
+            else if (a.Hold(p != 3, model, skin, false, glows)) held++;
             Debug.Log($"[battle] {a.name} holds {held} weapon(s): {w.S("EA_NAME")}");
         }
         /// Standalone stunt models (e.g. Tianhe archery 101T01..102T06) carry Wangshu (<120300) or Tianhe sword (>=120300) in the left hand, matching original combat_player_equipment.
@@ -521,7 +521,7 @@ namespace Pal4.Game
         }
         /// Effects of states: one when it takes hold, one that stays until it wears off.
         readonly Dictionary<(Body, int), EffectView> _states = new Dictionary<(Body, int), EffectView>();
-        void Settle(Body b, Row s) { if (s == null || b == null) return; Fx(s.S("EF1"), b, s.S("BIND1")); if (s.S("EF").Length == 0) return; Calm(b, s); EffectView v = Fx(s.S("EF"), b, s.S("BIND"), 1, null, 0); if (v != null) { if (v.transform.parent == _stage.transform) v.transform.SetParent(b.Actor.transform, true); _states[(b, s.I("ID"))] = v; } }
+        void Settle(Body b, Row s, bool again = false) { if (s == null || b == null) return; if (!again) Fx(s.S("EF1"), b, s.S("BIND1")); if (s.S("EF").Length == 0) return; Calm(b, s); EffectView v = Fx(s.S("EF"), b, s.S("BIND"), 1, null, 0); if (v != null) { if (v.transform.parent == _stage.transform) v.transform.SetParent(b.Actor.transform, true); _states[(b, s.I("ID"))] = v; } }
         /// Ends the lasting effect of one state, or of all.
         void Calm(Body b, Row s) { foreach (var k in _states.Keys.Where(k => k.Item1 == b && (s == null || k.Item2 == s.I("ID"))).ToList()) { if (_states[k] != null) Destroy(_states[k].gameObject); _states.Remove(k); } }
         /// 1 when hurt, 2 when falling, 3 when striking.
@@ -578,7 +578,7 @@ namespace Pal4.Game
         IEnumerator Exchange(int i, Fighter giver)
         {
             Fighter old = _mine[i], fresh = Waiting4(); if (fresh == null) { Hint("没有人能换上来"); yield break; } Body was = _bodies[old]; int p = fresh.Id - 1001; Rules.Replace(old, fresh, giver); _reserve.Remove(p); _reserve[old.Id - 1001] = old; _mine[i] = fresh; if (was.Icon != null) Destroy(was.Icon.gameObject); Calm(was, null); was.Actor.Visible = false; yield return new WaitForSeconds(0.2f); Destroy(was.Actor.gameObject); _bodies.Remove(old);
-            Add(fresh, _g.ModelOf(p), new Vector3(-was.Home.x, 0, was.Home.z), was.Yaw); _g.Sound.Effect("wa01", 1); Fx("EFF7", _bodies[fresh]); Portrait(i); Sync(); Icons(); Hint(fresh.Name + "上场"); Debug.Log($"[battle] {fresh.Name} takes the place of {old.Name}"); yield return new WaitForSeconds(0.5f);
+            Add(fresh, _g.ModelOf(p), new Vector3(-was.Home.x, 0, was.Home.z), was.Yaw); _g.Sound.Effect("wa01", 1); Fx("EFF7", _bodies[fresh]); foreach (Fighter.Effect e in fresh.Effects.ToList()) Settle(_bodies[fresh], e.Skill, true); Portrait(i); Sync(); Icons(); Hint(fresh.Name + "上场"); Debug.Log($"[battle] {fresh.Name} takes the place of {old.Name}"); yield return new WaitForSeconds(0.5f);
         }
         public bool Order(string button) { if (Waiting != "command") return false; foreach (var o in Orders) if (o.button == button && _console.Buttons.TryGetValue(button, out Button b) && b.interactable) { _order = o.command; return true; } return false; }
         /// For the tests: shows one stunt or spell with its real length and nothing it would do.
@@ -594,7 +594,7 @@ namespace Pal4.Game
         }
         public int ShownHp(Fighter f) => _bodies[f].Hp; public Actor BodyOf(Fighter f) => _bodies[f].Actor; /* the enemy that was meant last */ public Fighter Meant => _foe;
         /* the board with the result is open */ public bool Ends => Waiting == "ending" || Waiting == "prize";
-        public void ToggleAuto() { Auto = !Auto; PaintAuto(_auto.GetComponent<BeadLook>().State); }
+        public void ToggleAuto() { Auto = !Auto; /* the board with the result has no such button */ if (_auto != null) PaintAuto(_auto.GetComponent<BeadLook>().State); }
         /// The switch looks like the buttons of the orders: blue with bright letters, golden with dark ones while the fight goes by itself.
         UnityEngine.UI.Image _auto; readonly Outline[] _autoEdge = new Outline[2]; void PaintAuto(int state)
         {
@@ -822,7 +822,7 @@ namespace Pal4.Game
             {
                 if (!_g.State.Team[p]) { _end.On("PanelRole" + p, false); continue; } } int at = 0; foreach (int p in _party.Members())
             {
-                Fighter f = _mine.FirstOrDefault(x => x.Id == 1001 + p); int own = f != null && f.Dead || _party.Level(p) >= CombatGrowth.MaxLevel ? 0 : f == null ? (int)(exp * _party.Tables.Formula(30)) : exp, up = _party.Gain(p, own); if (up > 0) rose.Add(Words(202, "%s升到%d级").Replace("%s", _party.Tables.Find("Role", 1001 + p).S("RA_NAME")).Replace("%d", _party.Level(p).ToString())); if (up > 0 && f != null && f.Active && !Quick) Fx("EFF17", _bodies[f]); if (up > 0 && f != null && f.Active && !Quick) Act(_bodies[f].Actor, -1, "Z16", "Z14"); string n = at++.ToString(); _end.On("PanelRole" + n, true); _end.Image("ImgRole" + n, Atlas.Get("gy0", Heads[p])); Sprite called = Atlas.Get("zi0", Titles[p]); _end.Image("ImgName" + n, called); if (called == null) { Text name = _g.Ui.Label(_end.At("PanelRole" + n), 24, 11, 80, 18, 13, TextAnchor.MiddleLeft); name.text = _party.Tables.Find("Role", 1001 + p).S("RA_NAME"); name.color = new Color(1, 0.97f, 0.85f); }
+                Fighter f = _mine.FirstOrDefault(x => x.Id == 1001 + p); int own = _party.Level(p) >= CombatGrowth.MaxLevel ? 0 : Rules.Share(exp, f, Quick), up = _party.Gain(p, own); if (up > 0) rose.Add(Words(202, "%s升到%d级").Replace("%s", _party.Tables.Find("Role", 1001 + p).S("RA_NAME")).Replace("%d", _party.Level(p).ToString())); if (up > 0 && f != null && f.Active && !Quick) Fx("EFF17", _bodies[f]); if (up > 0 && f != null && f.Active && !Quick) Act(_bodies[f].Actor, -1, "Z16", "Z14"); string n = at++.ToString(); _end.On("PanelRole" + n, true); _end.Image("ImgRole" + n, Atlas.Get("gy0", Heads[p])); Sprite called = Atlas.Get("zi0", Titles[p]); _end.Image("ImgName" + n, called); if (called == null) { Text name = _g.Ui.Label(_end.At("PanelRole" + n), 24, 11, 80, 18, 13, TextAnchor.MiddleLeft); name.text = _party.Tables.Find("Role", 1001 + p).S("RA_NAME"); name.color = new Color(1, 0.97f, 0.85f); }
                 foreach (string k in new[] { "StaticHp", "StaticRage", "StaticMp" }) { Text figures = _end.Label(k + n); if (figures == null) continue; figures.fontSize = 12; var at0 = (RectTransform)figures.transform; at0.anchoredPosition = new Vector2(at0.anchoredPosition.x, 3); } _end.Write("StaticName" + n, _party.Level(p).ToString(), up > 0 ? new Color(0.8f, 0.1f, 0.05f) : (Color?)null); _end.Write("StaticHp" + n, $"{_party.Hp(p)}/{_party.MaxHp(p)}"); _end.Write("StaticRage" + n, $"{_party.Rage(p)}/{BattleSkills.MaxRage}"); _end.Write("StaticMp" + n, $"{_party.Mp(p)}/{_party.MaxMp(p)}"); _end.Write("StaticExp" + n, own.ToString()); _end.Write("StaticNeedExp" + n, _party.ToNext(p).ToString()); _end.Bar("ImgHp" + n, (float)_party.Hp(p) / _party.MaxHp(p)); _end.Bar("ImgRage" + n, _party.Rage(p) / (float)BattleSkills.MaxRage); _end.Bar("ImgMp" + n, _party.MaxMp(p) == 0 ? 0 : (float)_party.Mp(p) / _party.MaxMp(p));
             }
             for (; at < 4; at++) _end.On("PanelRole" + at, false); Waiting = "ending"; int told = 0; bool Say() { if (told < rose.Count && _tip == null) Hint(rose[told++], 40, 3); return true; }

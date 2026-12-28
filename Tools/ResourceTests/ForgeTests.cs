@@ -34,6 +34,16 @@ static class ForgeTests
             }
             Need(once, $"recipe {id} can never be used");
         }
+        // Pieces that are worn or were strengthened before are material as well.
+        foreach (Row p in t.All("Prescription")) if (p.I("TYPE") == 0) foreach (var gear in Forge.Materials(p).Where(m => t.Find("Equip", m.Key) != null))
+        {
+            for (int mode = 0; mode < 3; mode++)
+            {
+                var s = new Store { Money = 200 }; var f = new Forge(t, s, () => 0) { Members = () => new[] { 0 } }; int told = 0; f.Changed = who => told++; bool fits = mode != 2; f.Fits = (who, r) => fits; s.Set("recipe/" + p.I("ID"), 1); foreach (var m in Forge.Materials(p)) s.Add(m.Key, m.Value - (m.Key == gear.Key ? 1 : 0));
+                string worn = null; foreach (string k in new[] { "wear/0/0", "equip/0/0", "worn/0/0" }) { s.Set(k, gear.Key); if (f.WornPieces().Any()) { worn = k; break; } s.Flags.Remove(k); } if (worn == null) { Need(false, "the key of worn pieces"); return 1; }
+                Forge.Spot at = f.WornPieces().First(); Need(f.Have(gear.Key) == gear.Value, $"{p.I("ID")}: counts {f.Have(gear.Key)}"); if (f.Check(p, at, true) != ForgeState.Ready) { Need(false, $"{p.I("ID")} worn: {f.Check(p, at, true)}"); continue; } int made = f.Use(p, at, true, out int piece); Need(made == p.I("PRA_PRODUCT_ID") && told > 0, "product " + p.I("ID")); Need(fits ? s.Get(worn, 0) == made && s.Count(made) == 0 : s.Get(worn, 0) == 0 && s.Count(made) == 1, $"{p.I("ID")}: the product lies wrong, worn {s.Get(worn, 0)}, bag {s.Count(made)}");
+            }
+        }
         int spells = 0; for (int level = 1; level <= 99; level += 7) for (int seed = 0; seed < 20; seed++)
         {
             var s = new Store(); var m = new MagicTree(t, s); var r = new Random(seed); if (level == 1 && seed == 0) for (int e = 0; e < 5; e++) { Need(m.Of(e).Count == 6, $"element {e} has {m.Of(e).Count} spells"); spells += m.Of(e).Count; }

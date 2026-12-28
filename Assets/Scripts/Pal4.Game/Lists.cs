@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using Picture = UnityEngine.UI.Image;
 
@@ -31,7 +32,7 @@ namespace Pal4.Game
         public void Select(int i) { if (i < 0 || i >= Rows.Count || i == Selected) return; Selected = i; Reveal(); Draw(); Change?.Invoke(i); }
         public void Confirm() { if (Current != null) Pick?.Invoke(Selected); }
         public void OnScroll(PointerEventData e) => Shift(e.scrollDelta.y > 0 ? -1 : 1);
-        public void OnDrag(PointerEventData e) { _drag += e.delta.y * Ui.Unit * Root / transform.lossyScale.y; while (Mathf.Abs(_drag) >= RowHeight) { int d = _drag > 0 ? 1 : -1; _drag -= d * RowHeight; Shift(d); } }
+        internal void Hold(PointerEventData e) => _drag = 0; public void OnDrag(PointerEventData e) { ListRow.Moved(); _drag += e.delta.y * Ui.Unit * Root / transform.lossyScale.y; while (Mathf.Abs(_drag) >= RowHeight) { int d = _drag > 0 ? 1 : -1; _drag -= d * RowHeight; Shift(d); } }
         /* a window that is drawn larger moves with the finger all the same */ float Root { get { if (_root == null) _root = GetComponentInParent<Canvas>().rootCanvas.transform; return _root.lossyScale.y; } } Transform _root;
         public void Shift(int d) => To(Top + d);
         public void To(int top) { top = Mathf.Clamp(top, 0, Most); if (top == Top) return; Top = top; Draw(); }
@@ -79,17 +80,26 @@ namespace Pal4.Game
                 if (r.Sign != null) { Vector2 s = Atlas.Size(r.Sign); _ui.Picture(p.transform, r.Sign, Sign, (RowHeight - 4 - s.y) / 2, s.x, s.y); }
             }
         }
+        int _spinning, _spun, _spins, _free; float _spinAt; void Turned(int n, int d) { if (n >= Rows.Count) return; Ui.Heard(); if (Selected != n) Select(n); Rows[n].Spin?.Invoke(d); }
+        /// Held down a number runs: first after 0.4 seconds, then ten times a second. The rows are drawn anew meanwhile, so the pointer is asked itself.
+        void Update() { if (_spinning == 0) return; Pointer q = Pointer.current; if (q == null || !q.press.isPressed) { /* the release itself is told by the interface */ if (++_free > 2) _spinning = 0; return; } if (Time.unscaledTime < _spinAt) return; _spinAt = Time.unscaledTime + 0.1f; _spins++; Turned(_spun, _spinning); } void OnDisable() => _spinning = 0;
         void Number(Transform row, Row r, int n, float x, float w, Color ink)
         {
             float gap = 24, wide = 14, at = x + Mathf.Max(0, (w - gap - 2 * wide) / 2); Cell(row, r.Cells[1], at + wide, 0, gap, RowHeight - 4, TextAnchor.MiddleCenter, ink);
-            for (int s = 0; s < 2; s++) { int d = s == 0 ? -1 : 1; string image = s == 0 ? "arrowleft" : "arrowright"; Picture k = _ui.Picture(row, Atlas.Get("maimai0", image), at + s * (gap + wide), (RowHeight - 4 - 15) / 2, wide, 15); if (k.sprite == null) k.color = new Color(0.5f, 0.3f, 0.1f, 0.8f); k.raycastTarget = true; k.gameObject.AddComponent<PressArea>().Up = e => { if (n >= Rows.Count) return; Ui.Heard(); if (Selected != n) Select(n); Rows[n].Spin?.Invoke(d); }; }
+            for (int s = 0; s < 2; s++) { int d = s == 0 ? -1 : 1; string image = s == 0 ? "arrowleft" : "arrowright"; Picture k = _ui.Picture(row, Atlas.Get("maimai0", image), at + s * (gap + wide), (RowHeight - 4 - 15) / 2, wide, 15); if (k.sprite == null) k.color = new Color(0.5f, 0.3f, 0.1f, 0.8f); /* the picture is small for a finger: the whole height of the row and what is beside it count */ Picture wideArea = _ui.Picture(row, null, at + s * (gap + wide) - (s == 0 ? 14 : 10), 0, wide + 24, RowHeight); wideArea.color = Color.clear; wideArea.raycastTarget = true; var turn = wideArea.gameObject.AddComponent<SpinArea>(); turn.List = this; turn.Down = () => { _spinning = d; _spun = n; _spinAt = Time.unscaledTime + 0.4f; _spins = _free = 0; }; turn.Up = moved => { bool held = _spinning != 0 && _spins > 0; _spinning = 0; if (!held && !moved) Turned(n, d); }; }
         }
     }
-    public sealed class ListRow : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler, IScrollHandler, IDragHandler, IPointerDownHandler, IPointerUpHandler
+    /// The smaller and the larger button of a number. A finger that moves on it moves the list.
+    public sealed class SpinArea : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IInitializePotentialDragHandler, IScrollHandler
+    {
+        public ListView List; public Action Down; public Action<bool> Up; public void OnPointerDown(PointerEventData e) => Down?.Invoke(); public void OnPointerUp(PointerEventData e) => Up?.Invoke(e.dragging); public void OnInitializePotentialDrag(PointerEventData e) { List.Hold(e); e.pointerDrag = List.gameObject; } public void OnScroll(PointerEventData e) => List.OnScroll(e);
+    }
+    public sealed class ListRow : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler, IScrollHandler, IDragHandler, IPointerDownHandler, IPointerUpHandler, IInitializePotentialDragHandler
     {
         /// A finger that stays on a row does what the right button of a mouse does.
         const float Long = 0.55f; float _since = -1; bool _done; public int Index; public void OnPointerDown(PointerEventData e) { _done = false; _since = Fingers.By(e) && List.Long != null ? Time.unscaledTime : -1; } public void OnPointerUp(PointerEventData e) => _since = -1; void Update() { if (_since < 0 || Time.unscaledTime - _since < Long) return; _since = -1; if (Index >= List.Rows.Count) return; _done = true; Ui.Heard(); List.Long(Index); }
+        /* the row is drawn anew while it is dragged; the list stays */ public void OnInitializePotentialDrag(PointerEventData e) { _pressed = this; List.Hold(e); e.pointerDrag = List.gameObject; } static ListRow _pressed; /* a finger that moves means the list */ internal static void Moved() { if (_pressed != null) _pressed._since = -1; }
         public Action<bool, bool> Use; public ListView List; public Action Leave; public void OnPointerEnter(PointerEventData e) => Use(true, Fingers.By(e)); public void OnPointerExit(PointerEventData e) => Leave?.Invoke();
-        public void OnPointerClick(PointerEventData e) { if (!_done && !e.dragging && e.button == PointerEventData.InputButton.Left) Use(false, Fingers.By(e)); } public void OnScroll(PointerEventData e) => List.OnScroll(e); public void OnDrag(PointerEventData e) { _since = -1; List.OnDrag(e); }
+        public void OnPointerClick(PointerEventData e) { if (!_done && !e.dragging && e.button == PointerEventData.InputButton.Left) Use(false, Fingers.By(e)); } public void OnScroll(PointerEventData e) => List.OnScroll(e); public void OnDrag(PointerEventData e) => List.OnDrag(e);
     }
 }

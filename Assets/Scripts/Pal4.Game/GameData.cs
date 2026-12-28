@@ -80,12 +80,14 @@ namespace Pal4.Game
             if (string.IsNullOrEmpty(name)) return null; string k = Key(cpk, dir, name); lock (Cache) if (Cache.TryGetValue(k, out LoadedTexture t)) return t;
             Prepare(cpk, dir, name); LoadedTexture r = null; if (Ready.TryRemove(k, out Pending p)) r = Upload(p, k, mips); else Missing.Add(k); lock (Cache) Cache[k] = r; return r;
         }
+        /// The setting has changed: everything that is loaded follows.
+        public static void Slanted() { lock (Cache) foreach (LoadedTexture t in Cache.Values) if (t?.Texture != null) t.Texture.anisoLevel = Options.Slant; }
         static LoadedTexture Upload(Pending p, string name, bool mips)
         {
-            Texture2D t; int alpha = p.Alpha; if (p.Blocks != null && mips) { Blocks b = p.Blocks; t = new Texture2D(b.Width, b.Height, b.Alpha ? TextureFormat.DXT5 : TextureFormat.DXT1, b.Levels, false) { name = name, wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = Visuals.Thrifty ? 2 : 4 }; t.LoadRawTextureData(b.Data); t.Apply(false, true); return new LoadedTexture { Texture = t, Alpha = alpha }; }
+            Texture2D t; int alpha = p.Alpha; if (p.Blocks != null && mips) { Blocks b = p.Blocks; t = new Texture2D(b.Width, b.Height, b.Alpha ? TextureFormat.DXT5 : TextureFormat.DXT1, b.Levels, false) { name = name, wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = Options.Slant }; t.LoadRawTextureData(b.Data); t.Apply(false, true); return new LoadedTexture { Texture = t, Alpha = alpha }; }
             if (p.Image != null) { t = new Texture2D(p.Image.Width, p.Image.Height, TextureFormat.RGBA32, mips); t.SetPixelData(p.Image.Rgba, 0); }
             else { t = new Texture2D(2, 2, TextureFormat.RGBA32, mips); if (!t.LoadImage(p.Encoded)) { UnityEngine.Object.Destroy(t); return null; } alpha = t.format == TextureFormat.RGB24 ? 0 : Image.AlphaKind(ToBytes(t.GetPixels32(0))); }
-            t.name = name; t.wrapMode = TextureWrapMode.Repeat; t.filterMode = FilterMode.Trilinear; t.anisoLevel = Visuals.Thrifty ? 2 : 4; t.Apply(mips, false);
+            t.name = name; t.wrapMode = TextureWrapMode.Repeat; t.filterMode = FilterMode.Trilinear; t.anisoLevel = Options.Slant; t.Apply(mips, false);
             // Phones have far less memory for uncompressed scene textures than a PC.
             if (Application.isMobilePlatform && mips && t.width % 4 == 0 && t.height % 4 == 0) t.Compress(false); t.Apply(false, true); return new LoadedTexture { Texture = t, Alpha = alpha };
         }

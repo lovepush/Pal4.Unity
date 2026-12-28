@@ -92,7 +92,7 @@ namespace Pal4.Game
             {
                 string clumpName = $"{Scene}_{k}"; RwClump c = Part(clumpName, GameData.Read(cpk, $"{dir}{clumpName}.dff"), b => RenderWare.ReadClump(b), null); if (c == null) continue;
                 Dictionary<string, RwUvAnim> uv = Part(clumpName + ".uva", GameData.Read(cpk, $"{dir}{clumpName}.uva"), RenderWare.ReadUvAnimDict, null);
-                List<Batch> l = Batch.Clump(c); Batch.Collect(l, cpk, dir, tex); r.Layers.Add((k, clumpName, l, uv)); loadedClumps.Add(clumpName);
+                List<Batch> l = Batch.Clump(c, side: k == "clip" ? Shells.Of(World, Scene) : null); Batch.Collect(l, cpk, dir, tex); r.Layers.Add((k, clumpName, l, uv)); loadedClumps.Add(clumpName);
             }
             r.Sequences = ParseSequenceXml(GameData.Read(cpk, $"{dir}sequence.xml"));
             foreach (SeqInfo seq in r.Sequences)
@@ -112,7 +112,7 @@ namespace Pal4.Game
             byte[] S(string n) => GameData.Read("scenedata.cpk", sd + n); byte[] V(string n) => GameData.Read("scenedata.cpk", own + n);
             r.Floor = Part("floor", S(Scene + "_floor.dff"), b => RenderWare.ReadClump(b), null); r.Wall = Part("wall", S(Scene + "_wall.dff"), b => RenderWare.ReadClump(b), null);
             r.Npcs = Part("npc", V("npcInfo.npc"), SceneData.Npcs, r.Npcs); r.Objects = Part("gob", V("GameObjs.gob"), SceneData.Objects, r.Objects); r.Events = Part("evf", V(Variant + ".evf"), SceneData.Events, r.Events); r.Monsters = Part("mst", V("mstInfo.mst"), SceneData.Monsters, r.Monsters); r.Paths = Part("pwy", V("pathway.pwy"), SceneData.Paths, r.Paths);
-            foreach (SceneObject o in r.Objects) { string fx = EffectOf(o); if (fx.Length > 0) EffectView.Collect(fx, tex); string key = ModelKey(o); if (r.Models.ContainsKey(key) || Marker(o)) continue; GameData.Split(o.Directory, out string ocpk, out string odir); RwClump c = Part("object " + key, GameData.Read(ocpk, odir + o.Model + ".dff"), b => RenderWare.ReadClump(b), null); Dictionary<string, RwUvAnim> uv = c == null ? null : Part("object uva " + key, GameData.Read(ocpk, odir + o.Model + ".uva"), RenderWare.ReadUvAnimDict, null); List<Batch> l = c == null ? new List<Batch>() : Batch.Clump(c, true); Batch.Collect(l, ocpk, odir, tex); if (o.Variant.Length > 0) tex.Add((ocpk, odir, o.Variant)); r.Models[key] = (ocpk, odir, l, uv); }
+            foreach (SceneObject o in r.Objects) { string fx = EffectOf(o); if (fx.Length > 0) EffectView.Collect(fx, tex); string key = ModelKey(o); if (r.Models.ContainsKey(key) || Marker(o)) continue; GameData.Split(o.Directory, out string ocpk, out string odir); RwClump c = Part("object " + key, GameData.Read(ocpk, odir + o.Model + ".dff"), b => RenderWare.ReadClump(b), null); Dictionary<string, RwUvAnim> uv = c == null ? null : Part("object uva " + key, GameData.Read(ocpk, odir + o.Model + ".uva"), RenderWare.ReadUvAnimDict, null); List<Batch> l = c == null ? new List<Batch>() : Batch.Clump(c, true, true); Batch.Collect(l, ocpk, odir, tex); if (o.Variant.Length > 0) tex.Add((ocpk, odir, o.Variant)); Gloss.Collect(ocpk, odir, o.Model, o.Variant, tex); r.Models[key] = (ocpk, odir, l, uv); }
             var people = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase); foreach (SceneNpc n in r.Npcs) if (n.Flags[0] != 0) { if (!people.TryGetValue(n.Resource, out HashSet<string> a)) people[n.Resource] = a = new HashSet<string> { "C01" }; if (n.DefaultAction.Length > 0) a.Add(n.DefaultAction); if (NpcBehaviorGroup.Parse(n.Behavior) != null) { a.Add("C02"); a.Add("C03"); a.Add("C13"); a.Add("Z01"); a.Add("Z02"); } }
             Parallel.Invoke(() => Textures.Prepare(tex), () => Parallel.ForEach(people, p => ActorModel.Prepare(p.Key, p.Value))); return r;
         }
@@ -122,6 +122,10 @@ namespace Pal4.Game
         static bool IsSaver(SceneObject o) { if (o.Type != 8) return false; XmlNode n = Find(o.Config, "PAL4_GameObject-effect"); return n != null && n.Float("PAL4_GameObject-effect-saver") > 0; }
         internal static XmlNode Find(XmlNode n, string name) { if (n.Name == name) return n; foreach (XmlNode c in n.Children) { XmlNode r = Find(c, name); if (r != null) return r; } return null; }
         /// Things that give something away. Three of them (a chest of 太平村 among them) are not marked to be kept in the files, unlike the other six hundred, and would be full again at every visit.
+        /// Things that take something from the bag. The game marks them as not to be kept, but whoever has paid must not have to pay again.
+        static bool Pays(SceneObject o) { XmlNode m = o.Type == 5 ? Find(o.Config, "PAL4_GameObject-machine") : null; if (m != null) foreach (XmlNode x in m.Children) if (x.Name == "PAL4_GameObject-machine-condition" && x.Float("PAL4_GameObject-machine-propid", -1) > 0) return true; return false; }
+        /// In a save from before this was kept, the things that it makes appear tell that it has been used.
+        bool Paid(SceneObject o, GameState state) { XmlNode l = Find(o.Config, "PAL4_GameObject-machine-tasks"); int shows = 0; if (l != null) foreach (XmlNode x in l.Children) { if ((int)x.Float("PAL4_GOMTask_type", -1) != 15 || x.Float("PAL4_GOMTask_active_object_ctrl") == 0) continue; if (state.Get(Key("object", x.Text("PAL4_GOMTask_active_object_name")), 0) == 0) return false; shows++; } return shows > 0; }
         static bool Goods(SceneObject o) { if (o.Type == 7) return true; if (o.Type != 5) return false; XmlNode l = Find(o.Config, "PAL4_GameObject-machine-tasks"); if (l != null) foreach (XmlNode x in l.Children) { int k = (int)x.Float("PAL4_GOMTask_type", x.Float("CSTR_GOMTask_type", -1)); if (k >= 7 && k <= 9) return true; } return false; }
         static bool Marker(SceneObject o) => o.Type == 3 || o.Model.Equals("MC", StringComparison.OrdinalIgnoreCase) || o.Model.Equals("ZZA", StringComparison.OrdinalIgnoreCase);
 
@@ -140,6 +144,7 @@ namespace Pal4.Game
             foreach (var l in p.Layers)
             {
                 GameObject lo = Batch.Create(l.batches, l.kind, transform, WorldCpk, Dir, l.kind == "sky" ? Render.Kind.Sky : l.kind == "water" ? Render.Kind.Water : Render.Kind.Layer, Look, null, l.uv);
+                /* curtains and open walls that are one sheet are seen from both sides */ if (l.kind == "clipNA") foreach (Renderer sheet in lo.GetComponentsInChildren<Renderer>(true)) if (sheet.sharedMaterial.HasProperty("_Cull")) sheet.sharedMaterial.SetFloat("_Cull", 0);
                 layerObjects[l.clump] = lo; yield return null;
             }
             if (p.Sequences.Count > 0)
@@ -172,9 +177,9 @@ namespace Pal4.Game
             foreach (SceneObject o in p.Objects)
             {
                 /* What the original keeps of a place that is left: things and monsters that are marked for it. People, areas and everything else are as in the files again, and the script of the place puts them right. The third flag says whether a thing can be used; the second is only for the walls. */
-                bool store = o.Config.Float("PAL4-GameObject-object-store", 1) != 0 || Goods(o); var v = new SceneObjectView { Data = o, Visible = (store ? state.Get(Key("object", o.Name), (int)o.Flags[0]) : (int)o.Flags[0]) != 0, Research = o.Flags[2] != 0, High = o.Config.Float("PAL4_GameObject-object-height-limit", 1) != 0, Range = BitConverter.ToSingle(BitConverter.GetBytes(o.Flags[3]), 0), Saver = IsSaver(o), Made = (int)o.Config.Float("PAL4-GameObject-object-research-num", 1), Store = store }; v.Uses = v.Store ? state.Get(Key("uses", o.Name), v.Made) : v.Made; Objects.Add(v); if (v.Visible) ShowEffect(v); if (Marker(o)) continue; string mk = ModelKey(o); var m = p.Models[mk]; if (m.batches.Count == 0) continue;
+                bool store = o.Config.Float("PAL4-GameObject-object-store", 1) != 0 || Goods(o) || Pays(o); var v = new SceneObjectView { Data = o, Visible = (store ? state.Get(Key("object", o.Name), (int)o.Flags[0]) : (int)o.Flags[0]) != 0, Research = o.Flags[2] != 0, High = o.Config.Float("PAL4_GameObject-object-height-limit", 1) != 0, Range = BitConverter.ToSingle(BitConverter.GetBytes(o.Flags[3]), 0), Saver = IsSaver(o), Made = (int)o.Config.Float("PAL4-GameObject-object-research-num", 1), Store = store }; v.Uses = v.Store ? state.Get(Key("uses", o.Name), v.Made) : v.Made; if (v.Uses > 0 && Pays(o) && Paid(o, state)) v.Uses = 0; Objects.Add(v); if (v.Visible) ShowEffect(v); if (Marker(o)) continue; string mk = ModelKey(o); var m = p.Models[mk]; if (m.batches.Count == 0) continue;
                 Render.Kind kind = o.Type == 6 ? Render.Kind.Glow : Render.Kind.Object; string ck = mk + "|" + o.Variant.ToLowerInvariant() + "|" + (int)kind;
-                if (!builtModels.TryGetValue(ck, out List<Batch.Piece> pieces)) { LoadedTexture other = o.Variant.Length > 0 ? Textures.Get(m.cpk, m.dir, o.Variant) : null; pieces = Batch.Prepare(m.batches, m.cpk, m.dir, kind, Look, other); builtModels[ck] = pieces; }
+                if (!builtModels.TryGetValue(ck, out List<Batch.Piece> pieces)) { LoadedTexture other = o.Variant.Length > 0 ? Textures.Get(m.cpk, m.dir, o.Variant) : null; pieces = Batch.Prepare(m.batches, m.cpk, m.dir, kind, Look, other); if (kind == Render.Kind.Object) Gloss.On(pieces, m.cpk, m.dir, o.Model, o.Variant); builtModels[ck] = pieces; }
                 v.Object = Batch.Instantiate(pieces, o.Name, _objectRoot, m.uv); v.Object.transform.SetPositionAndRotation(Space.V(o.Position), Space.Euler(o.Rotation)); v.Object.transform.localScale = Vector3.one * o.Scale; if (o.Type == 6) Sign(v); if (o.Type == 8) foreach (Renderer x in v.Object.GetComponentsInChildren<Renderer>(true)) x.forceRenderingOff = true; /* an effect has a body only for the pointer to lie on; the game never draws it */ v.Object.SetActive(v.Visible);
             }
             foreach (SceneObjectView v in Objects) if (Machine.Has(v.Data)) v.Machine = new Machine(this, v);
@@ -264,7 +269,7 @@ namespace Pal4.Game
         /// "Scene distance" of the system page, with the two numbers of the original: people, things and effects further away than this are left out, and over the last fifty units they fade. It counts in scenes of the story too, unless the script lets everything be seen (until the next place is entered).
         public static float Sight => Options.Near ? 1200 : 1800; const float Band = 50; public bool Endless; void LateUpdate()
         {
-            if (!Done || Main.Instance == null) return; float most = Sight, inner = most - Band, innerSq = inner * inner, outerSq = most * most; Vector3 eye = Main.Instance.Rig.Camera.transform.position;
+            if (!Done || Main.Instance == null) return; Hold(); float most = Sight, inner = most - Band, innerSq = inner * inner, outerSq = most * most; Vector3 eye = Main.Instance.Rig.Camera.transform.position;
             float Lost(Vector3 at) { if (Endless) return 0; float dSq = (at - eye).sqrMagnitude; if (dSq <= innerSq) return 0; if (dSq >= outerSq) return 1; return (Mathf.Sqrt(dSq) - inner) * (1f / Band); }
             foreach (SceneNpcView v in Npcs) if (v.Actor != null && v.Visible) { Veil(v.Actor.gameObject, ref v.Renderers, ref v.BaseMats, ref v.Away, Lost(v.Actor.transform.position + Vector3.up * v.Actor.Height * 0.5f)); v.Actor.Culled = v.Far; }
             foreach (SceneMonsterView v in Monsters) if (v.Actor != null && v.Visible) { Veil(v.Actor.gameObject, ref v.Renderers, ref v.BaseMats, ref v.Away, Lost(v.Actor.transform.position + Vector3.up * v.Actor.Height * 0.5f)); v.Actor.Culled = v.Far; }
@@ -328,13 +333,17 @@ namespace Pal4.Game
         }
         public SceneMonsterView Monster(string n) { foreach (SceneMonsterView v in Monsters) if (v.Data.Name.Equals(n, StringComparison.OrdinalIgnoreCase)) return v; return null; }
         /// Kept for the next visit only when the monster is marked for it; any other is there again when the scene is entered again.
-        public void SetMonster(string n, bool on) { SceneMonsterView v = Monster(n); if (v == null) return; v.Visible = on; v.Chasing = false; if (v.Store) State.Set(Key("monster", n), on ? 1 : 0); if (on || v.Actor != null) Show(v); }
+        public void SetMonster(string n, bool on) { SceneMonsterView v = Monster(n); if (v == null) return; v.Visible = on; if (v.Chasing) StopChase(v, v.Pause); if (v.Store) State.Set(Key("monster", n), on ? 1 : 0); if (on || v.Actor != null) Show(v); }
+        /// It gives up and stands still; without that it would go on running on the spot.
+        public void StopChase(SceneMonsterView v, float pause) { v.Chasing = false; v.Pause = pause; Halt(v); } static void Halt(SceneMonsterView v) { if (v.Actor == null) return; v.Actor.CancelMove(); v.Actor.Play(v.Actor.Idle); }
+        /* the last picture in which the monsters could move */ int _hunted; /// While a story or a window holds everybody, whoever was running waits as well.
+        void Hold() { if (Time.frameCount - _hunted > 1) foreach (SceneMonsterView v in Monsters) if (v.Chasing && v.Actor != null && v.Actor.Action != v.Actor.Idle) Halt(v); }
         /// Moves the monsters. Returns the one that has reached the player.
         public SceneMonsterView Hunt(Vector3 player, float dt, bool calm = false)
         {
-            SceneMonsterView hit = null; foreach (SceneMonsterView v in Monsters)
+            _hunted = Time.frameCount; SceneMonsterView hit = null; foreach (SceneMonsterView v in Monsters)
             {
-                if (!v.Visible || v.Actor == null) continue; if (v.Dazed > 0) v.Dazed -= dt; if (v.Pause > 0) { v.Pause -= dt; continue; } Vector3 at = v.Actor.transform.position, d = player - at; bool level = Mathf.Abs(d.y) < 80; d.y = 0; float far = d.magnitude; Vector3 home = v.Home - at; home.y = 0; if (level && far < 32) { hit = v; continue; }
+                if (!v.Visible || v.Actor == null) continue; if (v.Dazed > 0) v.Dazed -= dt; if (v.Pause > 0) { v.Pause -= dt; continue; } Vector3 at = v.Actor.transform.position, d = player - at; bool level = Mathf.Abs(d.y) < 80; d.y = 0; float far = d.magnitude; Vector3 home = v.Home - at; home.y = 0; if (level && far < 32) { hit = v; if (v.Chasing && v.Actor.Action != v.Actor.Idle) Halt(v); continue; }
                 if (v.Chasing ? calm || !level || far > v.Lose || home.magnitude > v.Lose * 2.5f : false) { v.Chasing = false; v.Pause = 1; v.Actor.MoveTo(v.Home, false); continue; } if (!v.Chasing && !calm && level && far < v.Sight && far > 0 && !Wall.Blocks(at + Vector3.up * 25, player + Vector3.up * 25)) { v.Chasing = true; v.Actor.CancelMove(); }
                 if (v.Chasing) { Vector3 step = d / Mathf.Max(0.01f, far) * Mathf.Min(far, v.Speed * dt); Vector3 to = Move(at, step, 12); v.Actor.transform.position = to; v.Actor.Face(Mathf.MoveTowardsAngle(v.Actor.Yaw, Space.YawOf(d), 540 * dt)); if (!v.Actor.Play("C03") && !v.Actor.Play("Z02")) v.Actor.Play("C02"); }
                 else if (!v.Actor.Moving && UnityEngine.Random.value < dt * 0.25f) { Vector3 w = v.Home + new Vector3(UnityEngine.Random.Range(-90f, 90f), 0, UnityEngine.Random.Range(-90f, 90f)); if (Ground(w).HasValue && !Wall.Blocks(at + Vector3.up * 25, w + Vector3.up * 25)) v.Actor.MoveTo(w, false); }
@@ -433,11 +442,15 @@ namespace Pal4.Game
             Skin(a, dir, v.Data.Variant); v.Away = 0; v.Renderers = null; v.BaseMats = null; return a;
         }
         /// Puts another picture of its folder on a thing.
-        internal static void Skin(Actor a, string dir, string picture) { LoadedTexture other = string.IsNullOrEmpty(picture) ? null : Textures.Get("palobject.cpk", dir + "\\", picture); if (other != null) foreach (Renderer r in a.GetComponentsInChildren<Renderer>(true)) { Material[] m = r.sharedMaterials; for (int i = 0; i < m.Length; i++) m[i] = new Material(m[i]) { mainTexture = other.Texture }; r.sharedMaterials = m; } }
+        internal static void Skin(Actor a, string dir, string picture) { LoadedTexture other = string.IsNullOrEmpty(picture) ? null : Textures.Get("palobject.cpk", dir + "\\", picture); if (other != null) foreach (Renderer r in a.GetComponentsInChildren<Renderer>(true)) { Material[] m = r.sharedMaterials; for (int i = 0; i < m.Length; i++) m[i] = new Material(m[i]) { mainTexture = other.Texture }; r.sharedMaterials = m; } if (other != null) Gloss.On(a, dir, picture); }
         public void SetResearch(string n, bool on) { SceneObjectView v = Object(n); if (v == null) return; v.Research = on; }
         public void SetEvent(string n, bool on) { SceneEventView v = Event(n); if (v == null) return; v.Active = on; }
         public float? Ground(Vector3 p) => Footing(p, 30, 200, out float y) ? y : (float?)null;
         /// The highest ground between two heights: the floor of the scene, or a float or another moving thing.
+        // ---- what the ground sounds like: its corners are painted, and every colour stands for a kind of ground
+        static readonly Dictionary<uint, string> Grounds = new Dictionary<uint, string> { [0x99ccff] = "WF011", [0x003399] = "WF013", [0x0099ff] = "WF015", [0x969696] = "WF017", [0xcccc33] = "WF019", [0xffffff] = "WF021", [0x99ffff] = "WF023", [0x008080] = "WF037", [0xffcc99] = "WF039", [0xccffcc] = "WF041", [0xcc99ff] = "WF053", [0xff99cc] = "WF021", [0xff6633] = "WF039", [0xff00ff] = "WF021", [0x0000ff] = "WF017" };
+        uint _tone; /// The sound of a step here, or null. A piece whose corners differ sounds like the one before.
+        public string Step(Vector3 p) { uint t = Floor.Tone(p, 30, 200); if (t != 0) _tone = t & 0xffffff; return Grounds.TryGetValue(_tone, out string s) ? s : null; }
         public bool Footing(Vector3 p, float above, float below, out float y) { bool any = Floor.Floor(p, above, below, out y); foreach (SceneObjectView v in Objects) if (v.Machine != null && v.Machine.Floor(p, above, below, out float h) && (!any || h > y)) { any = true; y = h; } return any; }
 
         /// Free movement on the floor mesh. Walls and blocking events push the player back.
@@ -483,16 +496,16 @@ namespace Pal4.Game
         static readonly float[,] Modes = { { 225, 26, 538 }, { 180, 18, 249.6f }, { 240, 18, 249.6f }, { 120, 18, 249.6f }, { 180, 18, 480 }, { 225, 7, 293 } };
         /// A battle shakes the picture and may draw its ground view nearer. Both count for the cameras of effects.
         public Vector3 Shake; public float Closer;
-        public Camera Camera; public float Yaw = 225, Pitch = 30, Distance = 350; public int Mode; public bool Scripted, Collide = true; public Func<Vector3?> Target; public SceneView Scene; Vector3 _eye, _look, _fromEye, _fromLook, _toEye, _toLook; float _t, _duration; public bool Running => _t < _duration; public Vector3 Looked => _look; float _shown = 350; List<SceneCamera> _shots = new List<SceneCamera>(); /* the wheel changes Distance at once and the view follows it, nearer as smoothly as further away */ float _zoom = 350, _zoomSpeed; bool _held; public float Shown => _shown; public float Roll; float _fromRoll, _toRoll;
+        public Camera Camera; public float Yaw = 225, Pitch = 30, Distance = 350; public int Mode; public bool Scripted, Collide = true; public Func<Vector3?> Target; public SceneView Scene; Vector3 _eye, _look, _fromEye, _fromLook, _toEye, _toLook; float _t, _duration; public bool Running => Following != null || Moves; bool Moves => _t < _duration; public Vector3 Looked => _look; float _shown = 350; List<SceneCamera> _shots = new List<SceneCamera>(); /* the wheel changes Distance at once and the view follows it, nearer as smoothly as further away */ float _zoom = 350, _zoomSpeed; bool _held; public float Shown => _shown; public float Roll; float _fromRoll, _toRoll;
         void Awake()
         {
             Camera = gameObject.AddComponent<Camera>(); gameObject.AddComponent<AudioListener>(); Camera.nearClipPlane = 5; Camera.farClipPlane = 44700; Camera.clearFlags = CameraClearFlags.SolidColor; Camera.backgroundColor = Color.black; Camera.fieldOfView = 2 * Mathf.Atan(0.375f) * Mathf.Rad2Deg; Camera.allowHDR = false;
         }
         public static Vector3 Offset(float yaw, float pitch, float distance) { float y = yaw * Mathf.Deg2Rad, p = pitch * Mathf.Deg2Rad; return Space.V(-Mathf.Sin(y) * Mathf.Cos(p) * distance, Mathf.Sin(p) * distance, -Mathf.Cos(y) * Mathf.Cos(p) * distance); }
         /// Holds a fixed view until something else moves the camera.
-        public void Fix(Vector3 eye, Vector3 look) { Scripted = true; _t = _duration = 0; Roll = 0; _eye = eye; _look = look; }
+        public void Fix(Vector3 eye, Vector3 look) { Following = null; Scripted = true; _t = _duration = 0; Roll = 0; _eye = eye; _look = look; }
         public void SetMode(int i) { if (i < 0 || i > 5) return; Mode = i; Yaw = Modes[i, 0]; Pitch = Modes[i, 1]; Distance = Modes[i, 2]; _shown = _zoom = Distance; _zoomSpeed = 0; _held = false; _swing = float.NaN; Collide = i == 0 || i == 5; Follow(); Cut = Time.frameCount; }
-        public void Follow() { if (Scripted) Cut = Time.frameCount; Scripted = false; _t = _duration = 0; Roll = 0; }
+        public void Follow() { if (Scripted) Cut = Time.frameCount; Scripted = false; Following = null; _t = _duration = 0; Roll = 0; }
         /// The picture in which the view jumped last.
         public int Cut { get; private set; } = -1; float _swing = float.NaN;
         /// Looks where the leader looks: at once, or, when the view is in sight already, by turning there.
@@ -516,13 +529,13 @@ namespace Pal4.Game
         }
         public void Prepare(string file) { _shots = new List<SceneCamera>(); if (Scene == null) return; byte[] b = GameData.Read("scenedata.cpk", $"{Scene.World}\\{Scene.Scene}\\{file}.cam"); if (b != null) try { _shots = SceneData.Cameras(b); } catch (Exception e) { Debug.LogWarning($"camera {file}: {e.Message}"); } else Debug.LogWarning($"camera file missing: {file}"); }
         /// Returns true when the shot moves over time.
-        public bool Run(string shot)
+        /* what comes after the shot that runs */ public Func<bool> Following; public bool Run(string shot)
         {
             SceneCamera c = _shots.Find(s => s.Name.Equals(shot, StringComparison.OrdinalIgnoreCase)); if (c == null) { Debug.LogWarning("camera shot missing: " + shot); return false; }
             Vector3 look = Space.V(c.HasEye ? c.ExtendLookAt : c.LookAt), eye = c.HasEye ? Space.V(c.ExtendEye) : look + Offset(c.Yaw, c.Pitch, c.Distance); bool cut = c.Mode == 1 || !Scripted && c.Mode != 0; Scripted = true; _fromEye = _eye; _fromLook = _look; _fromRoll = Roll; _toEye = eye; _toLook = look; _toRoll = c.Roll; _t = 0; _duration = cut ? 0 : c.Duration; if (cut) { _eye = eye; _look = look; Roll = c.Roll; } return !cut;
         }
         /// All shots of the file, one after the other. Null without any; otherwise it tells when the last one has ended.
-        public Func<bool> RunAll() { if (_shots.Count == 0) return null; List<SceneCamera> l = _shots; int i = 0; Run(l[0].Name); return () => { if (Running) return false; if (++i >= l.Count) return true; Run(l[i].Name); return false; }; }
+        public Func<bool> RunAll() { if (_shots.Count == 0) return null; List<SceneCamera> l = _shots; int i = 0; Run(l[0].Name); return () => { if (Moves) return false; if (++i >= l.Count) return true; Run(l[i].Name); return false; }; }
         public void Orbit(float yaw, float pitch, float zoom) { if (yaw != 0) _swing = float.NaN; Yaw = Mathf.Repeat(Yaw + yaw, 360); Pitch = Mathf.Clamp(Pitch + pitch, -20, 80); Distance = Mathf.Clamp(Distance * zoom, 100, Furthest); }
         /// How far the wheel goes. The setting for the range of sight counts here as well, in the measure that it has for everything else: 900 or 600.
         public static float Furthest => SceneView.Sight / 2;
@@ -531,7 +544,7 @@ namespace Pal4.Game
         static readonly int SeeId = Shader.PropertyToID("_See");
         void LateUpdate()
         {
-            float angle = Angle(Camera.aspect); if (Mathf.Abs(Camera.fieldOfView - angle) > 0.01f) Camera.fieldOfView = angle; if (Scripted) { if (Running) { _t += Time.deltaTime; float k = Mathf.Clamp01(_t / _duration); _eye = Vector3.Lerp(_fromEye, _toEye, k); _look = Vector3.Lerp(_fromLook, _toLook, k); Roll = Mathf.Lerp(_fromRoll, _toRoll, k); } }
+            if (Following != null && (!Scripted || Following())) Following = null; float angle = Angle(Camera.aspect); if (Mathf.Abs(Camera.fieldOfView - angle) > 0.01f) Camera.fieldOfView = angle; if (Scripted) { if (Moves) { _t += Time.deltaTime; float k = Mathf.Clamp01(_t / _duration); _eye = Vector3.Lerp(_fromEye, _toEye, k); _look = Vector3.Lerp(_fromLook, _toLook, k); Roll = Mathf.Lerp(_fromRoll, _toRoll, k); } }
             else
             {
                 Vector3? t = Target?.Invoke(); if (t.HasValue) _look = t.Value; if (Distance > Furthest) Distance = Furthest; if (_fit) Fit(); /* a few steps away from the wall it is as usual again, unless the player has turned the view */ if (Fitted) { if (Pitch != _fitted) _fitted = float.NaN; else if ((_look - _fitAt).sqrMagnitude > 150 * 150) { Pitch = _fitted = Mathf.MoveTowards(Pitch, _level, 30 * Time.deltaTime); if (Pitch == _level) _fitted = float.NaN; } } if (!float.IsNaN(_swing)) { Yaw = Mathf.MoveTowardsAngle(Yaw, _swing, 360 * Time.unscaledDeltaTime); if (Mathf.Abs(Mathf.DeltaAngle(Yaw, _swing)) < 0.01f) _swing = float.NaN; } Vector3 d = Offset(Yaw, Pitch, 1); _zoom = Mathf.Abs(_zoom - Distance) < 0.05f ? Distance : Mathf.SmoothDamp(_zoom, Distance, ref _zoomSpeed, 0.14f); float want = _zoom;

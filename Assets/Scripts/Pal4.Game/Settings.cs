@@ -41,7 +41,7 @@ namespace Pal4.Game
             if (Page == 0 && View == 0)
             {
                 Go("超分辨率", "仅列出当前设备支持的方案", see.Ready, () => Options.Method, m => { Options.Method = m; see.Rescale(); }, Visuals.Label); bool native = Options.Method == Scaling.Native; if (!native) Go("清晰度", "质量 67%，均衡 59%，性能 50%", (Sharpness[])Enum.GetValues(typeof(Sharpness)), () => Options.Sharp, q => { Options.Sharp = q; see.Rescale(); }, Visuals.Label);
-                if (!native && Options.Sharp == Sharpness.Custom) Pull("渲染比例", "松开后生效", () => (Options.Scale - 0.5f) / 0.5f, (v, final) => { float s = 0.5f + v * 0.5f; _scalePreview = final ? -1 : s; if (final) { Options.Scale = s; see.Rescale(); } }, () => Mathf.RoundToInt((_scalePreview > 0 ? _scalePreview : Options.Scale) * 100) + "%"); if (!Application.isMobilePlatform) Switch("垂直同步", "避免画面撕裂", () => Options.VSync, v => { Options.VSync = v; Visuals.Pace(); }); Go("帧率上限", Options.VSync && !Application.isMobilePlatform ? "垂直同步开启时跟随显示器" : Application.isMobilePlatform ? "自动：60 帧，省电不发热；无限制：跟随屏幕刷新率" : "自动：跟随显示器刷新率；无限制：不限制帧率", Visuals.Rates.Where(r => !Application.isMobilePlatform || r <= Screen.currentResolution.refreshRateRatio.value + 1 || r == Options.Rate).ToArray(), () => Options.Rate, v => { Options.Rate = v; Visuals.Pace(); }, v => v == 0 ? "自动" : v < 0 ? "无限制" : v + " 帧"); if (native && Fingers.Phone) Switch("流畅优先", "跟不上帧率时场景略微降低清晰度，文字和按钮不变", () => Options.Eased, v => { Options.Eased = v; Visuals.Unease(); });
+                if (!native && Options.Sharp == Sharpness.Custom) Pull("渲染比例", "松开后生效", () => (Options.Scale - 0.5f) / 0.5f, (v, final) => { float s = 0.5f + v * 0.5f; _scalePreview = final ? -1 : s; if (final) { Options.Scale = s; see.Rescale(); } }, () => Mathf.RoundToInt((_scalePreview > 0 ? _scalePreview : Options.Scale) * 100) + "%"); if (!Application.isMobilePlatform) Switch("垂直同步", "避免画面撕裂", () => Options.VSync, v => { Options.VSync = v; Visuals.Pace(); }); Go("帧率上限", Options.VSync && !Application.isMobilePlatform ? "垂直同步开启时跟随显示器" : Application.isMobilePlatform ? "自动：60 帧，省电不发热；无限制：跟随屏幕刷新率" : "自动：跟随显示器刷新率；无限制：不限制帧率", Visuals.Rates.Where(r => !Application.isMobilePlatform || r <= Screen.currentResolution.refreshRateRatio.value + 1 || r == Options.Rate).ToArray(), () => Options.Rate, v => { Options.Rate = v; Visuals.Pace(); }, v => v == 0 ? "自动" : v < 0 ? "无限制" : v + " 帧"); if (native && Fingers.Phone) Switch("流畅优先", "跟不上帧率时场景略微降低清晰度，文字和按钮不变", () => Options.Eased, v => { Options.Eased = v; Visuals.Unease(); }); Go("各向异性过滤", "地面和墙面斜着看时远处的清晰程度", new[] { 1, 2, 4, 8, 16 }, () => Options.Slant, v => { Options.Slant = v; Textures.Slanted(); }, v => v == 1 ? "关" : v + " 倍");
             }
             else if (Page == 0 && View == Lens)
             {
@@ -56,7 +56,7 @@ namespace Pal4.Game
             else if (Page == Sounds) { string Loud(float v) => v < 0.005f ? "静音" : Mathf.RoundToInt(v * 100) + "%"; Pull("音乐音量", "", () => Options.Music, (v, final) => Options.SetMusic(v, final), () => Loud(Options.Music)); Pull("音效音量", "", () => Options.Sound, (v, final) => { Options.SetSound(v, final); float now = Time.unscaledTime; bool moved = Mathf.Abs(v - _sfxPreviewVal) > 0.01f; if ((final && now - _sfxPreviewAt >= 0.08f) || (!final && moved && now - _sfxPreviewAt >= 0.15f)) { _sfxPreviewAt = now; _sfxPreviewVal = v; G.Sound.Effect("wa01", 1); } }, () => Loud(Options.Sound)); Switch("对话时降低音乐", "人物说话时背景音乐自动变小，说完恢复", () => Options.Duck, v => Options.Duck = v); }
             else if (Page == Control)
             {
-                Pull("视角转动速度", "鼠标右键、手柄右摇杆和触屏拖动", () => (Options.TurnSpeed - 0.5f) / 1.5f, (v, final) => Options.SetTurnSpeed(Mathf.Round((0.5f + v * 1.5f) * 20) / 20, final), () => Options.TurnSpeed.ToString("0.00") + " 倍"); Go("按键提示", "提示里显示哪一种按键的名字", new[] { 0, 1, 2, 3 }, () => Options.Prompts, v => Options.Prompts = v, v => new[] { "自动", "键盘鼠标", "控制器", "触屏" }[v]); if (Fingers.Phone || G.Touching) Switch("显示摇杆", "隐藏后仍然是在左半边画面按住推动来移动", () => Options.Stick, v => Options.Stick = v); Switch("手柄震动", "命中、暴击和剧情震屏", () => Options.Rumble, v => { Options.Rumble = v; if (v) G.Rumble(0.4f, 0.6f, 0.25f); });
+                Pull("视角转动速度", "鼠标右键、手柄右摇杆和触屏拖动", () => (Options.TurnSpeed - 0.5f) / 1.5f, (v, final) => Options.SetTurnSpeed(Mathf.Round((0.5f + v * 1.5f) * 20) / 20, final), () => Options.TurnSpeed.ToString("0.00") + " 倍"); Go("按键提示", "提示里显示哪一种按键的名字", new[] { 0, 1, 2, 3 }, () => Options.Prompts, v => Options.Prompts = v, v => new[] { "自动", "键盘鼠标", "控制器", "触屏" }[v]); if (Fingers.Phone || G.Touching || Fingers.Always) { Switch("显示摇杆", "隐藏后仍然是在左半边画面按住推动来移动", () => Options.Stick, v => Options.Stick = v); Switch("始终显示触屏按钮", "关闭时，用手柄或键盘的时候触屏按钮自动隐藏", () => Options.TouchAlways, v => Options.TouchAlways = v); } Switch("手柄震动", "命中、暴击和剧情震屏", () => Options.Rumble, v => { Options.Rumble = v; if (v) G.Rumble(0.4f, 0.6f, 0.25f); });
             }
             else if (Page == Keyboard)
             {
@@ -73,7 +73,7 @@ namespace Pal4.Game
             else if (Page == Data)
             {
                 bool phone = Application.isMobilePlatform; int saves = 0; for (int i = 0; i < 100; i++) if (GameState.At(i)) saves++; _lines.Add(new Line { Title = "游戏数据", Hint = Tail(GameData.Root, 44), Value = () => phone ? "" : "打开目录", Press = () => Browse(GameData.Root), Off = phone }); Do("导入数据", G.InGame ? "回到标题后可用" : phone ? "选择数据包（.pal4data 或 ZIP）" : "选择《仙剑奇侠传四》的游戏目录，直接使用", phone ? "选择" : "选择目录", () => { Close(); G.StartCoroutine(G.Import.Again()); }, G.InGame); Do("存档", $"共有 {saves} 个", phone ? "" : "打开目录", () => Browse(GameState.Home), phone);
-                Do("导入存档", "复制到空的存档位，不覆盖已有存档", "选择", () => G.StartCoroutine(Bring())); Do("导入存档包", "清空所有现有存档，完全采用存档包内容", "选择", () => G.StartCoroutine(BringArchive())); Do("导出存档包", phone ? "全部存档压成一个 ZIP，存到选定的位置" : "选一个文件夹，把全部存档压成一个 ZIP", phone ? "选择位置" : "选择文件夹", () => G.StartCoroutine(Export()), saves == 0);
+                Do("导入存档", "复制到空的存档位，不覆盖已有存档", "选择", () => G.StartCoroutine(Bring())); Do("导入存档包", "完全采用存档包内容，现有存档移到备份文件夹", "选择", () => G.StartCoroutine(BringArchive())); Do("导出存档包", phone ? "全部存档压成一个 ZIP，存到选定的位置" : "选一个文件夹，把全部存档压成一个 ZIP", phone ? "选择位置" : "选择文件夹", () => G.StartCoroutine(Export()), saves == 0);
             }
             else
             {
@@ -117,9 +117,9 @@ namespace Pal4.Game
         IEnumerator BringArchive()
         {
             string file = null; yield return Pick("选择存档包", "ZIP", "*.zip", f => file = f); if (file == null) yield break;
-            Ask("导入存档包将清空所有现有存档并完全替换为存档包的内容，确定继续吗？", () =>
+            Ask("导入存档包会用包里的存档替换所有现有存档，现有存档移到备份文件夹，确定继续吗？", () =>
             {
-                try { int count = GameState.ImportArchive(file); Say($"已清空现有存档并导入 {count} 个存档"); }
+                try { int count = GameState.ImportArchive(file); Say($"已导入 {count} 个存档" + (GameState.Aside != null ? "，原有存档移到 " + GameState.Aside : "")); }
                 catch (Exception e) when (!(e is OutOfMemoryException)) { Say("不能导入存档包：" + e.Message); }
                 if (this != null) Draw();
             });

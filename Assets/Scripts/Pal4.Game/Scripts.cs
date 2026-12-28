@@ -13,7 +13,7 @@ namespace Pal4.Game
     [Serializable] public sealed class GameState
     {
         public int Version = 1; public int[] Shared = new int[64]; public string World = "", Scene = "", Variant = "", Place = ""; public Vector3 Position; public float Yaw; public int Leader, CameraMode, Money; public bool[] Team = { true, false, false, false }; public List<Flag> Flags = new List<Flag>(), Items = new List<Flag>(); public double Seconds; public string Saved = "", Legs = "";
-        [NonSerialized] Dictionary<string, Flag> _f, _i; [NonSerialized] public int Revision;
+        [NonSerialized] Dictionary<string, Flag> _f, _i; [NonSerialized] public int Revision; /* read from the copy before the last one, because the file is broken */ [NonSerialized] public bool Restored;
         static Dictionary<string, Flag> Index(List<Flag> l) { var d = new Dictionary<string, Flag>(); foreach (Flag f in l) d[f.Key] = f; return d; }
         static void Put(List<Flag> l, Dictionary<string, Flag> d, string k, int v) { if (d.TryGetValue(k, out Flag f)) f.Value = v; else { f = new Flag { Key = k, Value = v }; l.Add(f); d[k] = f; } }
         public int Get(string k, int fallback) => (_f ??= Index(Flags)).TryGetValue(k, out Flag f) ? f.Value : fallback; public void Set(string k, int v) { Put(Flags, _f ??= Index(Flags), k, v); Revision++; }
@@ -24,7 +24,12 @@ namespace Pal4.Game
         /// Tests point this elsewhere so that they never touch a real save.
         public static string Folder; static string Root => Folder ?? Application.persistentDataPath; static string PathOf(int slot) => Path.Combine(Root, slot == 0 ? "save.json" : $"save{slot}.json"); static string PictureOf(int slot) => Path.ChangeExtension(PathOf(slot), ".jpg");
         public static bool At(int slot) => File.Exists(PathOf(slot)); public static int Newest { get { int best = 0; DateTime t = DateTime.MinValue; for (int i = 0; i < 100; i++) if (At(i) && File.GetLastWriteTimeUtc(PathOf(i)) is DateTime d && d > t) { t = d; best = i; } return best; } }
-        public void Save(int slot = 0) { string f = PathOf(slot); Saved = DateTime.Now.ToString("yyyy-MM-dd HH:mm"); File.WriteAllText(f + ".tmp", JsonUtility.ToJson(this)); if (File.Exists(f)) File.Replace(f + ".tmp", f, f + ".bak"); else File.Move(f + ".tmp", f); }
+        /// When the newest of them was written.
+        public static DateTime? Latest => At(Newest) ? File.GetLastWriteTime(PathOf(Newest)) : (DateTime?)null;
+        public void Save(int slot = 0) { string f = PathOf(slot); Saved = DateTime.Now.ToString("yyyy-MM-dd HH:mm"); Put(f, JsonUtility.ToJson(this), Readable(f)); }
+        /// Writes a file so that the old one stays whole until the new one lies on the disk. A broken old one does not take the place of its good copy.
+        internal static void Put(string f, string text, bool copy) { using (var s = new FileStream(f + ".tmp", FileMode.Create, FileAccess.Write)) { byte[] b = new System.Text.UTF8Encoding(false).GetBytes(text); s.Write(b, 0, b.Length); s.Flush(true); } if (!File.Exists(f)) File.Move(f + ".tmp", f); else File.Replace(f + ".tmp", f, copy ? f + ".bak" : null); }
+        static bool Readable(string f) { if (!File.Exists(f)) return false; try { Parse(f); return true; } catch (Exception e) when (!(e is OutOfMemoryException)) { return false; } }
         public static string Home => Root;
         /// Copies a save from elsewhere to the first free place. Returns the place, or -1 when all are taken.
         /// Every save with its picture in one new ZIP in that folder. The ZIP is read again before it gets its name; the saves are only read.
@@ -115,25 +120,28 @@ namespace Pal4.Game
             catch (InvalidDataException) { throw; }
             catch (Exception e) when (!(e is OutOfMemoryException)) { throw new InvalidDataException("不是有效的 ZIP 存档包：" + e.Message); }
             if (jsons.Count == 0) throw new InvalidDataException("存档包中没有有效存档");
-            Directory.CreateDirectory(Root);
-            for (int i = 0; i < 100; i++)
+            Directory.CreateDirectory(Root); Aside = null; string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss"), stage = Path.Combine(Root, "import_" + stamp), aside = Path.Combine(Root, "存档备份_" + stamp); for (int i = 2; Directory.Exists(stage) || Directory.Exists(aside); i++) { stage = Path.Combine(Root, $"import_{stamp}_{i}"); aside = Path.Combine(Root, $"存档备份_{stamp}_{i}"); }
+            /* everything new lies complete on the disk before the first old file is touched; the old ones are moved, never deleted; and when anything goes wrong it is all put back */
+            void Lay(string name, byte[] data, DateTime time) { string f = Path.Combine(stage, name); using (var s = new FileStream(f, FileMode.CreateNew, FileAccess.Write)) { s.Write(data, 0, data.Length); s.Flush(true); } if (new FileInfo(f).Length != data.Length) throw new IOException("没有写完整：" + name); if (time.Year >= 1980) try { File.SetLastWriteTime(f, time); } catch (IOException) { } }
+            var away = new List<(string from, string to)>(); var here = new List<string>();
+            try
             {
-                string jf = PathOf(i), pf = PictureOf(i);
-                foreach (string f in new[] { jf, pf, jf + ".bak", jf + ".tmp" }) if (File.Exists(f)) File.Delete(f);
+                Directory.CreateDirectory(stage); foreach (var kv in jsons) { Lay(Path.GetFileName(PathOf(kv.Key)), kv.Value.data, kv.Value.time); if (pics.TryGetValue(kv.Key, out var pic)) Lay(Path.GetFileName(PictureOf(kv.Key)), pic.data, pic.time); }
+                for (int i = 0; i < 100; i++) foreach (string f in new[] { PathOf(i), PictureOf(i), PathOf(i) + ".bak", PathOf(i) + ".tmp" }) if (File.Exists(f)) { Directory.CreateDirectory(aside); string to = Path.Combine(aside, Path.GetFileName(f)); File.Move(f, to); away.Add((f, to)); }
+                foreach (string f in Directory.GetFiles(stage)) { string to = Path.Combine(Root, Path.GetFileName(f)); File.Move(f, to); here.Add(to); }
             }
-            foreach (var kv in jsons)
+            catch (Exception)
             {
-                string jf = PathOf(kv.Key); File.WriteAllBytes(jf, kv.Value.data);
-                if (kv.Value.time.Year >= 1980) try { File.SetLastWriteTime(jf, kv.Value.time); } catch (IOException) { }
-                if (pics.TryGetValue(kv.Key, out var pic))
-                {
-                    string pf = PictureOf(kv.Key); File.WriteAllBytes(pf, pic.data);
-                    if (pic.time.Year >= 1980) try { File.SetLastWriteTime(pf, pic.time); } catch (IOException) { }
-                }
+                foreach (string f in here) try { File.Delete(f); } catch (IOException) { } foreach (var (from, to) in away) try { if (!File.Exists(from)) File.Move(to, from); } catch (IOException e) { Debug.LogError($"[saves] {to}: {e.Message}"); }
+                try { if (Directory.Exists(aside) && Directory.GetFileSystemEntries(aside).Length == 0) Directory.Delete(aside); } catch (IOException) { } throw;
             }
-            return jsons.Count;
+            finally { try { if (Directory.Exists(stage)) Directory.Delete(stage, true); } catch (IOException) { } }
+            if (away.Count > 0) Aside = Path.GetFileName(aside); return jsons.Count;
         }
-        public static GameState Load(int slot = 0) { var s = JsonUtility.FromJson<GameState>(File.ReadAllText(PathOf(slot))); if (s == null || s.Shared == null || s.Shared.Length != 64 || s.Version != 1) throw new InvalidDataException("存档格式不符"); return s; }
+        /* the folder with the saves that the last archive took the place of */ public static string Aside { get; private set; }
+        internal static GameState Parse(string file) { GameState s; try { s = JsonUtility.FromJson<GameState>(File.ReadAllText(file)); } catch (ArgumentException) { throw new InvalidDataException("存档格式不符"); } if (s == null || s.Shared == null || s.Shared.Length != 64 || s.Version != 1 || string.IsNullOrEmpty(s.World)) throw new InvalidDataException("存档格式不符"); return s; }
+        /// A file that was cut off while it was written is taken from the copy that the last saving has left.
+        public static GameState Load(int slot = 0) { string f = PathOf(slot); try { return Parse(f); } catch (InvalidDataException) when (File.Exists(f + ".bak")) { GameState s = Parse(f + ".bak"); s.Restored = true; return s; } }
         /// For lists: a file that cannot be read counts as not there, but it is never touched.
         public static GameState Peek(int slot) { if (!At(slot)) return null; try { return Load(slot); } catch (Exception e) { Debug.LogWarning($"save {slot}: {e.Message}"); return null; } }
         public static void Picture(int slot, Texture2D t) { File.WriteAllBytes(PictureOf(slot), t.EncodeToJPG(80)); UnityEngine.Object.Destroy(t); }
@@ -182,7 +190,7 @@ namespace Pal4.Game
                 case "giNpcPauseBeh": s?.PauseNpcBehavior(c.S(0)); return null; case "giNpcResumeBeh": s?.ResumeNpcBehavior(c.S(0)); return null;
                 case "giCameraSetDistOptEnable": if (s != null) s.Endless = !c.B(0); return null;
                 // ---- battles
-                case "giMonsterStopPursuit": if (s != null) foreach (SceneMonsterView m in s.Monsters) { m.Chasing = false; m.Pause = 3; } return null; case "giConfigCombatParam": _fight.CanFlee = c.B(0); _fight.VipTurns = c.I(1); _fight.Vip = c.I(2); _fight.VipResult = c.I(3) >= 0 && c.I(3) <= 2 ? c.I(3) : 1; return null; case "giConfigCombatCamera": _fight.Opening = c.S(0); return null; case "giConfigCombatGroundCamera": _fight.Ground = c.S(0); return null; case "giConfigCombatBgm": _fight.Music = c.S(0); return null; case "giConfigCombatVipMonster": _fight.Vip = c.I(0); return null; case "giAddCombatMonster": _fight.Monsters.Add(c.I(0)); _fight.Seats.Add(c.I(1)); return null;
+                case "giMonsterStopPursuit": if (s != null) foreach (SceneMonsterView m in s.Monsters) s.StopChase(m, 3); return null; case "giConfigCombatParam": _fight.CanFlee = c.B(0); _fight.VipTurns = c.I(1); _fight.Vip = c.I(2); _fight.VipResult = c.I(3) >= 0 && c.I(3) <= 2 ? c.I(3) : 1; return null; case "giConfigCombatCamera": _fight.Opening = c.S(0); return null; case "giConfigCombatGroundCamera": _fight.Ground = c.S(0); return null; case "giConfigCombatBgm": _fight.Music = c.S(0); return null; case "giConfigCombatVipMonster": _fight.Vip = c.I(0); return null; case "giAddCombatMonster": _fight.Monsters.Add(c.I(0)); _fight.Seats.Add(c.I(1)); return null;
                 case "giStartCombat": { BattleSetup f = _fight; _fight = new BattleSetup(); f.Scripted = true; f.Stage = c.S(0); if (f.Monsters.Count == 0) return null; bool done = false; if (_g.Fight(f, r => done = true)) wait = () => done; return null; }
                 case "giSetFullHP": case "giSetFullMP": case "giSetFullRage": case "giPlayerTakeARest": for (int i = 0; i < 4; i++) { if (n != "giSetFullMP" && n != "giSetFullRage") _g.Party.SetHp(i, int.MaxValue); if (n == "giSetFullMP" || n == "giPlayerTakeARest") _g.Party.SetMp(i, int.MaxValue); if (n == "giSetFullRage") _g.Party.SetRage(i, 100); } return null; case "giAddPlayerFavor": { string k = "favor/" + c.I(0) + "/" + c.I(1); st.Set(k, st.Get(k, 0) + c.I(2)); return null; } case "giAddPrescription": st.Set("recipe/" + c.I(0), 1); return null; case "giPlayerForbidenSkill": case "giPlayerAddSkill": st.Set("skill/" + c.I(0) + "/" + c.I(1), n == "giPlayerAddSkill" ? 1 : c.B(2) ? -1 : 1); return null; case "giSetPlayerLevel": _g.Party.SetLevel(c.I(0), c.I(1)); return null;
                 case "giLINGSHALegsInjured": st.Legs = c.S(0); _g.PlayerAt(1)?.Legs(st.Legs); return null; case "giLINGSHALegsHealing": st.Legs = ""; _g.PlayerAt(1)?.Legs(""); return null;
@@ -212,7 +220,7 @@ namespace Pal4.Game
                 case "giBGMConfigIsInArea": return s != null && (s.Scene.Equals(c.S(0), StringComparison.OrdinalIgnoreCase) || (s.World + "_" + s.Scene).Equals(c.S(0), StringComparison.OrdinalIgnoreCase)); case "giBGMConfigSetMusic": _g.AreaMusic = c.S(0); return null;
                 // ---- camera
                 case "giCameraSetMode": cam.SetMode(c.I(0)); st.CameraMode = c.I(0); _g.ViewSet(); return null; case "giCameraSeekToPlayer": cam.Follow(); return null; case "giCameraAutoSeek": _g.AutoSeek = c.B(0); if (c.B(0)) cam.Follow(); return null; case "giCameraSetCollide": cam.Collide = c.B(0); return null; case "giCameraPrepare": cam.Prepare(c.S(0)); return 1;
-                case "giCameraRunSingle": _g.Storied(); if (cam.Run(c.S(0)) && c.B(1)) wait = () => !cam.Running; return 1; case "giCameraRunCircle": return 1; case "giCameraWait": wait = () => !cam.Running; return null; case "giCameraGetPitch": return cam.Pitch; case "giCameraCtrlYPR": cam.Orbit(c.F(0), c.F(1), 1); return null; case "giCameraCtrlDist": cam.Distance += c.F(0); return null;
+                case "giCameraRunSingle": _g.Storied(); cam.Following = null; if (cam.Run(c.S(0)) && c.B(1)) wait = () => !cam.Running; return 1; case "giCameraRunCircle": { _g.Storied(); Func<bool> all = cam.RunAll(); if (all == null) return 0; cam.Following = all; if (c.B(0)) wait = () => !cam.Running; return 1; } case "giCameraWait": wait = () => !cam.Running; return null; case "giCameraGetPitch": return cam.Pitch; case "giCameraCtrlYPR": cam.Orbit(c.F(0), c.F(1), 1); return null; case "giCameraCtrlDist": cam.Distance += c.F(0); return null;
                 // ---- players
                 case "giPlayerLock": _g.Locked = true; _g.Player?.CancelMove(); return null; case "giPlayerUnLock": _g.Locked = false; if (_g.AutoSeek) cam.Follow(); return null; case "giPlayerGetLeader": return st.Leader; case "giPlayerSetLeader": _g.SetLeader(c.I(0)); return null;
                 case "giPlayerInTeam": _g.Joined(c.I(0), true, c.B(1)); return null; case "giPlayerOutTeam": _g.Joined(c.I(0), false, c.B(1)); return null;
@@ -240,7 +248,7 @@ namespace Pal4.Game
                 // ---- belongings
                 case "giGetMoney": return st.Money; case "giAddMoney": _g.Pay(c.I(0), c.B(1)); return null; case "giPayMoney": _g.Pay(-c.I(0), c.B(1)); return null; case "giCheckPackProperty": return st.Count(c.I(0)) >= Mathf.Max(1, c.I(1)); case "giGetPropertyNumb": return st.Count(c.I(0)); case "giCheckEquipInInventory": return st.Count(c.I(0)) > 0;
                 case "giAddProperty": _g.Give(c.I(0), c.I(1), c.B(2)); return null; case "giDelProperty": _g.Give(c.I(0), -c.I(1), c.B(2)); return null; case "giAddEquipment": _g.Give(c.I(0), 1, c.B(1)); return null; case "giRemoveEquipment": _g.Give(c.I(0), -1, c.B(1)); return null; case "giAddPlayerEquip": _g.Party.WearGiven(c.I(0), c.I(1)); return null;
-                case "giGetRandnum": return UnityEngine.Random.Range(Mathf.Min(c.I(0), c.I(1)), Mathf.Max(c.I(0), c.I(1)) + 1); case "giIsNightTime": return false; case "giWorldMapSetState": st.Set("map/" + c.S(0), c.I(1)); return null;
+                case "giGetRandnum": return UnityEngine.Random.Range(Mathf.Min(c.I(0), c.I(1)), Mathf.Max(c.I(0), c.I(1)) + 1); case "giIsNightTime": return s != null && s.Variant.EndsWith("y", StringComparison.OrdinalIgnoreCase); case "giWorldMapSetState": st.Set("map/" + c.S(0), c.I(1)); return null;
                 // ---- parts of the game that are not rebuilt yet
                 case "giStartTradeSystem": { bool done = false; string world = s?.World ?? "script"; _g.Trading = true; _g.Shop(c.S(0), c.S(1), q => { if (!Push(world, q)) Debug.LogWarning($"shop errand {world}.{q} not found"); }, () => { done = true; _g.Trading = false; }); wait = () => done; return null; }
                 case "giStartPuzzleGame": case "giStartJigsawGame": { bool done = false; PuzzleWindow w = null; w = GameWindow.Open<PuzzleWindow>(_g, x => { x.Channel = n == "giStartJigsawGame"; x.Level = c.I(0); }, () => { _puzzle = w == null || w.Won ? 1 : 0; done = true; }); if (!done) wait = () => done; return null; }

@@ -14,7 +14,7 @@ namespace Pal4.Game
     public sealed class Party : IBattleBag, IForgeStore
     {
         public const int Slots = 6; readonly Main _g; public readonly CombatTables Tables; public readonly CombatGrowth Growth; public readonly Forge Forge; public readonly MagicTree Tree; GameState S => _g.State;
-        public Party(Main g) { _g = g; Tables = new CombatTables(g.Database); Growth = new CombatGrowth(Tables); Forge = new Forge(Tables, this, () => UnityEngine.Random.Range(0, 32768)); Tree = new MagicTree(Tables, this); }
+        public Party(Main g) { _g = g; Tables = new CombatTables(g.Database); Growth = new CombatGrowth(Tables); Forge = new Forge(Tables, this, () => UnityEngine.Random.Range(0, 32768)); Tree = new MagicTree(Tables, this); Forge.Members = Members; Forge.Fits = Fits; Forge.Changed = Trim; }
         public int Get(string key, int fallback) => S.Get(key, fallback); public void Set(string key, int value) => S.Set(key, value);
         // ---- bag
         public int Count(int id) => S.Count(id); public void Add(int id, int n) => S.Give(id, n); public int Money { get => S.Money; set => S.Money = Mathf.Max(0, value); }
@@ -33,8 +33,12 @@ namespace Pal4.Game
         public bool Usable(int p, Row item) => item.I(Who[p] + "_CAN_USE") != 0;
         public int Worn(int p, int slot) => S.Get($"worn/{p}/{slot}", 0); public Row WornRow(int p, int slot) { int id = Worn(p, slot); return id == 0 ? null : Forge.RowOf(id); }
         /// Puts an item from the bag on, or takes the worn one off with id 0. The old piece goes back into the bag.
-        public void Wear(int p, int slot, int id, bool fromBag) { int old = Worn(p, slot); if (id != 0 && fromBag) { if (S.Count(id) <= 0) return; S.Give(id, -1); } if (old != 0) S.Give(old, 1); S.Set($"worn/{p}/{slot}", id); int hp = Hp(p), mp = Mp(p); CombatStats s = Stats(p); S.Set("hp/" + p, Mathf.Clamp(hp, 1, (int)s[Stat.MaxHp])); S.Set("mp/" + p, Mathf.Clamp(mp, 0, (int)s[Stat.MaxMp])); }
-        public void WearGiven(int p, int id) { Row r = Forge.RowOf(id); if (r == null || p < 0 || p > 3) return; int slot = Slot(r); if (slot == 4 && Worn(p, 4) != 0 && Worn(p, 5) == 0) slot = 5; Wear(p, slot, id, false); }
+        public void Wear(int p, int slot, int id, bool fromBag) { int old = Worn(p, slot); if (id != 0 && fromBag) { if (S.Count(id) <= 0) return; S.Give(id, -1); } if (old != 0) S.Give(old, 1); S.Set($"worn/{p}/{slot}", id); Trim(p); }
+        /// Nobody keeps more health than the new equipment allows.
+        void Trim(int p) { int hp = Hp(p), mp = Mp(p); CombatStats s = Stats(p); S.Set("hp/" + p, Mathf.Clamp(hp, 1, (int)s[Stat.MaxHp])); S.Set("mp/" + p, Mathf.Clamp(mp, 0, (int)s[Stat.MaxMp])); }
+        /// The slot a piece goes to: a second ornament into the free one of the two places.
+        public int Into(int p, Row equip) { int s = Slot(equip); return s == 4 && Worn(p, 4) != 0 && Worn(p, 5) == 0 ? 5 : s; }
+        public void WearGiven(int p, int id) { Row r = Forge.RowOf(id); if (r == null || p < 0 || p > 3) return; Wear(p, Into(p, r), id, false); }
         /// Saves of the first version only noted which pieces a script had handed out.
         public void Upgrade() { foreach (Flag f in S.Flags.ToArray()) { if (f.Value != 1 || !f.Key.StartsWith("equip/")) continue; string[] a = f.Key.Split('/'); if (a.Length == 3 && int.TryParse(a[1], out int p) && int.TryParse(a[2], out int id)) WearGiven(p, id); f.Value = 2; } }
         // ---- numbers
@@ -84,7 +88,7 @@ namespace Pal4.Game
         public bool Mend(int user, int target, Row r, string chain)
         {
             var b = new Battle(Tables, () => UnityEngine.Random.Range(0, 32768), this); Fighter a = null, t = null; var all = new List<Fighter>(); foreach (int p in Members()) { Fighter f = Fighter(p); if (Hp(p) <= 0) f.Hp = 0; all.Add(f); if (p == user) a = f; if (p == target) t = f; } if (a == null || t == null) return false; foreach (Fighter f in all) b.Join(f);
-            if (r.I("TARGET") != 3 && b.ForDead(r, chain) != t.Hp <= 0) return false; string was = string.Join(",", all.Select(f => f.Hp + "/" + f.Mp + "/" + f.Rage)); b.Skills.Run(r.I(chain), a, t); if (string.Join(",", all.Select(f => f.Hp + "/" + f.Mp + "/" + f.Rage)) == was) return false; foreach (Fighter f in all) Store(f); return true;
+            bool every = r.I("TARGET") == 3, dead = b.ForDead(r, chain); if (!every && dead != t.Hp <= 0) return false; string was = string.Join(",", all.Select(f => f.Hp + "/" + f.Mp + "/" + f.Rage)); /* what is for all reaches all, as in a fight */ foreach (Fighter f in every ? all : new List<Fighter> { t }) if (dead || !f.Dead) b.Skills.Run(r.I(chain), a, f); if (string.Join(",", all.Select(f => f.Hp + "/" + f.Mp + "/" + f.Rage)) == was) return false; foreach (Fighter f in all) Store(f); return true;
         }
         public void Store(Fighter f) { int p = f.Id - 1001; SetHp(p, Mathf.Max(1, f.Hp)); SetMp(p, f.Mp); SetRage(p, f.Rage); }
     }

@@ -60,7 +60,7 @@ namespace Pal4.Game
         public void Pick()
         {
             if (_at < 0) return; int slot = Page * Size + _at; bool used = GameState.At(slot); if (!_save && !used) { _g.Ui.Toast(_g.Say(111, "目前无法使用"), 2); return; } string q = _save ? used ? _g.Text("GameString", 109) ?? "确定要覆盖这个进度吗？" : _g.Text("GameString", 231) ?? "确定要储存进度吗？" : _g.Text("GameString", 229) ?? "确定要读取这个进度吗？";
-            _g.Ui.Ask(q, 0); _g.MenuDone(k => { if (k != 0) return; if (_save) { if (_g.SaveGame(slot)) { float y = _scroll; Turn(Page, _at); To(y); } } else { _g.LoadGame(slot); Loaded?.Invoke(); } });
+            _g.Ui.Ask(q, 0); _g.MenuDone(k => { if (k != 0) return; if (_save) { if (_g.SaveGame(slot)) { float y = _scroll; Turn(Page, _at); To(y); } } else if (_g.LoadGame(slot)) Loaded?.Invoke(); });
         }
         public void Tick(Controls c) { if (_l == null) return; if (c.Left) Turn(Page - 1, 0); else if (c.Right) Turn(Page + 1, 0); if (c.Up && _at > 0) Select(_at - 1); if (c.Down && _at < Size - 1) Select(_at + 1); if (c.Confirm) Pick(); }
     }

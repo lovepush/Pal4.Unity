@@ -46,10 +46,26 @@ namespace Pal4.Core
             for (int i = 0; i < 8; i++) s.Main[i] = Whole(s.Main[i], Main[i]); for (int i = 0; i < 5; i++) s.Element[i] = Whole(s.Element[i], "EFE_" + Element[i]); for (int i = 0; i < 3; i++) s.Rate[i] = Part(s.Rate[i], Rate[i]);
             for (int i = 0; i < 6; i++) { s.Extra[i] = Whole(s.Extra[i], "PAA_" + Channel[i] + "_ADD"); s.Resist[i] = Part(s.Resist[i], "PAA_" + Channel[i] + "_EXTRACT"); s.React[i] = Part(s.React[i], "PAA_" + Channel[i] + "_REACT"); }
         }
-        /// <summary>Turns one piece from the bag into a piece with its own number.</summary>
-        int Single(int id)
+        // ---- where a piece is: in the bag, or on somebody of the party
+        /// <summary>A piece in the bag (<see cref="Who"/> is -1) or on a member.</summary>
+        public readonly struct Spot { public readonly int Id, Who, Slot; public Spot(int id, int who = -1, int slot = 0) { Id = id; Who = who; Slot = slot; } public bool Worn => Who >= 0; }
+        public const int Slots = 6; static string WornKey(int who, int slot) => "worn/" + who + "/" + slot;
+        /// <summary>Who is with the party, whether somebody may wear a piece, and what is to be done when something worn has changed. Set by the game.</summary>
+        public Func<IEnumerable<int>> Members = () => new int[0]; public Func<int, Row, bool> Fits = (who, r) => true; public Action<int> Changed = who => { };
+        /// <summary>Everything that is worn now.</summary>
+        public IEnumerable<Spot> WornPieces() { foreach (int who in Members()) for (int i = 0; i < Slots; i++) { int id = _s.Get(WornKey(who, i), 0); if (id != 0) yield return new Spot(id, who, i); } }
+        /// <summary>The pieces that count as this one: plain ones, strengthened ones with a number of their own, worn ones.</summary>
+        public List<Spot> Like(int id) { var l = new List<Spot>(); if (_s.Count(id) > 0) l.Add(new Spot(id)); int made = _s.Get("made/next", 0); for (int i = 0; i < made; i++) if (_s.Get(Key(First + i, "base"), 0) == id && _s.Count(First + i) > 0) l.Add(new Spot(First + i)); foreach (Spot w in WornPieces()) if (BaseOf(w.Id) == id) l.Add(w); return l; }
+        /// <summary>How many of a material there are. Equipment also counts when it is worn or was strengthened, as in the original.</summary>
+        public int Have(int id) { int n = _s.Count(id); if (_t.Find("Equip", id) == null) return n; foreach (Spot s in Like(id)) if (s.Worn || s.Id != id) n += s.Worn ? 1 : _s.Count(s.Id); return n; }
+        /// <summary>The piece of equipment that a recipe takes as a material, or 0.</summary>
+        public int Consumes(Row p) { if (p.I("TYPE") == 0) foreach (KeyValuePair<int, int> m in Materials(p)) if (_t.Find("Equip", m.Key) != null) return m.Key; return 0; }
+        bool There(Spot s) => s.Id != 0 && (s.Worn ? _s.Get(WornKey(s.Who, s.Slot), 0) == s.Id : _s.Count(s.Id) > 0);
+
+        /// <summary>Turns one piece into a piece with its own number, in the bag or where it is worn.</summary>
+        int Single(Spot at)
         {
-            if (id >= First) return id; int n = _s.Get("made/next", 0); _s.Set("made/next", n + 1); int made = First + n; _s.Set(Key(made, "base"), id); _s.Set(Key(made, "potential"), Potential(id)); _s.Add(id, -1); _s.Add(made, 1); return made;
+            int id = at.Id; if (id >= First) return id; int n = _s.Get("made/next", 0); _s.Set("made/next", n + 1); int made = First + n; _s.Set(Key(made, "base"), id); _s.Set(Key(made, "potential"), Potential(id)); if (at.Worn) _s.Set(WornKey(at.Who, at.Slot), made); else { _s.Add(id, -1); _s.Add(made, 1); } return made;
         }
 
         // ---- recipes: type 0 makes a new piece, 1 strengthens, 2 gives a skill
@@ -60,21 +76,32 @@ namespace Pal4.Core
         }
         public static bool Suits(Row p, Row equip) { int t = equip.I("TYPE"); return t >= 0 && t < Kind.Length && p.I(Kind[t]) > 0; }
         public static int Chance(int left) => left >= 0 ? 100 : Math.Max(6, 11 + left);
-        public ForgeState Check(Row p, int target, bool shop)
+        public ForgeState Check(Row p, int target, bool shop) => Check(p, new Spot(target), shop);
+        /// <summary>The spot is the piece to work on, or for a new piece the equipment that goes into it (nothing: the first one there is).</summary>
+        public ForgeState Check(Row p, Spot at, bool shop)
         {
+            int target = at.Id;
             if (!Learned(p.I("ID"))) return ForgeState.NotLearned; if (shop && _s.Money < Fee) return ForgeState.NoMoney; int type = p.I("TYPE");
-            if (type == 0) { if (_s.Count(p.I("PRA_PRODUCT_ID")) >= 99) return ForgeState.Full; }
-            else { Row r = RowOf(target); if (r == null || _s.Count(target) <= 0) return ForgeState.NoTarget; if (!Suits(p, r)) return ForgeState.WrongKind; if (type == 1 && Potential(target) <= 0) return ForgeState.NoPotential; }
-            foreach (KeyValuePair<int, int> m in Materials(p)) if (_s.Count(m.Key) < m.Value) return ForgeState.NoMaterial;
+            if (type == 0) { if (!Stays(p, at) && _s.Count(p.I("PRA_PRODUCT_ID")) >= 99) return ForgeState.Full; if (target != 0 && (!There(at) || BaseOf(target) != Consumes(p))) return ForgeState.NoTarget; }
+            else { Row r = RowOf(target); if (r == null || !There(at)) return ForgeState.NoTarget; if (!Suits(p, r)) return ForgeState.WrongKind; if (type == 1 && Potential(target) <= 0) return ForgeState.NoPotential; }
+            foreach (KeyValuePair<int, int> m in Materials(p)) if (Have(m.Key) < m.Value) return ForgeState.NoMaterial;
             if (type == 2) { if (Capacity(target) < p.I("PRA_NEED_MAGIC")) return ForgeState.NoCapacity; int now = Skill(target); if (now != 0 && now == p.I("PRA_SKILL_ID")) return ForgeState.SameSkill; }
             return ForgeState.Ready;
         }
+        /// <summary>Whether the new piece takes the place of the worn one that goes into it.</summary>
+        bool Stays(Row p, Spot at) => p.I("TYPE") == 0 && at.Worn && Fits(at.Who, _t.Find("Equip", p.I("PRA_PRODUCT_ID")));
+        public int Use(Row p, int target, bool shop, out int piece) => Use(p, new Spot(target), shop, out piece);
         /// <summary>Uses the recipe. Returns the piece, or 0 when strengthening failed; materials and potential are gone either way.</summary>
-        public int Use(Row p, int target, bool shop, out int piece)
+        public int Use(Row p, Spot at, bool shop, out int piece)
         {
-            piece = 0; ForgeState s = Check(p, target, shop); if (s != ForgeState.Ready) throw new InvalidOperationException("forge: " + s); foreach (KeyValuePair<int, int> m in Materials(p)) _s.Add(m.Key, -m.Value); if (shop) _s.Money -= Fee; int type = p.I("TYPE");
-            if (type == 0) { piece = p.I("PRA_PRODUCT_ID"); _s.Add(piece, 1); return piece; }
-            piece = Single(target); if (type == 2) { _s.Set(Key(piece, "skill"), p.I("ID")); return piece; }
+            piece = 0; int type = p.I("TYPE"), eaten = Consumes(p); if (eaten != 0 && at.Id == 0) { List<Spot> l = Like(eaten); if (l.Count > 0) at = l[0]; } ForgeState s = Check(p, at, shop); if (s != ForgeState.Ready) throw new InvalidOperationException("forge: " + s); bool stays = Stays(p, at);
+            foreach (KeyValuePair<int, int> m in Materials(p)) { int n = m.Value; if (m.Key == eaten) { if (at.Worn) _s.Set(WornKey(at.Who, at.Slot), 0); else _s.Add(at.Id, -1); n--; while (n > 0) { Spot more = Like(eaten)[0]; if (more.Worn) { _s.Set(WornKey(more.Who, more.Slot), 0); Changed(more.Who); } else _s.Add(more.Id, -1); n--; } } else _s.Add(m.Key, -n); } if (shop) _s.Money -= Fee;
+            if (type == 0) { piece = p.I("PRA_PRODUCT_ID"); if (stays) _s.Set(WornKey(at.Who, at.Slot), piece); else _s.Add(piece, 1); if (at.Worn) Changed(at.Who); return piece; }
+            piece = Single(at); int made = Work(p, piece, type); if (at.Worn) Changed(at.Who); return made;
+        }
+        int Work(Row p, int piece, int type)
+        {
+            if (type == 2) { _s.Set(Key(piece, "skill"), p.I("ID")); return piece; }
             int left = Potential(piece) - p.I("PRA_NEED_POTENTIAL"); _s.Set(Key(piece, "potential"), left); if (_random() % 100 >= Chance(left)) return 0; int n = Times(piece); _s.Set(Key(piece, "with/" + n), p.I("ID")); _s.Set(Key(piece, "times"), n + 1); return piece;
         }
     }

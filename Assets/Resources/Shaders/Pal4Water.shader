@@ -10,6 +10,7 @@ Shader "Pal4/Water"
         _Scroll ("UV scroll", Vector) = (0,0,0,0)
         _UvRow0 ("UV Row 0", Vector) = (1,0,0,0)
         _UvRow1 ("UV Row 1", Vector) = (0,1,0,0)
+        _Cull ("Cull", Float) = 0
     }
     SubShader
     {
@@ -19,7 +20,7 @@ Shader "Pal4/Water"
             Tags { "LightMode" = "UniversalForward" }
             Blend One Zero, One OneMinusSrcAlpha
             ZWrite Off
-            Cull Off
+            Cull [_Cull]
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag

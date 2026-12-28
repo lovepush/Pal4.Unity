@@ -20,7 +20,7 @@ namespace Pal4.Core
         public Vec3[] Positions, Normals; public uint[] Colors; public Vec2[] Uv0, Uv1;
         public List<KeyValuePair<RwMaterial, List<int>>> Parts = new List<KeyValuePair<RwMaterial, List<int>>>();
         public byte[] BoneIndices; public float[] BoneWeights; public Mat[] InverseBind; // skin only
-        public string Hook = ""; public bool Face, Leg; public string FaceTexture = "";
+        /* its own light is black: it is seen by the light of the scene alone */ public bool Unlit; public string Hook = ""; public bool Face, Leg; public string FaceTexture = "";
         public Vec3 SphereCenter; public float SphereRadius;
         public int TriangleCount { get { int n = 0; foreach (var p in Parts) n += p.Value.Count / 3; return n; } }
     }
@@ -230,7 +230,7 @@ namespace Pal4.Core
         {
             List<Chunk> parts = Children(b, gc); ByteReader s = Struct(b, parts); uint flags = s.U32(); int nt = s.Count(), nv = s.Count(), nm = s.Count(1024); var g = new RwMesh();
             if ((flags & 0x01000000) != 0) throw Bad("native geometry");
-            if ((flags & 8) != 0) { g.Colors = new uint[nv]; for (int i = 0; i < nv; i++) g.Colors[i] = s.U32(); }
+            if ((flags & 8) != 0) { g.Colors = new uint[nv]; for (int i = 0; i < nv; i++) g.Colors[i] = s.U32(); g.Unlit = (flags & 0x20) != 0 && nv > 0 && Array.TrueForAll(g.Colors, c => c == 0xff000000); }
             int uv = (int)(flags >> 16 & 255); if (uv == 0) uv = (flags & 0x80) != 0 ? 2 : (flags & 4) != 0 ? 1 : 0;
             for (int l = 0; l < uv; l++) { var u = new Vec2[nv]; for (int i = 0; i < nv; i++) u[i] = new Vec2(s.F32(), s.F32()); if (l == 0) g.Uv0 = u; else if (l == 1) g.Uv1 = u; }
             s.Need(checked(nt * 8)); int tri = s.Pos; s.Pos += nt * 8;

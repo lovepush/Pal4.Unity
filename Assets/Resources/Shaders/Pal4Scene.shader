@@ -25,6 +25,8 @@ Shader "Pal4/Scene"
         _Crisp ("Trees: smooth edges of the leaves", Float) = 0
         _Twig ("Part of the picture with the twig", Vector) = (0,0,1,1)
         _BarkRun ("Size of the bark", Vector) = (1,1,0,0)
+        _EnvTex ("What a polished surface reflects", 2D) = "black" {}
+        _Env ("How strongly it does", Float) = 0
     }
     SubShader
     {
@@ -34,7 +36,7 @@ Shader "Pal4/Scene"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
             TEXTURE2D(_LightTex); SAMPLER(sampler_LightTex);
             CBUFFER_START(UnityPerMaterial)
-                float4 _MainTex_ST; float4 _LightTex_ST; float4 _Color; float4 _Saturation; float4 _Lit; float4 _Scroll; float4 _UvRow0; float4 _UvRow1; float _Cutoff; float _SrcBlend; float _DstBlend; float _ZWrite; float _Cull; float _Fade; float _Away; float4 _MainTex_TexelSize; float4 _Detail; float _Worn; float _Crisp; float4 _Twig; float4 _BarkRun;
+                float4 _MainTex_ST; float4 _LightTex_ST; float4 _Color; float4 _Saturation; float4 _Lit; float4 _Scroll; float4 _UvRow0; float4 _UvRow1; float _Cutoff; float _SrcBlend; float _DstBlend; float _ZWrite; float _Cull; float _Fade; float _Away; float4 _MainTex_TexelSize; float4 _Detail; float _Worn; float _Crisp; float4 _Twig; float4 _BarkRun; float _Env;
             CBUFFER_END
             float2 AnimUv(float2 uv) { return float2(dot(uv, _UvRow0.xy) + _UvRow0.z, dot(uv, _UvRow1.xy) + _UvRow1.z) + _Scroll.xy * _Time.y; }
             float4 _See; // x: distance of the player while the camera follows, 0 = off; y: aspect
@@ -132,6 +134,7 @@ Shader "Pal4/Scene"
             #endif
             #include "Pal4Mist.hlsl"
             TEXTURE2D(_BarkRelief); SAMPLER(sampler_BarkRelief);
+            TEXTURE2D(_EnvTex); SAMPLER(sampler_EnvTex);
             float4 _FireReach; // x: how far the light of a fire goes
             float4 _SunShade, _SunDim; // how bright the ground is in the shade (w: the sun shines), and which part of the light is left there
             struct A { float4 p : POSITION; float3 n : NORMAL; float4 c : COLOR; float2 uv : TEXCOORD0; float2 uv1 : TEXCOORD1; float2 worn : TEXCOORD3; SWAY };
@@ -199,6 +202,8 @@ Shader "Pal4/Scene"
                     r.rgb *= lerp(1.0, Shade(i.p, i.q.z), deep < 0.9 ? 0.4 : 1.0);
                     #endif
                 }
+                /* the picture lies around the eye, not around the thing; its left is on the right, as in a mirror */
+                UNITY_BRANCH if (_Env > 0.0) { float3 n = normalize(i.n); r.rgb += SAMPLE_TEXTURE2D(_EnvTex, sampler_EnvTex, 0.5 + 0.5 * float2(-dot(UNITY_MATRIX_V[0].xyz, n), dot(UNITY_MATRIX_V[1].xyz, n))).rgb * _Env; }
                 #if defined(_PAL4_THRIFTY)
                 r.rgb = Air(r.rgb, i.w, _DstBlend == 1.0);
                 #endif

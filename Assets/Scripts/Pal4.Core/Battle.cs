@@ -18,7 +18,7 @@ namespace Pal4.Core
     public sealed class Fighter : ICombatant
     {
         public sealed class Effect { public Row Skill; public Fighter Source; public int Turns; public int Limit => Skill.I("EXIST_TIME"); }
-        public string Name = ""; public int Id, Slot; public bool IsPlayer, Gone, AttacksAll, Ranged; public Row Row; public CombatStats Base; public CombatStats Stats { get; private set; }
+        public string Name = ""; public int Id, Slot; public bool IsPlayer, Gone, AttacksAll, Ranged; /* has what it is born with or wears */ internal bool Settled; public bool Boss => !IsPlayer && Row != null && Row.I("IS_BOSS") > 0; public Row Row; public CombatStats Base; public CombatStats Stats { get; private set; }
         public int Hp, Mp, Rage, TurnCount, AddedRage, Pending, ExtraAttacks; public float Gauge;
         internal CombatTables Tables;
         public int Level { get; set; } public int Race { get; set; } public bool Defending => Status[7] == 1;
@@ -34,7 +34,8 @@ namespace Pal4.Core
         {
             Row r = t.Find("Monster", id) ?? throw new ArgumentException("monster missing: " + id); Id = id; Name = r.S("MA_NAME"); Row = r; Base = CombatStats.Read(r.Table, r.Cells); Level = r.I("CA_LEVEL"); Race = r.I("RACE"); AttacksAll = r.I("PHYSICAL_ATK_TARGETT") == 1; Ranged = r.I("PHYSICAL_ATK_RANGE") != 0; AddedRage = r.I("MA_ATK_ADDED_RAGE");
             Magic.Clear(); Stunts.Clear(); Passive.Clear(); for (int i = 1; i <= 5; i++) { int m = r.I("MONSTER_MAGIC_" + i); if (m == 0) continue; if (t.Find("Magic", m) != null) Magic.Add(m); else if (t.Find("Stunt", m) != null) Stunts.Add(m); }
-            int passive = r.I("MONSTER_MAGIC_6"); if (passive != 0 && t.Find("Skill", passive) != null) Passive.Add(passive);
+            /* as in the original: what a monster knows and what lasts for ever is on it from the start, such as the shape a boss changes into */ for (int i = 1; i <= 5; i++) { int m = r.I("MONSTER_MAGIC_" + i); Row known = m == 0 ? null : t.Find("Stunt", m) ?? t.Find("Magic", m), s = known == null ? null : t.Find("Skill", known.I("ATTACHED_SKILL")); if (s != null && s.I("EXIST_TIME") == -1 && !Passive.Contains(s.I("ID"))) Passive.Add(s.I("ID")); }
+            int passive = r.I("MONSTER_MAGIC_6"); if (passive != 0 && t.Find("Skill", passive) != null && !Passive.Contains(passive)) Passive.Add(passive);
         }
         /// <summary>Recomputes stats from the base block and the lasting effects.</summary>
         public void Rebuild()
@@ -112,7 +113,8 @@ namespace Pal4.Core
             Row s = _b.Tables.Find("Skill", skill); if (s == null) { Unknown.Add(skill); return; } if (s.I("EXIST_TIME") == 0) { Run(skill, source, target); return; } if (!target.Active) return;
             if (target.Hidden && target != source) { _b.Emit(BattleEventKind.Immune, source, target); return; }
             if (s.I("FUNCTION") == 9100) for (int k = 4; k <= 7; k += 3) { int id = N(s, k), v = N(s, k + 1); float[] immune = id == 39 ? target.ImmuneA : id == 40 ? target.ImmuneB : null; if (immune != null && v > 0 && v < immune.Length && _b.Formulas.Roll() < immune[v]) { _b.Emit(BattleEventKind.Immune, source, target); return; } }
-            int mutex = s.I("MUTEX_ID"); target.Effects.RemoveAll(e => mutex != 0 ? e.Skill.I("MUTEX_ID") == mutex : e.Skill.I("ID") == skill); target.Effects.Add(new Fighter.Effect { Skill = s, Source = source }); target.Rebuild(); _b.Emit(BattleEventKind.StatusOn, source, target, 0, skill, s);
+            if (skill >= 17006 && skill <= 17010 && _b.Formulas.Roll() < target.ImmuneA[skill - 17005]) { _b.Emit(BattleEventKind.Immune, source, target); return; }
+            /* one of a kind: the old one goes, and that is told, or its picture would stay for ever. What somebody wears or is born with only steps back. */ int mutex = s.I("MUTEX_ID"); foreach (Fighter.Effect e in target.Effects.FindAll(e => e.Skill.I("ID") == skill || mutex != 0 && e.Skill.I("MUTEX_ID") == mutex && !target.Passive.Contains(e.Skill.I("ID")))) { target.Effects.Remove(e); _b.Emit(BattleEventKind.StatusOff, target, target, 0, e.Skill.I("ID"), e.Skill); } target.Effects.Add(new Fighter.Effect { Skill = s, Source = source }); target.Rebuild(); _b.Emit(BattleEventKind.StatusOn, source, target, 0, skill, s);
         }
         public void Remove(Fighter f, Predicate<Fighter.Effect> which) { foreach (Fighter.Effect e in f.Effects.FindAll(which)) { f.Effects.Remove(e); _b.Emit(BattleEventKind.StatusOff, f, f, 0, e.Skill.I("ID"), e.Skill); } f.Rebuild(); }
         public void Trigger(Fighter owner, int trigger, Fighter target) { foreach (Fighter.Effect e in owner.Effects.ToArray()) if (e.Skill.I("TRIGER") == trigger && owner.Effects.Contains(e)) Run(e.Skill.I("ID"), owner, target); }
@@ -190,7 +192,7 @@ namespace Pal4.Core
     public sealed class Battle
     {
         public readonly CombatTables Tables; public readonly CombatFormulas Formulas; public readonly BattleSkills Skills; public readonly IBattleBag Bag; public readonly List<Fighter> Party = new List<Fighter>(), Enemies = new List<Fighter>(); public readonly Queue<BattleEvent> Events = new Queue<BattleEvent>();
-        public readonly SortedDictionary<int, int> Loot = new SortedDictionary<int, int>(); public int LootMoney; public bool CanFlee = true, Fled; /// <summary>A scripted fight ends when this monster comes to its n-th turn: 0 lost, 1 won, 2 broken off. No turns, no such end.</summary>
+        public readonly SortedDictionary<int, int> Loot = new SortedDictionary<int, int>(); public int LootMoney; /* who felled the last of them */ public Fighter LastBlow; public bool CanFlee = true, Fled; /// <summary>A scripted fight ends when this monster comes to its n-th turn: 0 lost, 1 won, 2 broken off. No turns, no such end.</summary>
         public int Vip, VipTurns, VipResult = 1; int? _ruled; public float Clock; public IReadOnlyList<Row> AiConfigs => _config;
         readonly List<Row> _config = new List<Row>(), _property = new List<Row>(); readonly HashSet<Fighter> _robbed = new HashSet<Fighter>(); int _slot;
         public Battle(CombatTables t, Func<int> random, IBattleBag bag) { Tables = t; Formulas = new CombatFormulas(t, random); Bag = bag; Skills = new BattleSkills(this); _config.AddRange(t.All("AiConfig")); _property.AddRange(t.All("AiProperty")); }
@@ -201,7 +203,7 @@ namespace Pal4.Core
         /// Someone from the reserve takes the place of a member. Both the newcomer and the one who gave the order wait a full gauge.
         public void Replace(Fighter old, Fighter fresh, Fighter giver)
         {
-            int i = Party.IndexOf(old); if (i < 0 || fresh == null || fresh.Dead || Party.Contains(fresh)) throw new ArgumentException("replacement"); old.Status[7] = 0; fresh.Tables = Tables; Party[i] = fresh; fresh.Slot = old.Slot; Settle(fresh); fresh.Gauge = 0; if (giver != null) giver.Gauge = 0;
+            int i = Party.IndexOf(old); if (i < 0 || fresh == null || fresh.Dead || Party.Contains(fresh)) throw new ArgumentException("replacement"); old.Status[7] = 0; fresh.Tables = Tables; Party[i] = fresh; fresh.Slot = old.Slot; /* whoever comes back has kept everything */ if (fresh.Settled) fresh.Rebuild(); else Settle(fresh); fresh.Gauge = 0; if (giver != null) giver.Gauge = 0;
         }
         /// <param name="first">0 nobody, 1 the party, 2 the monsters act first.</param>
         public void Start(int first) { var all = All.Where(f => f.Active).ToList<ICombatant>(); float[] g = Formulas.StartGauges(all, f => first != 0 && ((Fighter)f).IsPlayer == (first == 1)); for (int i = 0; i < g.Length; i++) ((Fighter)all[i]).Gauge = g[i]; }
@@ -226,7 +228,7 @@ namespace Pal4.Core
             if (_empty != null && !_took) Emit(BattleEventKind.StealFailed, f, _empty); _took = false; _empty = null; f.Gauge = f.Active ? nextGauge : 0; int id = f.Pending; f.Pending = 0; if (id == 0 || !f.Active || Tables.Find("Monster", id) == null) return;
             f.Become(Tables, id); f.Effects.Clear(); Settle(f); Emit(BattleEventKind.Transform, f, f, 0, id);
         }
-        void Settle(Fighter f) { foreach (int p in f.Passive) { Row s = Tables.Find("Skill", p); if (s != null) f.Effects.Add(new Fighter.Effect { Skill = s, Source = f }); } f.Rebuild(); }
+        void Settle(Fighter f) { f.Settled = true; foreach (int p in f.Passive) { Row s = Tables.Find("Skill", p); if (s != null) f.Effects.Add(new Fighter.Effect { Skill = s, Source = f }); } f.Rebuild(); }
 
         public bool CanUse(Fighter f, BattleCommand c) => StatusRules.Allows(f, c) && (c != BattleCommand.Flee || CanFlee);
         public bool CanUseSkill(Fighter f, Row r, bool magic)
@@ -313,24 +315,26 @@ namespace Pal4.Core
                     if (!dead && t.Hidden && t != a) { Emit(BattleEventKind.Immune, a, t); continue; }
                     if (magic && t.IsPlayer != a.IsPlayer && StatusRules.Blocks(t, true)) { Emit(BattleEventKind.Immune, a, t); continue; }
                     if (t.IsPlayer != a.IsPlayer && Formulas.Roll() >= Formulas.HitRate(a, t) + r.F("HIT_EXTRA")) { Emit(BattleEventKind.Miss, a, t); continue; }
-                    Skills.Run(r.I("ATTACHED_SKILL"), a, t);
+                    Wake(a, t); Skills.Run(r.I("ATTACHED_SKILL"), a, t);
                     if (t.Active && t.IsPlayer != a.IsPlayer) { if (magic && elem >= 0 && elem < 5) Skills.Trigger(t, 7 + elem, t); if (offensive && t.Active) Skills.Trigger(t, 12, a); }
                 }
             }
             EndTurn(a);
         }
+        /// <summary>Whatever comes from the other side and hits wakes a sleeper, before it does its work: a second sleep takes hold again.</summary>
+        void Wake(Fighter a, Fighter t) { if (t.Active && t.IsPlayer != a.IsPlayer && t.Status[1] == 4) Skills.Cure(t, 40, 4); }
         public void UseItem(Fighter a, int id, Fighter chosen)
         {
             Row r = Tables.Find("Property", id); if (r == null || Bag.Count(id) <= 0 || !CanUse(a, BattleCommand.Item)) { EndTurn(a); return; } Bag.Add(id, -1); bool dead = ForDead(r, "PA_ATTACHED_SKILL"); List<Fighter> targets = Reach(a, r.I("TARGET"), chosen, dead); Emit(BattleEventKind.Item, a, targets.FirstOrDefault(), 0, id, r);
-            foreach (Fighter t in targets) { if (!dead && !t.Active) continue; if (!dead && t.Hidden && t != a) { Emit(BattleEventKind.Immune, a, t); continue; } Skills.Run(r.I("PA_ATTACHED_SKILL"), a, t); }
+            foreach (Fighter t in targets) { if (!dead && !t.Active) continue; if (!dead && t.Hidden && t != a) { Emit(BattleEventKind.Immune, a, t); continue; } Wake(a, t); Skills.Run(r.I("PA_ATTACHED_SKILL"), a, t); }
             EndTurn(a);
         }
         public void Defend(Fighter a) { a.Status[7] = 1; Emit(BattleEventKind.Defend, a, a); Skills.Trigger(a, 14, a); EndTurn(a, CombatFormulas.FullGauge * 0.5f); }
         public void Flee(Fighter a)
         {
-            var o = Other(a).Where(f => f.Active).ToList(); float luck = o.Count == 0 ? 0 : o.Sum(f => f.Stats[Stat.Luck]) / o.Count; bool ok = CanFlee && Formulas.Roll() < Formulas.FleeRate(a.Stats[Stat.Luck], luck); if (!ok) { a.Status[7] = 2; Emit(BattleEventKind.FleeFailed, a, a); } else if (a.IsPlayer) Escape(a); else { a.Gone = true; Emit(BattleEventKind.Flee, a, a); } EndTurn(a);
+            var o = Other(a).Where(f => f.Active).ToList(); float luck = o.Count == 0 ? 0 : o.Sum(f => f.Stats[Stat.Luck]) / o.Count; bool ok = CanFlee && !(a.IsPlayer && o.Any(f => f.Boss)) && Formulas.Roll() < Formulas.FleeRate(a.Stats[Stat.Luck], luck); if (!ok) { a.Status[7] = 2; Emit(BattleEventKind.FleeFailed, a, a); } else if (a.IsPlayer) Escape(a); else { a.Gone = true; Emit(BattleEventKind.Flee, a, a); } EndTurn(a);
         }
-        internal void Escape(Fighter a) { if (!CanFlee) { Emit(BattleEventKind.FleeFailed, a, a); return; } if (a.IsPlayer) Fled = true; else a.Gone = true; Emit(BattleEventKind.Flee, a, a); }
+        internal void Escape(Fighter a) { /* nobody runs from a boss */ if (!CanFlee || a.IsPlayer && Enemies.Any(f => f.Boss)) { Emit(BattleEventKind.FleeFailed, a, a); return; } if (a.IsPlayer) Fled = true; else a.Gone = true; Emit(BattleEventKind.Flee, a, a); }
 
         internal void ChangeHp(Fighter a, Fighter t, int delta, bool critical, bool attack, bool elemental = false, bool wounded = true)
         {
@@ -346,11 +350,12 @@ namespace Pal4.Core
             int before = t.Hp; t.Hp = Math.Max(delta < 0 ? CombatAids.Least(t) : 0, Math.Min(t.MaxHp, t.Hp + delta)); /* a gain is told as it has really been, a loss as it was dealt; Id=1 marks non-wounding damage (fend-off -1, poison, reflect) */ if (delta < 0) Emit(BattleEventKind.Damage, a, t, -delta, attack && wounded ? 0 : 1, null, critical); else if (t.Hp > before) Emit(BattleEventKind.Heal, a, t, t.Hp - before);
             if (before > 0 && t.Hp == 0)
             {
+                if (t.Status[5] != 1 && a != null && a.IsPlayer && !t.IsPlayer) LastBlow = a;
                 if (t.Status[5] == 1)
                 {
                     Skills.Cure(t, 44); t.Status[5] = 0; t.Hp = t.MaxHp; Emit(BattleEventKind.Revive, t, t, t.Hp); return;
                 }
-                t.Effects.RemoveAll(e => e.Limit > 0); t.Rebuild(); t.Rage = t.IsPlayer ? t.Rage : 0; t.Gauge = 0; Emit(BattleEventKind.Death, a, t);
+                /* the dead keep nothing but what they wear or are born with: whoever is raised is not poisoned any more */ t.Effects.Clear(); Settle(t); t.Rage = t.IsPlayer ? t.Rage : 0; t.Gauge = 0; Emit(BattleEventKind.Death, a, t);
             }
         }
         // ---- for testers: what happens is told like everything else
@@ -405,6 +410,8 @@ namespace Pal4.Core
         {
             int exp = 0; foreach (Fighter m in Enemies) { if (!m.Dead || m.Row == null) continue; exp += m.Row.I("CA_EXPERIENCE"); LootMoney += (int)Formulas.Range(m.Row.I("MA_MIN_DROP_MONEY"), m.Row.I("MA_MAX_DROP_MONEY")); for (int i = 1; i <= 4; i++) { int id = m.Row.I("MDT_" + i + "_ID"); if (id != 0 && Formulas.Roll() <= m.Row.F("MDT_" + i + "_RATE")) AddLoot(id); } } return exp;
         }
+        /// <summary>The share of one member: the reserve and a quick fight bring a little less, the last blow a little more, the dead nothing.</summary>
+        public int Share(int exp, Fighter f, bool quick) { if (f != null && f.Dead) return 0; double e = exp; if (f == null) e *= Tables.Formula(30); if (quick) e *= Tables.Formula(31); if (f != null && f == LastBlow) e *= 1.0 + Tables.Formula(29); return (int)e; }
         /// <summary>The part of the loot that was given for the rank.</summary>
         public readonly Dictionary<int, int> Rewards = new Dictionary<int, int>();
         void AddLoot(int id) { Loot.TryGetValue(id, out int n); Loot[id] = n + 1; }

@@ -41,7 +41,7 @@ static class BattleTests
     public static int Run(string root, int battles)
     {
         var sw = Stopwatch.StartNew(); int won = 0, lost = 0, fled = 0, endless = 0, turns = 0; var ranks = new int[5]; var unknown = new ConcurrentDictionary<int, int>(); CombatTables first = Load(root); int[] monsters = first.Index("Monster").Keys.OrderBy(i => i).ToArray();
-        VerifyFixes(first);
+        VerifyFixes(first); VerifyAudit(first);
         // Every table row that can be used must run without an error, on both sides.
         var one = new Random(5); foreach (string table in new[] { "Magic", "Stunt", "Property" }) foreach (CombatTables.Row row in first.Index(table).Values) for (int side = 0; side < 2; side++) for (int n = 0; n < 6; n++)
         {
@@ -73,6 +73,26 @@ static class BattleTests
         foreach (BattleEventKind k in Enum.GetValues(typeof(BattleEventKind))) if (!Seen.ContainsKey(k.ToString())) Console.WriteLine("never seen: " + k); Console.WriteLine("unknown ids " + string.Join(" ", unknown.OrderBy(k => k.Key).Select(k => k.Key + "x" + k.Value))); Console.WriteLine(Bad.Count + " kinds of error"); foreach (var k in Bad.OrderByDescending(k => k.Value).Take(25)) Console.WriteLine($"  {k.Value,6} {k.Key}"); return Bad.IsEmpty ? 0 : 1;
     }
 
+    /// What the change lists of OpenPAL4 told about fights: bosses, shapes, sleepers, immunity, the dead, the reserve, and who gets how much.
+    static void VerifyAudit(CombatTables t)
+    {
+        var g = new CombatGrowth(t); Battle Make(Func<int> roll, params int[] monsters) { var b = new Battle(t, roll, new Bag { Money = 100000 }); for (int p = 0; p < 3; p++) b.Join(Player(t, g, p, 60)); foreach (int m in monsters) b.Join(Fighter.Monster(t, m)); foreach (Fighter f in b.All) f.Rage = 100; return b; }
+        int boss = t.All("Monster").First(r => r.I("IS_BOSS") > 0).I("MONSTER_ID"), plain = t.All("Monster").First(r => r.I("IS_BOSS") == 0 && r.I("CA_LEVEL") > 0).I("MONSTER_ID");
+        for (int roll = 0; roll < 100; roll += 9) { int own = roll; Battle b = Make(() => own, boss); b.BeginTurn(b.Party[0]); b.Flee(b.Party[0]); Need(!b.Fled && !b.Over, "fled from a boss"); }
+        { Battle b = Make(() => 0, plain); b.BeginTurn(b.Party[0]); b.Flee(b.Party[0]); Need(b.Fled, "a plain monster lets nobody go"); }
+        { Fighter f = Fighter.Monster(t, 2589); Need(f.Boss && f.Passive.Count > 0, "2589 does not know its other shape"); foreach (int id in new[] { 2592, 2603, 2604, 2605, 2606 }) if (t.Find("Monster", id) != null) Need(Fighter.Monster(t, id).Passive.Count > 0, "no shapes: " + id); }
+        {
+            var r = new Random(3); Battle b = Make(() => r.Next(100), 2589); Fighter f = b.Enemies[0]; int changed = 0; for (int n = 0; n < 40 && f.Id == 2589; n++) { foreach (Fighter p in b.Party) p.Hp = p.MaxHp; if (n == 20) { Need(f.Id == 2589, "2589 changed too early"); f.Hp = (int)(f.MaxHp * 0.35f); } if (b.BeginTurn(f)) b.Decide(f); while (b.Events.Count > 0) if (b.Events.Dequeue().Kind == BattleEventKind.Transform) changed++; } Need(f.Id != 2589 && changed == 1, $"2589 ends as {f.Id} after {changed} changes");
+        }
+        {
+            Battle b = Make(() => 50, plain); Fighter a = b.Party[0], z = b.Party[1]; float[] was = z.Stats.Main.ToArray(); int kept = z.Effects.Count; Fighter d = Player(t, g, 3, 60); b.Replace(z, d, null); b.Replace(d, z, null); Need(z.Effects.Count == kept && z.Stats.Main.SequenceEqual(was), $"the one who came back has {z.Effects.Count} effects instead of {kept}");
+            CombatTables.Row bad = t.All("Skill").FirstOrDefault(s => s.I("ID") >= 17006 && s.I("ID") <= 17010 && s.I("EXIST_TIME") != 0); if (bad != null) { b.Skills.Apply(z, bad.I("ID"), b.Enemies[0]); int with = z.Effects.Count; b.Events.Clear(); b.Skills.Apply(z, bad.I("ID"), b.Enemies[0]); Need(z.Effects.Count == with && b.Events.Any(e => e.Kind == BattleEventKind.StatusOff), "a state that is renewed does not end the old one"); }
+            z.Hp = 1; b.BeginTurn(b.Enemies[0]); for (int n = 0; n < 200 && z.Hp > 0; n++) { z.Hp = 1; b.Attack(b.Enemies[0], z); if (z.Hp > 0) b.BeginTurn(b.Enemies[0]); } Need(z.Hp > 0 || z.Effects.Count == kept, $"the dead keep {z.Effects.Count} effects instead of {kept}");
+        }
+        {
+            Battle b = Make(() => 50, plain); Fighter a = b.Party[0], down = b.Party[1]; down.Hp = 0; int one = b.Share(1000, a, false); Need(b.Share(1000, down, false) == 0, "the dead learn"); Need(b.Share(1000, null, false) == (int)(1000.0 * t.Formula(30)) && b.Share(1000, a, true) == (int)(1000.0 * t.Formula(31)), "shares of the reserve and of a quick fight"); b.LastBlow = a; Need(b.Share(1000, a, false) > one, "nothing for the last blow");
+        }
+    }
     static void VerifyFixes(CombatTables t)
     {
         var g = new CombatGrowth(t);

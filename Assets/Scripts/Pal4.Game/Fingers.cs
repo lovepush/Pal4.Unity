@@ -92,6 +92,8 @@ namespace Pal4.Game
             if (!_on) return; c.Move += _stick; c.Look += _look * Turn * turn; if (_pinch != 1) c.Pinch = _pinch; c.Hold |= _held; c.Next |= _wantNext; c.Skill |= _wantSkill; c.Mark |= _wantMark; if (_poke.HasValue) c.Poke = _poke; _wantNext = _wantSkill = _wantMark = false; _look = Vector2.zero; _pinch = 1; _poke = null;
         }
         /// Once in every frame, with what there is to do here.
+        /// On a screen that can be touched the buttons may stay, whatever else is used.
+        public static bool Always => Options.TouchAlways && (Phone || UnityEngine.InputSystem.Touchscreen.current != null);
         public void Show(bool on, string label)
         {
             if (_on != on) { _on = on; _group.blocksRaycasts = on; Drop(); } _seen = Mathf.MoveTowards(_seen, on ? 1 : 0, Time.unscaledDeltaTime * 7); if (_group.alpha != _seen) _group.alpha = _seen; if (!on) return;

@@ -12,7 +12,7 @@
   `-field M14/1 -progress 100600` = 野外遇敌、天气、滤镜（加 `-leap 1` 则是跳跃、解毒、随从）
   `-tale M01/1 -entry func2004 -progress 10602 [-words 拼了]` = 放一段剧情并拍下说到这些字时的画面；`-chests M01/1,M01/2` = 逐个开宝箱、拾取，再存读档核对；
   `-chime Q02/Q02 -progress 80100` = 界面音效、滚轮、小地图开合、视距；`-shapes 1680x720,960x720 [-view title,menu,talk,fight]` = 开着窗口改变画面比例；场景写成 `Q02/N10:N10b` 指定同一地图的某个版本
-  `-blows 1:BtnAttack:0:2,0:BtnStunt:5502:5 [-monster 2597]` = 每次出手打几下（谁:指令:编号:应有段数）；`-scenes M01/1 -entry func2004` = 转身、立绘、分页、自动剧情、倍速、跳过；`-near M01/3` = 镜头距离、提示框、数字、跳过影片；
+  `-blows 1:BtnAttack:0:2,0:BtnStunt:5502:5 -monster 2597` = 每次出手打几下（谁:指令:编号:应有段数；默认的怪物血少，多段的招打不完）；`-scenes M01/1 -entry func2004` = 转身、立绘、分页、自动剧情、倍速、跳过；`-near M01/3` = 镜头距离、提示框、数字、跳过影片；
   `-fixes Q01/Q01 [-things 1,2] [-left MN002,MN003] [-parts things,fights,saves]` = 爬藤、遗留的人物、进战斗的画面、R 键、战后免疫、导出存档；
   `-returns Q02/Q02 -parts arrive [-doors func1001,func1002]` = 过门和读档后镜头在人物身后；`-parts chest [-from Q02/N02]` = 开箱、拾取、离开再回来；`-parts dark -entry func2002 [-pace 10]` = 跳过（或高倍速放完）剧情后战斗画面正常；`-parts map` = 黑幕下打开大地图；`-parts aim` = 逐个敌人出手时的朝向；
   `-mends M02/1 [-parts sky,theft,purse,revive,crit,click,end]` = 天空、偷窃、失去金钱、复活的血条、暴击特效、点空白处攻击、战后结算；`-parts stunts [-stunts 5501,5502] [-garb 1] [-team 123]` = 特技放完身上不留特效；`-mends Q02/Q02 -parts music,wheel,walk,notes` = 音乐切换、滚轮、自动行走、提示框；`-mends Q02/Q02 -parts aim` = 特效里飞出去的东西朝着自己的去向（上清破云剑、千方残光剑的剑尖和落下的冰块朝下，火晶朝上）；`-tale … -listen 1` = 剧情结束后接回场景曲
@@ -21,6 +21,7 @@
   `-stages M02A,M17A [-views usual,sky,back,side] [-packs base-clouds] [-lenses 1] [-move 1] [-cost 1] [-list BtnStunt]` = 逐个战斗场景：插件开关前后、景深、会动的部分、耗时、指令列表；
   `-lensshapes Q02/Q02 [-yaw 40]` = 四种焦外款式、旋焦、暗角；`-repairs M02/1 -parts joint [-mash] [-low] [-combo] [-long]` = 合击后各人的行动条和回合（`-mash` 连续按确定）；
   `-scenery … -of base-clouds -skies 1` = 找空旷处看天；`-scenery … -of base-clouds -flows 1` = 找瀑布和溪流，高级水面开关前后
+  `-audit Q01/Q01 -touch [-parts sound,saves,resume,steps,monsters,orbs,pads,puzzle,glow,shake,night,broken]` = 换声音设备后音乐接着放、坏存档读副本、导入存档包、程序被系统结束后接着玩、脚步声、怪物放弃追赶、宝珠机关和反光、手柄、拼图拖动、武器拖尾和注灵光效（`-spells 8061,8077 -who 0123`）、镜头抖动（`-shakes H_082`）、日夜音乐、读不出的场景退回标题；全部跑要几分钟，可以按 `-parts` 分成几份同时跑；`broken` 里的一条 `no scene model` 是故意造成的，不计入错误
   `-notice 1`（或 `-notice pad`，用手柄按最后一下）= 启动时的两页说明：五种画面比例、翻页的按键、进入标题；其他测试都跳过这两页
 
 - 触屏：`-fingers Q02/Q02 -touch` = 用模拟的手指走动、转镜头、拉远、点人物、对话、菜单、战斗；`-touch` 让电脑按手机的方式显示，`-cutout 40,20` 模拟左右两边的摄像头开孔（界面单位）

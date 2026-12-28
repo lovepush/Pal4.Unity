@@ -61,7 +61,7 @@ namespace Pal4.Game
             Devices(out Action back); Mouse m = InputSystem.AddDevice<Mouse>(); m.MakeCurrent(); Vector2 middle = new Vector2(Screen.width, Screen.height) * 0.5f;
             foreach (string kind in new[] { "way", "place", "wild" })
             {
-                _g.Rig.Follow(); yield return Wait(5); float yaw = _g.Rig.Yaw, pitch = _g.Rig.Pitch; InputSystem.QueueStateEvent(m, new MouseState { position = middle }); yield return Wait(3);
+                _g.Rig.Follow(); /* not at the end of its way */ _g.Rig.Pitch = 35; yield return Wait(5); float yaw = _g.Rig.Yaw, pitch = _g.Rig.Pitch; InputSystem.QueueStateEvent(m, new MouseState { position = middle }); yield return Wait(3);
                 for (int i = 0; i <= 20; i++) { Vector2 at = middle + new Vector2(8, 3) * i; var s = new MouseState { position = at, delta = i == 0 || kind == "place" ? Vector2.zero : kind == "wild" ? new Vector2(30000, 20000) : new Vector2(8, 3) }.WithButton(MouseButton.Right); InputSystem.QueueStateEvent(m, s); yield return null; }
                 yield return null; float turned = Mathf.DeltaAngle(yaw, _g.Rig.Yaw), tipped = _g.Rig.Pitch - pitch; InputSystem.QueueStateEvent(m, new MouseState { position = middle }); yield return Wait(4); float rest = Mathf.Abs(Mathf.DeltaAngle(yaw + turned, _g.Rig.Yaw)); Expect(Mathf.Abs(turned) > 20 && Mathf.Abs(turned) < 80 && Mathf.Abs(tipped) > 2 && rest < 1, $"right button, a mouse with its {kind}: turned {turned:0.0}, tipped {tipped:0.0}, afterwards {rest:0.0}"); _g.CloseWindows(); yield return Wait(3);
             }

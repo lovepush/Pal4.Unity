@@ -56,23 +56,50 @@ namespace Pal4.Game
         public static void ClearFadeCache() { foreach (Material f in _fadeCache.Values) if (f != null) Object.Destroy(f); _fadeCache.Clear(); }
     }
 
+    /// The shine of polished things. A file beside the model (JQV_JQV1.eff) names a picture that the surface reflects, and how strongly.
+    public static class Gloss
+    {
+        const string Cpk = "matfx.cpk", Home = "gamedata\\MatFX\\"; static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string dir, string name, float share)> Known = new System.Collections.Concurrent.ConcurrentDictionary<string, (string, string, float)>(System.StringComparer.OrdinalIgnoreCase); static readonly int EnvId = Shader.PropertyToID("_Env"), TexId = Shader.PropertyToID("_EnvTex");
+        /// May run on any thread. The share is 0 for what does not shine; the files with other kinds of light in them (relief) belong to those.
+        static (string dir, string name, float share) Of(string cpk, string dir, string model, string picture)
+        {
+            if (string.IsNullOrEmpty(picture)) return default; return Known.GetOrAdd(cpk + "|" + dir + model + "_" + picture + ".eff", _ =>
+            {
+                try
+                {
+                    byte[] b = GameData.Read(cpk, dir + model + "_" + picture + ".eff"); if (b == null) return default; var r = new ByteReader(b); var w = new uint[8]; for (int i = 0; i < 8; i++) w[i] = r.U32(); r.Text(); string p = r.Text(); float share = System.BitConverter.ToSingle(System.BitConverter.GetBytes(w[6]), 0);
+                    if (w[0] != 0 || w[2] != 0 || w[3] != 0 || w[4] == 0 || !(share > 0 && share <= 4) || !p.StartsWith(Home, System.StringComparison.OrdinalIgnoreCase) || !GameData.Has(Cpk, p.Substring(Home.Length))) return default; p = p.Substring(Home.Length); int cut = p.LastIndexOf('\\') + 1; return (p.Substring(0, cut), p.Substring(cut), share);
+                }
+                catch (System.Exception e) when (!(e is System.OutOfMemoryException)) { Debug.LogWarning($"shine of {model}: {e.Message}"); return default; }
+            });
+        }
+        public static void Collect(string cpk, string dir, string model, string picture, HashSet<(string, string, string)> to) { var g = Of(cpk, dir, model, picture); if (g.share > 0) to.Add((Cpk, g.dir, g.name)); }
+        public static void On(Material m, string cpk, string dir, string model, string picture) { var g = Of(cpk, dir, model, picture); if (g.share <= 0 || m == null || !m.HasProperty(EnvId)) return; LoadedTexture t = Textures.Get(Cpk, g.dir, g.name); if (t?.Texture == null) return; m.SetTexture(TexId, t.Texture); m.SetFloat(EnvId, g.share); }
+        /// Only what is stiff and has directions of its own can reflect.
+        public static void On(List<Batch.Piece> l, string cpk, string dir, string model, string picture) { if (l.TrueForAll(p => p.Normals)) foreach (Batch.Piece p in l) On(p.Material, cpk, dir, model, picture); }
+        public static void On(Actor a, string dir, string picture)
+        {
+            if (a.Model == null || !a.Model.Clump.Geometries.TrueForAll(g => g.Hook.Length > 0 || g.Normals != null && g.BoneIndices == null)) return; foreach (Renderer r in a.GetComponentsInChildren<Renderer>(true)) foreach (Material m in r.sharedMaterials) On(m, "palobject.cpk", dir + "\\", dir, picture);
+        }
+    }
+
     /// Triangles that share one material, collected from many sectors or atomics.
     public sealed class Batch
     {
         public RwMaterial Material; readonly List<Vector3> _v = new List<Vector3>(), _n = new List<Vector3>(); readonly List<Color32> _c = new List<Color32>(); readonly List<Vector2> _a = new List<Vector2>(), _b = new List<Vector2>(); readonly List<int> _i = new List<int>(); bool _normals;
         public int Triangles => _i.Count / 3;
-        public void Add(RwMesh g, List<int> triangles, Mat? frame)
+        public void Add(RwMesh g, List<int> triangles, Mat? frame, bool lit = false, bool turned = false)
         {
             var map = new int[g.Positions.Length];
             foreach (int s in triangles)
             {
                 if (map[s] == 0)
                 {
-                    Vec3 p = g.Positions[s]; if (frame.HasValue) p = frame.Value.Point(p); _v.Add(Space.V(p)); map[s] = _v.Count; Vec3 n = g.Normals != null ? g.Normals[s] : new Vec3(0, 1, 0); _normals |= g.Normals != null; if (frame.HasValue) n = frame.Value.Dir(n); _n.Add(Space.V(n));
-                    uint c = g.Colors != null ? g.Colors[s] : 0xffffffff; _c.Add(new Color32((byte)c, (byte)(c >> 8), (byte)(c >> 16), (byte)(c >> 24))); _a.Add(Uv(g.Uv0, s)); _b.Add(Uv(g.Uv1 ?? g.Uv0, s));
+                    Vec3 p = g.Positions[s]; if (frame.HasValue) p = frame.Value.Point(p); _v.Add(Space.V(p)); map[s] = _v.Count; Vec3 n = g.Normals != null ? g.Normals[s] : new Vec3(0, 1, 0); _normals |= g.Normals != null; if (frame.HasValue) n = frame.Value.Dir(n); _n.Add(turned ? -Space.V(n) : Space.V(n));
+                    uint c = g.Colors != null && !lit ? g.Colors[s] : 0xffffffff; _c.Add(new Color32((byte)c, (byte)(c >> 8), (byte)(c >> 16), (byte)(c >> 24))); _a.Add(Uv(g.Uv0, s)); _b.Add(Uv(g.Uv1 ?? g.Uv0, s));
                 }
             }
-            for (int i = 0; i < triangles.Count; i += 3) { _i.Add(map[triangles[i]] - 1); _i.Add(map[triangles[i + 2]] - 1); _i.Add(map[triangles[i + 1]] - 1); }
+            for (int i = 0; i < triangles.Count; i += 3) { int two = turned ? 1 : 2; _i.Add(map[triangles[i]] - 1); _i.Add(map[triangles[i + two]] - 1); _i.Add(map[triangles[i + 3 - two]] - 1); }
         }
         static Vector2 Uv(Vec2[] u, int i) => u == null ? Vector2.zero : new Vector2(u[i].X, 1 - u[i].Y);
         public Mesh Build(string name)
@@ -88,16 +115,23 @@ namespace Pal4.Game
         }
         static string Key(RwMaterial m) => m.Texture + "|" + m.Lightmap + "|" + m.Color + "|" + m.UvAnimKey;
         public static List<Batch> World(List<RwMesh> sectors) { var d = new Dictionary<string, Batch>(); foreach (RwMesh g in sectors) foreach (var p in g.Parts) Of(d, p.Key).Add(g, p.Value, null); return new List<Batch>(d.Values); }
-        public static List<Batch> Clump(RwClump c, bool rootIdentity = false)
+        /// "Thing": an object that is carried or stands about; one whose own light is black gets that of the scene. "Side" knows the parts that are stored inside out.
+        public static List<Batch> Clump(RwClump c, bool rootIdentity = false, bool thing = false, System.Func<int, RwMaterial, int, Shells.Side> side = null)
         {
             var d = new Dictionary<string, Batch>(); Mat[] w = c.WorldFrames(rootIdentity);
-            foreach (RwAtomic a in c.Atomics) { RwMesh g = c.Geometries[a.Geometry]; if (!a.Visible || g.Hook.Length > 0) continue; foreach (var p in g.Parts) Of(d, p.Key).Add(g, p.Value, w[a.Frame]); }
+            for (int i = 0; i < c.Atomics.Count; i++)
+            {
+                RwAtomic a = c.Atomics[i]; RwMesh g = c.Geometries[a.Geometry]; if (!a.Visible || g.Hook.Length > 0) continue; foreach (var p in g.Parts)
+                {
+                    bool lit = thing && g.Unlit && p.Key.Texture.Length > 0; Shells.Side s = side == null ? Shells.Side.AsStored : side(i, p.Key, p.Value.Count / 3); Batch b = Of(d, p.Key); if (s != Shells.Side.Outside) b.Add(g, p.Value, w[a.Frame], lit); if (s != Shells.Side.AsStored) b.Add(g, p.Value, w[a.Frame], lit, true);
+                }
+            }
             return new List<Batch>(d.Values);
         }
         static Batch Of(Dictionary<string, Batch> d, RwMaterial m) { string k = Key(m); if (!d.TryGetValue(k, out Batch b)) d[k] = b = new Batch { Material = m }; return b; }
         public static void Collect(List<Batch> l, string cpk, string dir, HashSet<(string, string, string)> to) { foreach (Batch b in l) { if (!string.IsNullOrEmpty(b.Material.Texture)) to.Add((cpk, dir, b.Material.Texture)); if (!string.IsNullOrEmpty(b.Material.Lightmap)) to.Add((cpk, dir, b.Material.Lightmap)); } }
         public void AddTo(Collision c) { for (int i = 0; i + 2 < _i.Count; i += 3) c.Add(_v[_i[i]], _v[_i[i + 1]], _v[_i[i + 2]]); }
-        public sealed class Piece { public string Name; public Mesh Mesh; public Material Material; public bool Water, Flat; public string[] UvAnims; }
+        public sealed class Piece { public string Name; public Mesh Mesh; public Material Material; public bool Water, Flat, Normals; public string[] UvAnims; }
         public static List<Piece> Prepare(List<Batch> l, string cpk, string dir, Render.Kind kind, SceneLook look, LoadedTexture replacement = null)
         {
             var todo = new List<(Batch b, bool water, bool flat)>(); foreach (Batch b in l) { if (b.Triangles > 0 && (kind == Render.Kind.Water || kind == Render.Kind.Layer) && WaterFace.Is(System.IO.Path.GetFileNameWithoutExtension(b.Material.Texture ?? ""))) foreach (var p in b.Levels()) todo.Add((p.piece, true, p.flat)); else todo.Add((b, false, false)); }
@@ -106,8 +140,8 @@ namespace Pal4.Game
             {
                 if (b.Triangles == 0) continue; string n = b.Material.Texture.Length > 0 ? b.Material.Texture : "untextured"; Mesh mesh = b.Build(n);
                 Material mat = Render.Material(replacement ?? Textures.Get(cpk, dir, b.Material.Texture), Textures.Get(cpk, dir, b.Material.Lightmap), b.Material.Color, kind, look);
-                if ((kind == Render.Kind.Actor || kind == Render.Kind.Object) && mat.GetFloat("_Cull") == 0 && Render.TwoLayers(b._v, b._i)) mat.SetFloat("_Cull", 2);
-                pieces.Add(new Piece { Name = n, Mesh = mesh, Material = mat, Water = water, Flat = flat, UvAnims = b.Material.UvAnims });
+                if ((kind == Render.Kind.Actor || kind == Render.Kind.Object || kind == Render.Kind.Water) && mat.GetFloat("_Cull") == 0 && Render.TwoLayers(b._v, b._i)) mat.SetFloat("_Cull", 2);
+                pieces.Add(new Piece { Name = n, Mesh = mesh, Material = mat, Water = water, Flat = flat, Normals = b._normals, UvAnims = b.Material.UvAnims });
             }
             return pieces;
         }
@@ -181,33 +215,36 @@ namespace Pal4.Game
     /// Triangle soup with a flat grid: highest floor lookup and wall push-out.
     public sealed class Collision
     {
-        Vector3[] _t = new Vector3[768]; /* the room each piece takes, a little more: most questions end here */ Bounds2[] _box = new Bounds2[256]; int _n; struct Bounds2 { public float X0, X1, Z0, Z1, Y0, Y1; } readonly Dictionary<long, List<int>> _grid = new Dictionary<long, List<int>>(Mixed.One); readonly float Cell; public Collision(float cell = 64) { Cell = cell; } public int Count => _n;
+        Vector3[] _t = new Vector3[768]; /* the room each piece takes, a little more: most questions end here */ Bounds2[] _box = new Bounds2[256]; uint[] _tone = new uint[256]; /* the colour that at least two corners share, 0 without */ int _n; struct Bounds2 { public float X0, X1, Z0, Z1, Y0, Y1; } readonly Dictionary<long, List<int>> _grid = new Dictionary<long, List<int>>(Mixed.One); readonly float Cell; public Collision(float cell = 64) { Cell = cell; } public int Count => _n;
         static long Key(int x, int z) => (long)x << 32 | (uint)z;
         public void Add(RwClump c)
         {
             if (c == null) return; Mat[] w = c.WorldFrames();
             if (c.Atomics.Count > 0) foreach (RwAtomic a in c.Atomics) Add(c.Geometries[a.Geometry], w[a.Frame]); else foreach (RwMesh g in c.Geometries) Add(g, Mat.Identity);
         }
-        void Add(RwMesh g, Mat m) { foreach (var p in g.Parts) for (int i = 0; i + 2 < p.Value.Count; i += 3) Add(Space.V(m.Point(g.Positions[p.Value[i]])), Space.V(m.Point(g.Positions[p.Value[i + 1]])), Space.V(m.Point(g.Positions[p.Value[i + 2]]))); }
-        public void Add(Vector3 a, Vector3 b, Vector3 c)
+        void Add(RwMesh g, Mat m) { foreach (var p in g.Parts) for (int i = 0; i + 2 < p.Value.Count; i += 3) { int x = p.Value[i], y = p.Value[i + 1], z = p.Value[i + 2]; uint tone = 0; if (g.Colors != null) { uint a = g.Colors[x] | 0xff000000, b = g.Colors[y] | 0xff000000, c = g.Colors[z] | 0xff000000; tone = a == b || a == c ? a : b == c ? b : 0; } Add(Space.V(m.Point(g.Positions[x])), Space.V(m.Point(g.Positions[y])), Space.V(m.Point(g.Positions[z])), tone); } }
+        public void Add(Vector3 a, Vector3 b, Vector3 c, uint tone = 0)
         {
-            int id = _n++; if (id == _box.Length) { System.Array.Resize(ref _box, id * 2); System.Array.Resize(ref _t, id * 6); } _t[id * 3] = a; _t[id * 3 + 1] = b; _t[id * 3 + 2] = c; { float lx = Mathf.Min(a.x, Mathf.Min(b.x, c.x)), hx = Mathf.Max(a.x, Mathf.Max(b.x, c.x)), ly = Mathf.Min(a.y, Mathf.Min(b.y, c.y)), hy = Mathf.Max(a.y, Mathf.Max(b.y, c.y)), lz = Mathf.Min(a.z, Mathf.Min(b.z, c.z)), hz = Mathf.Max(a.z, Mathf.Max(b.z, c.z)), more = 0.02f + 0.005f * (hx - lx + hy - ly + hz - lz); _box[id] = new Bounds2 { X0 = lx - more, X1 = hx + more, Y0 = ly - more, Y1 = hy + more, Z0 = lz - more, Z1 = hz + more }; } int x0 = F(Mathf.Min(a.x, Mathf.Min(b.x, c.x))), x1 = F(Mathf.Max(a.x, Mathf.Max(b.x, c.x))), z0 = F(Mathf.Min(a.z, Mathf.Min(b.z, c.z))), z1 = F(Mathf.Max(a.z, Mathf.Max(b.z, c.z)));
+            int id = _n++; if (id == _box.Length) { System.Array.Resize(ref _box, id * 2); System.Array.Resize(ref _t, id * 6); System.Array.Resize(ref _tone, id * 2); } _tone[id] = tone; _t[id * 3] = a; _t[id * 3 + 1] = b; _t[id * 3 + 2] = c; { float lx = Mathf.Min(a.x, Mathf.Min(b.x, c.x)), hx = Mathf.Max(a.x, Mathf.Max(b.x, c.x)), ly = Mathf.Min(a.y, Mathf.Min(b.y, c.y)), hy = Mathf.Max(a.y, Mathf.Max(b.y, c.y)), lz = Mathf.Min(a.z, Mathf.Min(b.z, c.z)), hz = Mathf.Max(a.z, Mathf.Max(b.z, c.z)), more = 0.02f + 0.005f * (hx - lx + hy - ly + hz - lz); _box[id] = new Bounds2 { X0 = lx - more, X1 = hx + more, Y0 = ly - more, Y1 = hy + more, Z0 = lz - more, Z1 = hz + more }; } int x0 = F(Mathf.Min(a.x, Mathf.Min(b.x, c.x))), x1 = F(Mathf.Max(a.x, Mathf.Max(b.x, c.x))), z0 = F(Mathf.Min(a.z, Mathf.Min(b.z, c.z))), z1 = F(Mathf.Max(a.z, Mathf.Max(b.z, c.z)));
             for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) { long k = Key(x, z); if (!_grid.TryGetValue(k, out List<int> l)) _grid[k] = l = new List<int>(); l.Add(id); }
         }
         int F(float v) => Mathf.FloorToInt(v / Cell);
         /// Every piece, for whoever needs to know where there is any.
         public IEnumerable<(Vector3 a, Vector3 b, Vector3 c)> Pieces() { for (int i = 0; i < _n * 3; i += 3) yield return (_t[i], _t[i + 1], _t[i + 2]); }
         /// Highest surface within [y-below, y+above].
-        public bool Floor(Vector3 p, float above, float below, out float y)
+        public bool Floor(Vector3 p, float above, float below, out float y) => Under(p, above, below, out y) >= 0;
+        /// The colour of the piece that somebody stands on; it tells what the ground is made of.
+        public uint Tone(Vector3 p, float above, float below) { int id = Under(p, above, below, out _); return id < 0 ? 0 : _tone[id]; }
+        int Under(Vector3 p, float above, float below, out float y)
         {
-            y = float.MinValue; if (!_grid.TryGetValue(Key(F(p.x), F(p.z)), out List<int> l)) return false;
+            int best = -1; y = float.MinValue; if (!_grid.TryGetValue(Key(F(p.x), F(p.z)), out List<int> l)) return best;
             foreach (int id in l)
             {
                 { ref Bounds2 q = ref _box[id]; if (p.x < q.X0 || p.x > q.X1 || p.z < q.Z0 || p.z > q.Z1 || q.Y0 > p.y + above || q.Y1 < p.y - below) continue; } Vector3 a = _t[id * 3], b = _t[id * 3 + 1], c = _t[id * 3 + 2]; float d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z); if (Mathf.Abs(d) < 1e-6f) continue;
                 float u = ((b.z - c.z) * (p.x - c.x) + (c.x - b.x) * (p.z - c.z)) / d, v = ((c.z - a.z) * (p.x - c.x) + (a.x - c.x) * (p.z - c.z)) / d; const float e = -0.002f; if (u < e || v < e || 1 - u - v < e) continue;
-                float h = u * a.y + v * b.y + (1 - u - v) * c.y; if (h <= p.y + above && h >= p.y - below && h > y) y = h;
+                float h = u * a.y + v * b.y + (1 - u - v) * c.y; if (h <= p.y + above && h >= p.y - below && h > y) { y = h; best = id; }
             }
-            return y > float.MinValue;
+            return best;
         }
         /// True when something stands between two points.
         public bool Blocks(Vector3 a, Vector3 b) { Vector3 d = b - a; float m = d.magnitude; return m > 0.01f && Count > 0 && Ray(a, d / m, m) < m - 0.01f; }
