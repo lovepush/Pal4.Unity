@@ -330,12 +330,12 @@ namespace Pal4.Game
         /// Kept for the next visit only when the monster is marked for it; any other is there again when the scene is entered again.
         public void SetMonster(string n, bool on) { SceneMonsterView v = Monster(n); if (v == null) return; v.Visible = on; v.Chasing = false; if (v.Store) State.Set(Key("monster", n), on ? 1 : 0); if (on || v.Actor != null) Show(v); }
         /// Moves the monsters. Returns the one that has reached the player.
-        public SceneMonsterView Hunt(Vector3 player, float dt)
+        public SceneMonsterView Hunt(Vector3 player, float dt, bool calm = false)
         {
             SceneMonsterView hit = null; foreach (SceneMonsterView v in Monsters)
             {
                 if (!v.Visible || v.Actor == null) continue; if (v.Dazed > 0) v.Dazed -= dt; if (v.Pause > 0) { v.Pause -= dt; continue; } Vector3 at = v.Actor.transform.position, d = player - at; bool level = Mathf.Abs(d.y) < 80; d.y = 0; float far = d.magnitude; Vector3 home = v.Home - at; home.y = 0; if (level && far < 32) { hit = v; continue; }
-                if (v.Chasing ? !level || far > v.Lose || home.magnitude > v.Lose * 2.5f : false) { v.Chasing = false; v.Pause = 1; v.Actor.MoveTo(v.Home, false); continue; } if (!v.Chasing && level && far < v.Sight && far > 0 && !Wall.Blocks(at + Vector3.up * 25, player + Vector3.up * 25)) { v.Chasing = true; v.Actor.CancelMove(); }
+                if (v.Chasing ? calm || !level || far > v.Lose || home.magnitude > v.Lose * 2.5f : false) { v.Chasing = false; v.Pause = 1; v.Actor.MoveTo(v.Home, false); continue; } if (!v.Chasing && !calm && level && far < v.Sight && far > 0 && !Wall.Blocks(at + Vector3.up * 25, player + Vector3.up * 25)) { v.Chasing = true; v.Actor.CancelMove(); }
                 if (v.Chasing) { Vector3 step = d / Mathf.Max(0.01f, far) * Mathf.Min(far, v.Speed * dt); Vector3 to = Move(at, step, 12); v.Actor.transform.position = to; v.Actor.Face(Mathf.MoveTowardsAngle(v.Actor.Yaw, Space.YawOf(d), 540 * dt)); if (!v.Actor.Play("C03") && !v.Actor.Play("Z02")) v.Actor.Play("C02"); }
                 else if (!v.Actor.Moving && UnityEngine.Random.value < dt * 0.25f) { Vector3 w = v.Home + new Vector3(UnityEngine.Random.Range(-90f, 90f), 0, UnityEngine.Random.Range(-90f, 90f)); if (Ground(w).HasValue && !Wall.Blocks(at + Vector3.up * 25, w + Vector3.up * 25)) v.Actor.MoveTo(w, false); }
             }

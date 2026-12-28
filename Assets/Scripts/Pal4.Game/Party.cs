@@ -46,10 +46,12 @@ namespace Pal4.Game
             if (_cachedRev[p] != S.Revision || _cachedStats[p] == null) { _cachedStats[p] = BuildStats(p); _cachedRev[p] = S.Revision; }
             return _cachedStats[p];
         }
-        CombatStats BuildStats(int p) { CombatStats s = Growth.Stats(p, Level(p)); for (int i = 0; i < Slots; i++) if (Worn(p, i) != 0) s.Add(Forge.Stats(Worn(p, i))); for (int e = 0; e < 5; e++) s.Element[e] += Tree.Invested(p, e); return s; }
+        /// What somebody has beside level and equipment, for tests.
+        public static string Extra(int p, int stat) => $"cheat/{p}/{stat}"; CombatStats Added(int p, CombatStats s) { for (int i = 0; i < 8; i++) { int n = S.Get(Extra(p, i), 0); if (n != 0) s.Main[i] = Mathf.Max(i == 0 ? 1 : 0, s.Main[i] + n); } return s; }
+        CombatStats BuildStats(int p) { CombatStats s = Growth.Stats(p, Level(p)); for (int i = 0; i < Slots; i++) if (Worn(p, i) != 0) s.Add(Forge.Stats(Worn(p, i))); for (int e = 0; e < 5; e++) s.Element[e] += Tree.Invested(p, e); return Added(p, s); }
         public CombatStats Stats(int p) => CachedStats(p).Copy();
         /// The stats with one slot changed, to compare before putting something on.
-        public CombatStats StatsWith(int p, int slot, int id) { CombatStats s = Growth.Stats(p, Level(p)); for (int i = 0; i < Slots; i++) { int w = i == slot ? id : Worn(p, i); if (w != 0) s.Add(Forge.Stats(w)); } for (int e = 0; e < 5; e++) s.Element[e] += Tree.Invested(p, e); return s; }
+        public CombatStats StatsWith(int p, int slot, int id) { CombatStats s = Growth.Stats(p, Level(p)); for (int i = 0; i < Slots; i++) { int w = i == slot ? id : Worn(p, i); if (w != 0) s.Add(Forge.Stats(w)); } for (int e = 0; e < 5; e++) s.Element[e] += Tree.Invested(p, e); return Added(p, s); }
         public int MaxHp(int p) => Mathf.Max(1, (int)CachedStats(p)[Stat.MaxHp]); public int MaxMp(int p) => (int)CachedStats(p)[Stat.MaxMp]; public int Hp(int p) => Mathf.Clamp(S.Get("hp/" + p, int.MaxValue), 0, MaxHp(p)); public int Mp(int p) => Mathf.Clamp(S.Get("mp/" + p, int.MaxValue), 0, MaxMp(p)); public int Rage(int p) => S.Get("rage/" + p, 0);
         public void SetHp(int p, int v) => S.Set("hp/" + p, Mathf.Clamp(v, 0, MaxHp(p))); public void SetMp(int p, int v) => S.Set("mp/" + p, Mathf.Clamp(v, 0, MaxMp(p))); public void SetRage(int p, int v) => S.Set("rage/" + p, Mathf.Clamp(v, 0, BattleSkills.MaxRage)); public void Restore(int p) { SetHp(p, int.MaxValue); SetMp(p, int.MaxValue); }
         /// The party from left to right as the player arranged it. The first one leads.

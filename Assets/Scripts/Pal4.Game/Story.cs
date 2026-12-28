@@ -36,9 +36,9 @@ namespace Pal4.Game
             if (Film) { Films++; _g.Movie.Close(); } if (!Scene || Time.realtimeSinceStartup > _end) { Stop(); return; }
             Time.timeScale = Rush; if (_most == 0) _most = Time.maximumDeltaTime; Time.maximumDeltaTime = 1; _paced = true; _g.Ui.Cover(true); if (_g.Ui.DialogOpen) { Turned++; _g.Ui.CloseTalk(); _g.Sound.StopVoice(); }
         }
-        public void Stop() { if (Skipping) Debug.Log("[story] skip ends"); Skipping = false; _g.Sound.Hush = false; _g.Ui.Cover(false); if (_paced) { Time.timeScale = 1; _paced = false; } if (_most > 0) { Time.maximumDeltaTime = _most; _most = 0; } }
+        public void Stop() { if (Skipping) Debug.Log("[story] skip ends"); Skipping = false; _g.Sound.Hush = false; _g.Ui.Cover(false); if (_paced) { Time.timeScale = Cheats.Speed; _paced = false; } if (_most > 0) { Time.maximumDeltaTime = _most; _most = 0; } }
         /// The chosen speed holds for scenes of the story only.
-        void Pace() { float want = Scene && !Film ? Options.StorySpeed : 1; if (want != 1) { Time.timeScale = want; _paced = true; } else if (_paced) { Time.timeScale = 1; _paced = false; } /* a slow computer must not hold the high speeds back */ if (want > 3) { if (_most == 0) _most = Time.maximumDeltaTime; Time.maximumDeltaTime = 1; } else if (_most > 0) { Time.maximumDeltaTime = _most; _most = 0; } }
+        void Pace() { float want = Scene && !Film ? Options.StorySpeed : 1; if (want != 1) { Time.timeScale = want; _paced = true; } else if (_paced) { Time.timeScale = Cheats.Speed; _paced = false; } /* a slow computer must not hold the high speeds back */ if (want > 3) { if (_most == 0) _most = Time.maximumDeltaTime; Time.maximumDeltaTime = 1; } else if (_most > 0) { Time.maximumDeltaTime = _most; _most = 0; } }
         /// Turns to the next line when this one has been spoken, or when there was time to read it.
         void Auto(float dt)
         {

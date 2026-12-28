@@ -184,6 +184,9 @@ namespace Pal4.Core
         }
     }
 
+    /// <summary>What a tester or a player has switched on for all fights: the least health of the party (0 for none), blows that fell a monster, and skills without a price.</summary>
+    public static class CombatAids { public static int Floor; public static bool OneHit, Free; public static int Least(Fighter f) => f.IsPlayer ? Math.Min(Floor, f.MaxHp) : 0; }
+
     public sealed class Battle
     {
         public readonly CombatTables Tables; public readonly CombatFormulas Formulas; public readonly BattleSkills Skills; public readonly IBattleBag Bag; public readonly List<Fighter> Party = new List<Fighter>(), Enemies = new List<Fighter>(); public readonly Queue<BattleEvent> Events = new Queue<BattleEvent>();
@@ -228,7 +231,7 @@ namespace Pal4.Core
         public bool CanUse(Fighter f, BattleCommand c) => StatusRules.Allows(f, c) && (c != BattleCommand.Flee || CanFlee);
         public bool CanUseSkill(Fighter f, Row r, bool magic)
         {
-            if (!CanUse(f, magic ? BattleCommand.Magic : BattleCommand.Stunt) || f.Forbidden.Contains(r.I("ID"))) return false; if (magic) return r.I("CONSUMED_MP") <= f.Mp; if (r.I("CONSUMED_RAGE") > f.Rage) return false; if (!f.IsPlayer) return true;
+            if (!CanUse(f, magic ? BattleCommand.Magic : BattleCommand.Stunt) || f.Forbidden.Contains(r.I("ID"))) return false; bool free = CombatAids.Free && f.IsPlayer; if (magic) return free || r.I("CONSUMED_MP") <= f.Mp; if (!free && r.I("CONSUMED_RAGE") > f.Rage) return false; if (!f.IsPlayer) return true;
             if (r.I("AI_CMD_TYPE") == 3 || r.I("CONSUMED_MONEY") > Bag.Money) return false; int need = r.I("NEED_PROP_ID"), depend = r.I("SKILL_DEPENDED"); if (need != 0 && Bag.Count(need) == 0 || depend != 0 && !f.Effects.Any(e => e.Skill.I("ID") == depend)) return false;
             for (int i = 1; i <= 5; i++) { int id = r.I("SCP_ID_" + i); if (id != 0 && Bag.Count(id) < r.I("SCP_ID_" + i + "_NUMBER")) return false; } return true;
         }
@@ -299,7 +302,7 @@ namespace Pal4.Core
         public void Cast(Fighter a, Row r, bool magic, Fighter chosen)
         {
             if (!CanUseSkill(a, r, magic)) { EndTurn(a); return; } bool dead = ForDead(r, "ATTACHED_SKILL"); List<Fighter> targets = Reach(a, r.I("TARGET"), chosen, dead);
-            if (magic) a.Mp -= r.I("CONSUMED_MP"); else { a.Rage -= r.I("CONSUMED_RAGE"); if (a.IsPlayer) { Bag.Money -= r.I("CONSUMED_MONEY"); for (int i = 1; i <= 5; i++) { int id = r.I("SCP_ID_" + i); if (id != 0) Bag.Add(id, -r.I("SCP_ID_" + i + "_NUMBER")); } } }
+            bool free = CombatAids.Free && a.IsPlayer; if (magic) { if (!free) a.Mp -= r.I("CONSUMED_MP"); } else { if (!free) a.Rage -= r.I("CONSUMED_RAGE"); if (a.IsPlayer) { Bag.Money -= r.I("CONSUMED_MONEY"); for (int i = 1; i <= 5; i++) { int id = r.I("SCP_ID_" + i); if (id != 0) Bag.Add(id, -r.I("SCP_ID_" + i + "_NUMBER")); } } }
             Emit(BattleEventKind.Cast, a, targets.FirstOrDefault(), magic ? 1 : 0, r.I("ID"), r); int n = BlowsOf(a, r, magic), elem = magic ? r.I("FELEMENTS") : -1; bool offensive = r.I("AI_CMD_TYPE") == 0;
             for (int i = 0; i < n && a.Active; i++)
             {
@@ -339,7 +342,8 @@ namespace Pal4.Core
                 return;
             }
             if (attack && delta < 0) delta = StatusRules.Convert(t, delta, elemental); if (delta == 0) { if (attack) Emit(BattleEventKind.Immune, a, t); return; }
-            int before = t.Hp; t.Hp = Math.Max(0, Math.Min(t.MaxHp, t.Hp + delta)); /* a gain is told as it has really been, a loss as it was dealt; Id=1 marks non-wounding damage (fend-off -1, poison, reflect) */ if (delta < 0) Emit(BattleEventKind.Damage, a, t, -delta, attack && wounded ? 0 : 1, null, critical); else if (t.Hp > before) Emit(BattleEventKind.Heal, a, t, t.Hp - before);
+            /* what has got through to a monster fells it; a miss, a block and a shield stay what they are */ if (CombatAids.OneHit && delta < 0 && attack && wounded && a != null && a.IsPlayer && !t.IsPlayer) delta = Math.Min(delta, -t.Hp);
+            int before = t.Hp; t.Hp = Math.Max(delta < 0 ? CombatAids.Least(t) : 0, Math.Min(t.MaxHp, t.Hp + delta)); /* a gain is told as it has really been, a loss as it was dealt; Id=1 marks non-wounding damage (fend-off -1, poison, reflect) */ if (delta < 0) Emit(BattleEventKind.Damage, a, t, -delta, attack && wounded ? 0 : 1, null, critical); else if (t.Hp > before) Emit(BattleEventKind.Heal, a, t, t.Hp - before);
             if (before > 0 && t.Hp == 0)
             {
                 if (t.Status[5] == 1)
@@ -349,6 +353,12 @@ namespace Pal4.Core
                 t.Effects.RemoveAll(e => e.Limit > 0); t.Rebuild(); t.Rage = t.IsPlayer ? t.Rage : 0; t.Gauge = 0; Emit(BattleEventKind.Death, a, t);
             }
         }
+        // ---- for testers: what happens is told like everything else
+        /// <summary>Leaves an enemy this much health; 0 fells it, also one that would get up again.</summary>
+        /* set when something was done to the fight from outside, taken back by the view once it has shown it */ public bool Meddled; public void Hurt(Fighter t, int left) { if (t.IsPlayer) return; Meddled = true; Fighter a = Party.FirstOrDefault(f => f.Active) ?? Party.FirstOrDefault(); for (int i = 0; i < 2 && t.Active && t.Hp > left; i++) ChangeHp(a, t, left - t.Hp, false, false); }
+        public void Defeat() { foreach (Fighter f in Enemies.ToArray()) Hurt(f, 0); }
+        public void Concede() { Meddled = true; _ruled = 0; }
+        public void Raise(Fighter f) { Meddled = true; Revive(f, f); }
         internal void ChangeMp(Fighter a, Fighter t, int delta) { if (!t.Active || delta == 0) return; int before = t.Mp; t.Mp = Math.Max(0, Math.Min(t.MaxMp, t.Mp + delta)); if (t.Mp != before) Emit(BattleEventKind.Mana, a, t, t.Mp - before); }
         internal void Revive(Fighter a, Fighter t) { if (!t.Dead || t.Gone) return; t.Hp = 1; t.Gauge = 0; Emit(BattleEventKind.Revive, a, t, t.Hp); }
         /// <summary>One theft may try for an item and for money, one after the other. As in the original it has failed only when the whole turn brought nothing, and only the party hears of it: the failure waits for the end of the turn.</summary>

@@ -117,7 +117,7 @@ namespace Pal4.Game
 
     public sealed class WorldMapWindow : GameWindow
     {
-        static readonly string[] Codes = { "M05", "Q05", "M15", "M03", "Q13", "M17", "M13", "Q09", "Q08", "Q01", "Q06", "M14", "Q03", "Q02", "M09", "Q07", "M11", "M02", "Q04", "M19", "Q10" }; LayoutView _v; RectTransform _role; Vector2 _at, _to; int _target = -1; float _clock; public Action<string> Arrived; protected override float Dim => 1;
+        public static readonly string[] Codes = { "M05", "Q05", "M15", "M03", "Q13", "M17", "M13", "Q09", "Q08", "Q01", "Q06", "M14", "Q03", "Q02", "M09", "Q07", "M11", "M02", "Q04", "M19", "Q10" }; LayoutView _v; RectTransform _role; Vector2 _at, _to; int _target = -1; float _clock; public Action<string> Arrived; protected override float Dim => 1;
         int State(int i) => G.State.Get("map/" + Codes[i], G.State.Get("map/" + Codes[i].ToLowerInvariant(), 0));
         Vector2 Middle(int i) { RectTransform r = _v.At("Btn" + (i + 1)); return new Vector2(r.anchoredPosition.x + r.sizeDelta.x / 2, -r.anchoredPosition.y + r.sizeDelta.y / 2); }
         protected override void Build()
