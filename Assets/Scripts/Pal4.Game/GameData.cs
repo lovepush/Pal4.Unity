@@ -50,7 +50,16 @@ namespace Pal4.Game
         }
     }
 
-    public sealed class LoadedTexture { public Texture2D Texture; public int Alpha; }
+    public sealed class LoadedTexture
+    {
+        public Texture2D Texture; public int Alpha; bool _asked;
+        /// Whoever shows a picture just once must not see its other end come in at the border (a white line where a bank of clouds should fade away); as soon as somebody repeats it, it repeats for all.
+        public void Once(bool across, bool up)
+        {
+            if (Texture == null) return; if (!_asked) { _asked = true; if (across) Texture.wrapModeU = TextureWrapMode.Clamp; if (up) Texture.wrapModeV = TextureWrapMode.Clamp; return; }
+            if (!across) Texture.wrapModeU = TextureWrapMode.Repeat; if (!up) Texture.wrapModeV = TextureWrapMode.Repeat;
+        }
+    }
     /// Decodes on worker threads, uploads on the main thread, keeps what the current scene uses.
     public static class Textures
     {

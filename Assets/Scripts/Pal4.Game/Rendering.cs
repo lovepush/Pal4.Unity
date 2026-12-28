@@ -45,7 +45,7 @@ namespace Pal4.Game
             bool soft = kind == Kind.Actor && alpha == 2; if (soft) alpha = 1; // hair and cloth edges must keep writing depth; what is thinner is drawn in a pass of its own
             if (alpha == 1 && (kind == Kind.Glow || kind == Kind.Water)) alpha = 2; int queue = 2000; if (alpha == 1) { queue = 2450; m.SetFloat("_Cutoff", 0.35f); m.SetFloat("_Cull", 0); }
             else if (alpha == 2 || kind == Kind.Water || kind == Kind.Glow) { queue = kind == Kind.Water ? 2900 : 3000; m.SetFloat("_Cutoff", 0.01f); m.SetFloat("_SrcBlend", 5); m.SetFloat("_DstBlend", kind == Kind.Glow ? 1 : 10); m.SetFloat("_ZWrite", 0); m.SetFloat("_Cull", 0); }
-            if (kind == Kind.Layer || kind == Kind.World && alpha > 0) m.SetFloat("_Fade", 1); if (kind == Kind.Actor) m.SetFloat("_Cull", 0); if (kind == Kind.Water) m.SetVector("_Scroll", new Vector4(0.01f, 0.015f)); if (kind == Kind.Sky) { queue = 1000 + (alpha > 0 ? 1 : 0); m.SetFloat("_ZWrite", 0); m.SetFloat("_Cull", 0); } m.renderQueue = queue; m.SetShaderPassEnabled("Pal4Soft", soft);
+            if (kind == Kind.Layer || kind == Kind.World && alpha > 0) m.SetFloat("_Fade", 1); if (kind == Kind.Actor) m.SetFloat("_Cull", 0); if (kind == Kind.Sky) { queue = 1000 + (alpha > 0 ? 1 : 0); m.SetFloat("_ZWrite", 0); m.SetFloat("_Cull", 0); } m.renderQueue = queue; m.SetShaderPassEnabled("Pal4Soft", soft);
             /* pure opaque surfaces skip alpha-clip and dither fade so Early-Z and texture-free depth passes stay active */
             if (alpha > 0 || kind == Kind.Layer) m.EnableKeyword("_PAL4_CLIP");
             if (m.GetFloat("_ZWrite") < 0.5f) foreach (string pass in new[] { "DepthOnly", "DepthNormals", "ShadowCaster", "MotionVectors" }) m.SetShaderPassEnabled(pass, false); return m;
@@ -107,6 +107,14 @@ namespace Pal4.Game
             var m = new Mesh { name = name, indexFormat = _v.Count > 65535 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16 };
             m.SetVertices(_v); m.SetNormals(_n); m.SetColors(_c); m.SetUVs(0, _a); m.SetUVs(1, _b); m.SetTriangles(_i, 0); if (!_normals) m.RecalculateNormals(); m.RecalculateBounds(); return m;
         }
+        /// The outer border of a ring goes as far as the mountains of the sky.
+        Mesh Reach(string n, Mesh was)
+        {
+            Bounds box = was.bounds; float far = Mathf.Max(box.extents.x, box.extents.z); if (far < 15000) return was; Object.Destroy(was); for (int i = 0; i < _v.Count; i++) { Vector3 d = _v[i] - box.center; d.y = 0; if (d.magnitude > far * 0.96f) _v[i] += d * 0.078f; }
+            /* and there it rises before their feet and thins out, as the original does it at the foot of the own mountain */ float rim = far * 1.03f, high = far * 0.1f; float low = float.MaxValue; int inner = -1; for (int i = 0; i < _v.Count; i++) { Vector3 d = _v[i] - box.center; d.y = 0; if (d.magnitude < low) { low = d.magnitude; inner = i; } } bool Out(int i) { Vector3 d = _v[i] - box.center; d.y = 0; return d.magnitude > rim; }
+            var done = new HashSet<(int, int)>(); for (int i = 0, all = _i.Count; i + 2 < all; i += 3) for (int k = 0; k < 3; k++) { int p = _i[i + k], q = _i[i + (k + 1) % 3]; if (!Out(p) || !Out(q) || (_v[p] - _v[q]).sqrMagnitude < 1) continue; Vector3 m = _v[p] + _v[q]; if (!done.Add((Mathf.RoundToInt(m.x / 50), Mathf.RoundToInt(m.z / 50)))) continue; int s = _v.Count; foreach (int e in new[] { p, q }) for (int top = 0; top < 2; top++) { _v.Add(_v[e] + Vector3.up * (high * top)); _n.Add(_n[e]); _c.Add(_c[e]); Vector2 a = _a[e]; if (top == 1) a.y = _a[inner].y; _a.Add(a); _b.Add(a); } _i.AddRange(new[] { s, s + 1, s + 2, s + 2, s + 1, s + 3, s, s + 2, s + 1, s + 2, s + 3, s + 1 }); }
+            return Build(n);
+        }
         /// Level pieces of a water surface, one for every height, and one with whatever slopes.
         List<(Batch piece, bool flat)> Levels()
         {
@@ -132,14 +140,16 @@ namespace Pal4.Game
         public static void Collect(List<Batch> l, string cpk, string dir, HashSet<(string, string, string)> to) { foreach (Batch b in l) { if (!string.IsNullOrEmpty(b.Material.Texture)) to.Add((cpk, dir, b.Material.Texture)); if (!string.IsNullOrEmpty(b.Material.Lightmap)) to.Add((cpk, dir, b.Material.Lightmap)); } }
         public void AddTo(Collision c) { for (int i = 0; i + 2 < _i.Count; i += 3) c.Add(_v[_i[i]], _v[_i[i + 1]], _v[_i[i + 2]]); }
         public sealed class Piece { public string Name; public Mesh Mesh; public Material Material; public bool Water, Flat, Normals; public string[] UvAnims; }
-        public static List<Piece> Prepare(List<Batch> l, string cpk, string dir, Render.Kind kind, SceneLook look, LoadedTexture replacement = null)
+        public static List<Piece> Prepare(List<Batch> l, string cpk, string dir, Render.Kind kind, SceneLook look, LoadedTexture replacement = null, float grow = 1)
         {
             var todo = new List<(Batch b, bool water, bool flat)>(); foreach (Batch b in l) { if (b.Triangles > 0 && (kind == Render.Kind.Water || kind == Render.Kind.Layer) && WaterFace.Is(System.IO.Path.GetFileNameWithoutExtension(b.Material.Texture ?? ""))) foreach (var p in b.Levels()) todo.Add((p.piece, true, p.flat)); else todo.Add((b, false, false)); }
             var pieces = new List<Piece>(todo.Count);
             foreach (var (b, water, flat) in todo)
             {
-                if (b.Triangles == 0) continue; string n = b.Material.Texture.Length > 0 ? b.Material.Texture : "untextured"; Mesh mesh = b.Build(n);
-                Material mat = Render.Material(replacement ?? Textures.Get(cpk, dir, b.Material.Texture), Textures.Get(cpk, dir, b.Material.Lightmap), b.Material.Color, kind, look);
+                if (b.Triangles == 0) continue; string n = b.Material.Texture.Length > 0 ? b.Material.Texture : "untextured"; if ((kind == Render.Kind.Water || kind == Render.Kind.Layer) && b.Material.UvAnims != null && b.Material.UvAnims.Length > 0 && Haze.Is(n)) { Haze.Round(b._v, b._n, b._c, b._a, b._b, b._i); Haze.Soften(b._v, b._n, b._c, b._a, b._b, b._i, grow); } else if (kind == Render.Kind.Water && n.StartsWith("tk", System.StringComparison.OrdinalIgnoreCase)) Haze.Round(b._v, b._n, b._c, b._a, b._b, b._i); Mesh mesh = b.Build(n); LoadedTexture picture = replacement ?? Textures.Get(cpk, dir, b.Material.Texture);
+                /* only water moves by itself where the original has given no movement: banks of clouds, plants and lava stay as they are */ bool runs = kind == Render.Kind.Water && water; if (picture != null) { bool across = !runs && (b.Material.UvAnims == null || b.Material.UvAnims.Length == 0), up = across; for (int i = 0; i < b._a.Count && (across || up); i++) { Vector2 at = b._a[i]; across &= at.x > -0.004f && at.x < 1.004f; up &= at.y > -0.004f && at.y < 1.004f; } picture.Once(across, up); }
+                /* the bank of clouds around the mountain ended short of the far mountains, and the sheet below looked through the gap */ if (kind == Render.Kind.Water && n.Equals("bai", System.StringComparison.OrdinalIgnoreCase)) mesh = b.Reach(n, mesh);
+                Material mat = Render.Material(picture, Textures.Get(cpk, dir, b.Material.Lightmap), b.Material.Color, kind, look); if (runs) mat.SetVector("_Scroll", new Vector4(0.01f, 0.015f)); /* the parts of a sky lie one upon the other in the order of the file: far sheet, mountains, clouds */ if (kind == Render.Kind.Sky) { mat.renderQueue += Mathf.Min(pieces.Count, 40) * 2; /* painted mountains hide what lies behind them, such as the corners of a sheet of clouds */ if (n.StartsWith("yj", System.StringComparison.OrdinalIgnoreCase) && (picture == null || picture.Alpha == 0)) mat.SetFloat("_ZWrite", 1); }
                 if ((kind == Render.Kind.Actor || kind == Render.Kind.Object || kind == Render.Kind.Water) && mat.GetFloat("_Cull") == 0 && Render.TwoLayers(b._v, b._i)) mat.SetFloat("_Cull", 2);
                 pieces.Add(new Piece { Name = n, Mesh = mesh, Material = mat, Water = water, Flat = flat, Normals = b._normals, UvAnims = b.Material.UvAnims });
             }
@@ -168,7 +178,46 @@ namespace Pal4.Game
             }
             return root;
         }
-        public static GameObject Create(List<Batch> l, string name, Transform parent, string cpk, string dir, Render.Kind kind, SceneLook look, LoadedTexture replacement = null, Dictionary<string, RwUvAnim> uvDict = null) => Instantiate(Prepare(l, cpk, dir, kind, look, replacement), name, parent, uvDict);
+        public static GameObject Create(List<Batch> l, string name, Transform parent, string cpk, string dir, Render.Kind kind, SceneLook look, LoadedTexture replacement = null, Dictionary<string, RwUvAnim> uvDict = null, float grow = 1) => Instantiate(Prepare(l, cpk, dir, kind, look, replacement, grow), name, parent, uvDict);
+    }
+
+    /// Clouds and mist that drift over a flat sheet. The picture moves, the sheet does not: where it ends the clouds were cut off in a straight line, which wide screens show all the more. Here they thin out before the end.
+    public static class Haze
+    {
+        static readonly System.Text.RegularExpressions.Regex Names = new System.Text.RegularExpressions.Regex("^(yun|y\\d\\d$|baiyun)", System.Text.RegularExpressions.RegexOptions.IgnoreCase); public static bool Is(string texture) => Names.IsMatch(System.IO.Path.GetFileNameWithoutExtension(texture ?? ""));
+        /// A sheet of clouds as wide as the land lies in a ring of painted mountains, but it is a rectangle: its corners looked out behind the peaks. It becomes round.
+        public static void Round(List<Vector3> v, List<Vector3> n, List<Color32> c, List<Vector2> a, List<Vector2> b, List<int> t)
+        {
+            if (v.Count == 0) return; Bounds box = new Bounds(v[0], Vector3.zero); foreach (Vector3 p in v) box.Encapsulate(p); float far = Mathf.Min(box.extents.x, box.extents.z); if (far < 5000 || box.size.y > far * 0.05f) return; Vector3 mid = box.center; float Off(int i) => new Vector2(v[i].x - mid.x, v[i].z - mid.z).magnitude;
+            var old = t.ToArray(); t.Clear(); var half = new Dictionary<(int, int), int>(); int Half(int x, int y) { var k = x < y ? (x, y) : (y, x); if (half.TryGetValue(k, out int m)) return m; m = v.Count; v.Add((v[x] + v[y]) / 2); n.Add((n[x] + n[y]).normalized); c.Add(Color32.Lerp(c[x], c[y], 0.5f)); a.Add((a[x] + a[y]) / 2); b.Add((b[x] + b[y]) / 2); half[k] = m; return m; }
+            /* only what crosses the circle is made finer, so the border is smooth and the rest stays as it was */ float fine = far * 0.03f; void Cut(int x, int y, int z, int deep)
+            {
+                float xy = Vector3.Distance(v[x], v[y]), yz = Vector3.Distance(v[y], v[z]), zx = Vector3.Distance(v[z], v[x]), most = Mathf.Max(xy, Mathf.Max(yz, zx)); int inside = (Off(x) <= far ? 1 : 0) + (Off(y) <= far ? 1 : 0) + (Off(z) <= far ? 1 : 0); if (inside == 3) { t.Add(x); t.Add(y); t.Add(z); return; } if (most <= fine || deep == 0) { if (inside > 0) { t.Add(x); t.Add(y); t.Add(z); } return; }
+                if (most == xy) { int m = Half(x, y); Cut(x, m, z, deep - 1); Cut(m, y, z, deep - 1); } else if (most == yz) { int m = Half(y, z); Cut(x, y, m, deep - 1); Cut(x, m, z, deep - 1); } else { int m = Half(z, x); Cut(x, y, m, deep - 1); Cut(m, y, z, deep - 1); }
+            }
+            for (int i = 0; i + 2 < old.Length; i += 3) Cut(old[i], old[i + 1], old[i + 2], 16);
+        }
+        /// "Grow": how much larger the sheet becomes; its picture goes on in the same size.
+        public static void Soften(List<Vector3> v, List<Vector3> n, List<Color32> c, List<Vector2> a, List<Vector2> b, List<int> t, float grow)
+        {
+            if (v.Count == 0) return; Bounds all = new Bounds(v[0], Vector3.zero); foreach (Vector3 p in v) all.Encapsulate(p); float near = Mathf.Max(0.5f, all.size.magnitude * 0.002f);
+            /* corners in the same place are one, and sheets that lie back to back count once */ var ids = new int[v.Count]; var at = new List<Vector3>(); for (int i = 0; i < v.Count; i++) { int k = at.FindIndex(p => (p - v[i]).sqrMagnitude < near * near); if (k < 0) { k = at.Count; at.Add(v[i]); } ids[i] = k; }
+            var up = new int[at.Count]; for (int i = 0; i < up.Length; i++) up[i] = i; int Top(int i) { while (up[i] != i) i = up[i] = up[up[i]]; return i; } var seen = new HashSet<(int, int, int)>(); var edges = new Dictionary<(int, int), int>();
+            for (int i = 0; i + 2 < t.Count; i += 3) { int x = ids[t[i]], y = ids[t[i + 1]], z = ids[t[i + 2]]; if (x == y || y == z || x == z) continue; up[Top(x)] = Top(y); up[Top(y)] = Top(z); int lo = Mathf.Min(x, Mathf.Min(y, z)), hi = Mathf.Max(x, Mathf.Max(y, z)); if (!seen.Add((lo, x + y + z - lo - hi, hi))) continue; foreach (var (p, q) in new[] { (x, y), (y, z), (z, x) }) { var e = p < q ? (p, q) : (q, p); edges.TryGetValue(e, out int k); edges[e] = k + 1; } }
+            var box = new Dictionary<int, Bounds>(); for (int i = 0; i < at.Count; i++) { int k = Top(i); if (box.TryGetValue(k, out Bounds q)) { q.Encapsulate(at[i]); box[k] = q; } else box[k] = new Bounds(at[i], Vector3.zero); }
+            float Wide(Vector3 s) { float most = Mathf.Max(s.x, Mathf.Max(s.y, s.z)), least = Mathf.Min(s.x, Mathf.Min(s.y, s.z)); return Mathf.Min(most, s.x + s.y + s.z - most - least); }
+            if (grow > 1.001f)
+            {
+                var moved = new Vector3[v.Count]; var ua = new Vector2[v.Count]; var ub = new Vector2[v.Count]; var done = new bool[v.Count];
+                for (int i = 0; i + 2 < t.Count; i += 3) { int x = t[i], y = t[i + 1], z = t[i + 2]; Vector3 e = v[y] - v[x], f = v[z] - v[x]; float ee = Vector3.Dot(e, e), ff = Vector3.Dot(f, f), ef = Vector3.Dot(e, f), det = ee * ff - ef * ef; if (det < 1e-3f) continue; foreach (int s in new[] { x, y, z }) { if (done[s]) continue; done[s] = true; Vector3 d = (v[s] - box[Top(ids[s])].center) * (grow - 1); float de = Vector3.Dot(d, e), df = Vector3.Dot(d, f), g = (de * ff - df * ef) / det, h = (df * ee - de * ef) / det; moved[s] = v[s] + d; ua[s] = a[s] + (a[y] - a[x]) * g + (a[z] - a[x]) * h; ub[s] = b[s] + (b[y] - b[x]) * g + (b[z] - b[x]) * h; } }
+                for (int i = 0; i < v.Count; i++) if (done[i]) { v[i] = moved[i]; a[i] = ua[i]; b[i] = ub[i]; at[ids[i]] = moved[i]; } foreach (int k in new List<int>(box.Keys)) { Bounds q = box[k]; q.size *= grow; box[k] = q; }
+            }
+            var ends = new Dictionary<int, List<(Vector3 p, Vector3 q)>>(); foreach (var e in edges) if (e.Value == 1) { int k = Top(e.Key.Item1); if (!ends.TryGetValue(k, out var l)) ends[k] = l = new List<(Vector3, Vector3)>(); l.Add((at[e.Key.Item1], at[e.Key.Item2])); } if (ends.Count == 0) return;
+            /* small enough triangles, so that every corner can say how much is left there */ var old = t.ToArray(); t.Clear(); var half = new Dictionary<(int, int), int>(); int Half(int x, int y) { var k = x < y ? (x, y) : (y, x); if (half.TryGetValue(k, out int m)) return m; m = v.Count; v.Add((v[x] + v[y]) / 2); n.Add((n[x] + n[y]).normalized); c.Add(Color32.Lerp(c[x], c[y], 0.5f)); a.Add((a[x] + a[y]) / 2); b.Add((b[x] + b[y]) / 2); half[k] = m; return m; }
+            void Split(int x, int y, int z, float size, int deep) { float xy = Vector3.Distance(v[x], v[y]), yz = Vector3.Distance(v[y], v[z]), zx = Vector3.Distance(v[z], v[x]), most = Mathf.Max(xy, Mathf.Max(yz, zx)); if (most <= size || deep == 0) { t.Add(x); t.Add(y); t.Add(z); return; } if (most == xy) { int m = Half(x, y); Split(x, m, z, size, deep - 1); Split(m, y, z, size, deep - 1); } else if (most == yz) { int m = Half(y, z); Split(x, y, m, size, deep - 1); Split(x, m, z, size, deep - 1); } else { int m = Half(z, x); Split(x, y, m, size, deep - 1); Split(m, y, z, size, deep - 1); } }
+            var part = new List<int>(); int first = v.Count; for (int i = 0; i + 2 < old.Length; i += 3) { int k = Top(ids[old[i]]); int from = v.Count; Split(old[i], old[i + 1], old[i + 2], Wide(box[k].size) * 0.07f, 13); for (int j = from; j < v.Count; j++) part.Add(k); }
+            for (int i = 0; i < v.Count; i++) { int k = i < first ? Top(ids[i]) : part[i - first]; if (!ends.TryGetValue(k, out var l)) continue; float far = float.MaxValue; foreach (var (p, q) in l) { Vector3 d = q - p; far = Mathf.Min(far, Vector3.Distance(v[i], p + d * Mathf.Clamp01(Vector3.Dot(v[i] - p, d) / Mathf.Max(1e-4f, d.sqrMagnitude)))); } Color32 col = c[i]; col.a = (byte)Mathf.RoundToInt(col.a * Mathf.SmoothStep(0, 1, far / (Wide(box[k].size) * 0.2f))); c[i] = col; }
+        }
     }
 
     /// Drives RenderWare RpUVAnim (.uva) transforms on scene/sky/water/title materials every frame.

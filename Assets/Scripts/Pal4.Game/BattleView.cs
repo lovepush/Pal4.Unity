@@ -37,17 +37,17 @@ namespace Pal4.Game
         {
             _g.Ui.Prompt(""); _g.Ui.CloseTalk(); Quick = _setup.Quick || !_setup.Scripted && Options.Auto == 1; if (!Quick && !_setup.Scripted && Options.Auto == 3) { _g.Ui.Ask(Words(110, "是否自动战斗？"), 1); while (_g.Ui.MenuChoice < 0) { Controls c = _g.Input; if (c.Up || c.Left) _g.Ui.Highlight(_g.Ui.Focus - 1); if (c.Down || c.Right) _g.Ui.Highlight(_g.Ui.Focus + 1); if (c.Confirm) _g.Ui.Confirm(); if (c.Cancel) _g.Ui.MenuChoice = 1; yield return null; } Quick = _g.Ui.MenuChoice == 0; _g.Ui.CloseMenu(); }
             if (Quick) { yield return Hurry(done); yield break; }
-            /* The original has no picture with a bar here: the field stands still until the fight is there. */ float began = Time.realtimeSinceStartup; /* the story may have made the picture dark before; then it stays dark until the fight is there, and after it until the story goes on */ bool dims = _g.Ui.Dims; if (_g.Scene != null && !dims) _g.Ui.Still(_g.Rig.Snapshot(_g.Rig.Camera.pixelWidth, _g.Rig.Camera.pixelHeight)); else if (!dims) _g.Ui.Fade(Color.black, true, 0.01f); yield return null; if (_g.Scene != null) _g.Scene.gameObject.SetActive(false); bool leader = _g.Player != null && _g.Player.Visible; if (_g.Player != null) _g.Player.Visible = false;
+            /* The original has no picture with a bar here: the field stands still until the fight is there. */ float began = Time.realtimeSinceStartup; /* the story may have made the picture dark before; then it stays dark until the fight is there, and after it until the story goes on */ bool dims = _g.Ui.Dims; if (_g.Scene != null && !dims) _g.Ui.Still(_g.Rig.Snapshot(_g.Rig.Camera.pixelWidth, _g.Rig.Camera.pixelHeight)); else if (!dims) _g.Ui.Fade(Color.black, true, 0.01f); yield return null; if (_g.Scene != null) _g.Scene.gameObject.SetActive(false); /* a story may have shown more of the party than the one who walks ahead; none of them belongs onto the fighting ground */ var seen = new List<Actor>(); for (int i = 0; i < 4; i++) { Actor a = _g.PlayerNow(i); if (a != null && a.Visible) { seen.Add(a); a.Visible = false; } }
             string stage = _setup.Stage.Length > 0 ? _setup.Stage : StageFor(_g); _stage = new GameObject("stage").AddComponent<SceneView>(); StartCoroutine(_stage.Load("CombatWorld/" + stage, stage, stage, _g.State)); while (!_stage.Done) yield return null; if (_stage.Error != null) Debug.LogError($"[battle] stage {stage}: {_stage.Error}");
             int n = 0; Muster(); int[] places = _mine.Count == 1 ? new[] { 1 } : new[] { 0, 1, 2 }; foreach (Fighter f in _mine) { int seat = places[n++]; Add(f, _g.ModelOf(f.Id - 1001), PlayerPlaces[seat], seat == 2 ? 206f : 180f); if (_setup.First == 2) _bodies[f].Actor.Face(0); yield return null; }
-            n = 0; foreach (Fighter f in Foes()) { Rules.Join(f); Seat(f, n < _setup.Seats.Count ? _setup.Seats[n] : _setup.Monsters.Count == 1 ? 1 : -1); n++; yield return null; }
-            Rules.Start(_setup.First); Daze(); BuildUi(); Look(null, null); _eye = _eyeTo; _look = _lookTo; _g.Rig.Closer = Options.Near ? 0.16f : 0; EffectView ground = Watch(_setup.Ground, "CA9", "CA10", "CA11"), open = _setup.First == 1 ? Watch("CA1") : _setup.First == 2 ? Watch("CA2") : Watch(_setup.Opening, "CA3", "CA4", "CA5");
+            foreach ((Fighter f, int wish) in Foes()) if (Rules.Enter(f, wish)) { Seat(f); yield return null; }
+            Rules.Start(_setup.First); Rules.Daze(); BuildUi(); Look(null, null); _eye = _eyeTo; _look = _lookTo; _g.Rig.Closer = Options.Near ? 0.16f : 0; EffectView ground = Watch(_setup.Ground, "CA9", "CA10", "CA11"), open = _setup.First == 1 ? Watch("CA1") : _setup.First == 2 ? Watch("CA2") : Watch(_setup.Opening, "CA3", "CA4", "CA5");
             if (_setup.Music.Length > 0) _g.Sound.PlayMusic(_setup.Music); else _g.CombatMusic(stage); _g.Sound.Effect("WA14", 1); if (!_g.Ui.Unstill(0.45f)) _g.Ui.Lighten(0.4f); Debug.Log($"[battle] begins after {Time.realtimeSinceStartup - began:0.00} s"); _ui.gameObject.SetActive(false); Ready = Opening = true; Debug.Log($"[battle] {stage}: {string.Join(",", _setup.Monsters)}, ground {ground?.name}, opening {open?.name}");
             float limit = Time.time + 9; yield return null; while (open != null && !open.Finished && Time.time < limit && !_g.Input.Confirm && !_g.Input.Cancel && !(_g.Touching && _g.Input.Click)) yield return null; if (open != null) { open.Cut(); Destroy(open.gameObject); } Opening = false; _ui.gameObject.SetActive(true); yield return null;
             if (_setup.Groups > 1) Hint(Words(256, "混战怪物%d队").Replace("%d", _setup.Groups.ToString()), 120, 4); else if (_setup.First != 0) Hint(_setup.First == 1 ? "我方先攻" : "遭到偷袭");
             float quiet = 0; while (!Rules.Over)
             {
-                Fighter f = Rules.Advance(Mathf.Min(0.05f, Time.deltaTime) * 1000); Icons(); if (f == null) { quiet += Time.deltaTime; if (quiet > 60) { Debug.LogError("[battle] nobody can act"); break; } yield return null; continue; } quiet = 0;
+                Fighter f = Rules.Advance(Mathf.Min(0.05f, Time.deltaTime) * 1000); Icons(); if (f == null && Rules.Events.Count > 0) { _liveLoop = true; yield return Play(); _liveLoop = false; quiet = 0; continue; } if (f == null) { quiet += Time.deltaTime; if (quiet > 60) { Debug.LogError("[battle] nobody can act"); break; } yield return null; continue; } quiet = 0;
                 if (f.IsPlayer && _bodies.TryGetValue(f, out Body tb) && Mathf.Abs(Mathf.DeltaAngle(tb.Actor.Yaw, tb.Yaw)) > 1f) tb.Actor.Turn(tb.Yaw);
                 bool able = Rules.BeginTurn(f); _liveLoop = true; yield return Play(); _liveLoop = false; if (!able || Rules.Over) continue; if (f.IsPlayer && !StatusRules.ActsAlone(f) && !Auto) yield return Command(f); else Rules.Decide(f); _liveLoop = true; yield return Play(); _liveLoop = false; Sync();
             }
@@ -59,7 +59,7 @@ namespace Pal4.Game
                 if (_ui != null) Destroy(_ui.gameObject);
                 Leave(); done(r); yield break;
             }
-            _g.Ui.Fade(Color.black, true, 0.35f); while (_g.Ui.Fading) yield return null; Destroy(_stage.gameObject); if (_ui != null) Destroy(_ui.gameObject); if (_g.Scene != null) _g.Scene.gameObject.SetActive(true); if (_g.Player != null) _g.Player.Visible = leader; Leave(); if (!dims) _g.Ui.Fade(Color.black, false, 0.35f); done(r);
+            _g.Ui.Fade(Color.black, true, 0.35f); while (_g.Ui.Fading) yield return null; Destroy(_stage.gameObject); if (_ui != null) Destroy(_ui.gameObject); if (_g.Scene != null) _g.Scene.gameObject.SetActive(true); foreach (Actor a in seen) if (a != null) a.Visible = true; Leave(); if (!dims) _g.Ui.Fade(Color.black, false, 0.35f); done(r);
         }
         void Leave() { _g.Rig.Closer = 0; _g.Rig.Shake = Vector3.zero; if (!Quick) _g.Rig.Follow(); Debug.Log($"[battle] {Result}, score {_score.Total}, turns {Rules.All.Sum(f => f.TurnCount)}"); Destroy(gameObject); }
         BattleResult Result => Rules.Fled ? BattleResult.Fled : Rules.Won ? BattleResult.Won : BattleResult.Lost;
@@ -68,9 +68,16 @@ namespace Pal4.Game
             Rules = new Battle(_party.Tables, new System.Random().Next, _party) { CanFlee = _setup.CanFlee, Vip = _setup.Vip, VipTurns = _setup.VipTurns, VipResult = _setup.VipResult, AsksForJoint = true, Blows = BlowsOf, Favor = (a, b) => _g.State.Get($"favor/{a.Id - 1001}/{b.Id - 1001}", 0) }; _score = new BattleScore(_party.Tables);
             foreach (int p in _party.Order()) { Fighter f = _party.Fighter(p); if (_mine.Count == 3) { _reserve[p] = f; continue; } Rules.Join(f); _mine.Add(f); }
         }
-        IEnumerable<Fighter> Foes() { for (int i = 0; i < _setup.Monsters.Count && i < Battle.MaxEnemies; i++) { Fighter f; try { f = Pal4.Core.Fighter.Monster(_party.Tables, _setup.Monsters[i]); } catch (ArgumentException e) { Debug.LogError("[battle] " + e.Message); continue; } yield return f; } }
-        /// Whoever breathed the scent in the field starts in disorder: three turns, as after the powder of the same kind.
-        const int Disorder = 7317; void Daze() { foreach (int i in _setup.Dazed) if (i < Rules.Enemies.Count && _mine.Count > 0) { Fighter f = Rules.Enemies[i]; Rules.Skills.Apply(f, Disorder, _mine[0]); Debug.Log($"[battle] {f.Name} begins with state {f.Status[1]}"); } }
+        /// All monsters of the fight with the places they wish. Those whose place nobody else has taken come first, as in the original; the others get what is free or wait.
+        List<(Fighter, int)> Foes()
+        {
+            var first = new List<(Fighter, int)>(); var rest = new List<(Fighter, int)>(); var taken = new HashSet<int>(); for (int i = 0; i < _setup.Monsters.Count; i++)
+            {
+                Fighter f; try { f = Pal4.Core.Fighter.Monster(_party.Tables, _setup.Monsters[i]); } catch (ArgumentException e) { Debug.LogError("[battle] " + e.Message); continue; } f.Dazed = _setup.Dazed.Contains(i);
+                int wish = i < _setup.Seats.Count ? _setup.Seats[i] : _setup.Monsters.Count == 1 ? 1 : -1; if (wish >= 0 && wish < EnemyPlaces.Length && taken.Add(wish)) first.Add((f, wish)); else rest.Add((f, -1));
+            }
+            first.AddRange(rest); return first;
+        }
         IEnumerator Finish(BattleResult r)
         {
             foreach (Fighter f in _mine.Concat(_reserve.Values)) _party.Store(f); _g.Sound.PlayMusic(r == BattleResult.Lost ? "wa16" : "wa15", 0.1f, true); if (r == BattleResult.Won) { yield return Ending(); yield break; }
@@ -110,13 +117,11 @@ namespace Pal4.Game
             bg.rectTransform.anchorMin = Vector2.zero; bg.rectTransform.anchorMax = Vector2.one; bg.rectTransform.offsetMin = bg.rectTransform.offsetMax = Vector2.zero;
             bg.color = Color.black; bg.raycastTarget = true; bg.transform.SetAsLastSibling();
             Sprite over = Atlas.File("CombatOver.PNG");
-            UnityEngine.UI.Image pic = null;
+            Panorama pic = null;
             if (over != null)
             {
-                pic = _g.Ui.Picture(bg.transform, over, 0, 0, 0, 0);
-                pic.name = "GameOverImage";
-                pic.rectTransform.anchorMin = Vector2.zero; pic.rectTransform.anchorMax = Vector2.one; pic.rectTransform.offsetMin = pic.rectTransform.offsetMax = Vector2.zero;
-                pic.color = Color.white; /* as high as the picture; what is beside it stays black */ pic.preserveAspect = true;
+                /* the words and the blood between these two places keep their shape, the hills beside them become wider */
+                pic = Panorama.On(bg.transform, over, 0.32f, 0.79f); pic.name = "GameOverImage";
             }
             Waiting = "gameover";
             const float total = 5f;
@@ -131,7 +136,7 @@ namespace Pal4.Game
         /// The quick fight: everybody acts alone behind a small window with a moving picture, the field stays in view. After very many turns both sides let go.
         IEnumerator Hurry(Action<BattleResult> done)
         {
-            Muster(); /* nobody is there to answer an offer */ Rules.AsksForJoint = false; foreach (Fighter f in Foes().ToList()) Rules.Join(f); Rules.Start(_setup.First); Daze(); _ui = _g.Ui.Layer("battle", out RectTransform stage); LayoutView v = LayoutView.Open(_g.Ui, stage, "quickCombat"); _g.Sound.Effect("WA14", 1); Ready = true; Debug.Log("[battle] quick: " + string.Join(",", _setup.Monsters)); if (_setup.Groups > 1) Hint(Words(256, "混战怪物%d队").Replace("%d", _setup.Groups.ToString()), 120, 4);
+            Muster(); /* nobody is there to answer an offer */ Rules.AsksForJoint = false; foreach ((Fighter f, int wish) in Foes()) Rules.Enter(f, wish); Rules.Start(_setup.First); Rules.Daze(); _ui = _g.Ui.Layer("battle", out RectTransform stage); LayoutView v = LayoutView.Open(_g.Ui, stage, "quickCombat"); _g.Sound.Effect("WA14", 1); Ready = true; Debug.Log("[battle] quick: " + string.Join(",", _setup.Monsters)); if (_setup.Groups > 1) Hint(Words(256, "混战怪物%d队").Replace("%d", _setup.Groups.ToString()), 120, 4);
             float shown = 0, step = 0; int turns = 0; while (!Rules.Over || shown < 1.6f)
             {
                 shown += Time.deltaTime; v?.Image("tianhe1", Atlas.Get("gy0", (int)(shown * 6) % 2 == 0 ? "tianheb" : "tianhea")); for (step += Mathf.Min(0.2f, Time.deltaTime); step > 0.05f && !Rules.Over; step -= 0.05f)
@@ -147,14 +152,15 @@ namespace Pal4.Game
         {
             string world = g.Scene == null ? "" : g.Scene.World, best = "M01"; int floor = 0; string digits = g.Scene == null ? "" : new string(g.Scene.Scene.Reverse().TakeWhile(char.IsDigit).Reverse().ToArray()); int.TryParse(digits, out floor); int top = -1; foreach (Row r in g.Party.Tables.All("CombatScene")) if (r.S("WORLD").Equals(world, StringComparison.OrdinalIgnoreCase) && r.I("FLOOR") <= floor && r.I("FLOOR") > top) { top = r.I("FLOOR"); best = r.S("COMBAT_SCENE"); } return best;
         }
-        void Seat(Fighter f, int wish = -1)
+        void Seat(Fighter f)
         {
-            bool Free(int i) => !_bodies.Values.Any(b => !b.F.IsPlayer && !b.Gone && b.Home == Space.V(EnemyPlaces[i].x, 0, EnemyPlaces[i].z)); int seat = wish >= 0 && wish < EnemyPlaces.Length && Free(wish) ? wish : -1; for (int i = 0; seat < 0 && i < EnemyPlaces.Length; i++) if (Free(i)) seat = i; Add(f, f.Row.S("MA_MODEL"), EnemyPlaces[Mathf.Max(0, seat)], 0);
+            Add(f, f.Row.S("MA_MODEL"), EnemyPlaces[Mathf.Clamp(f.Place, 0, EnemyPlaces.Length - 1)], 0);
         }
         void Add(Fighter f, string model, Vector3 place, float yaw) { var b = new Body { F = f, Home = Space.V(place.x, 0, place.z), Yaw = yaw, Hp = f.Hp, Mp = f.Mp, Rage = f.Rage }; _bodies[f] = b; Dress(b, model); }
         void Dress(Body b, string model) { if (b.Actor != null) Destroy(b.Actor.gameObject); b.Actor = Actor.Create(model, _stage.transform, b.F.Name); b.Actor.Steps = false; b.Actor.Place(b.Home, b.Yaw); if (b.Actor.Model?.Clip("Z01") != null) { b.Actor.Idle = "Z01"; b.Actor.Play("Z01"); } if (b.F.IsPlayer) Arm(b.Actor, b.F.Id - 1001); Aura(b); }
         /// First and third hero hold the weapon left, the fourth right, the second one in each hand. Falls back to original default weapon when unarmed.
-        void Arm(Actor a, int p)
+        void Arm(Actor a, int p) => Arm(_party, a, p);
+        internal static void Arm(Party _party, Actor a, int p)
         {
             Row w = _party.WornRow(p, 0); int held = 0;
             if (w == null)
@@ -285,7 +291,7 @@ namespace Pal4.Game
             /* what was stolen or paid is told after the numbers of the blow: it takes its time, and the blow would only show when the action is over */
             var news = new Queue<BattleEvent>(); while (Rules.Events.Count > 0 || news.Count > 0)
             {
-                BattleEvent e; if (news.Count > 0 && !Counts()) e = news.Dequeue(); else { e = Rules.Events.Dequeue(); _score.See(e); if (IsNews(e.Kind) && Counts()) { news.Enqueue(e); continue; } } if (e.Target != null && !_bodies.ContainsKey(e.Target)) Seat(e.Target); Body a = e.Actor == null ? null : _bodies[e.Actor], t = e.Target == null ? null : _bodies[e.Target];
+                BattleEvent e; if (news.Count > 0 && !Counts()) e = news.Dequeue(); else { e = Rules.Events.Dequeue(); _score.See(e); if (IsNews(e.Kind) && Counts()) { news.Enqueue(e); continue; } } if (e.Target != null && !_bodies.ContainsKey(e.Target)) { yield return Cleared(e.Target); Seat(e.Target); } Body a = e.Actor == null ? null : _bodies[e.Actor], t = e.Target == null ? null : _bodies[e.Target];
                 switch (e.Kind)
                 {
                     case BattleEventKind.Attack:
@@ -341,7 +347,7 @@ namespace Pal4.Game
                     }
                     case BattleEventKind.Flee: Hint(a.F.IsPlayer ? Words(270, "逃跑成功") : Words(259, "敌人逃跑")); if (a.F.IsPlayer) yield return Leap(); else { Fx("EFF6", a); a.Actor.Visible = false; a.Gone = true; yield return new WaitForSeconds(0.5f); } break;
                     case BattleEventKind.FleeFailed: Hint(a.F.IsPlayer ? Words(271, "逃跑失败") : Words(269, "敌人逃跑失败")); if (a.F.IsPlayer) Act(a.Actor, 1, "Z18"); yield return new WaitForSeconds(0.6f); break;
-                    case BattleEventKind.Summon: Seat(t.F); Fx("EFF7", _bodies[t.F]); yield return new WaitForSeconds(0.5f); break; case BattleEventKind.Transform: Dress(t, t.F.Row.S("MA_MODEL")); BuildIcon(t); yield return new WaitForSeconds(0.6f); break;
+                    case BattleEventKind.Enter: case BattleEventKind.Summon: Saw((e.Kind == BattleEventKind.Enter ? "enter " : "summon ") + t.F.Name); BuildIcon(t); Icons(); Fx("EFF7", t); yield return new WaitForSeconds(0.5f); break; case BattleEventKind.Transform: Dress(t, t.F.Row.S("MA_MODEL")); BuildIcon(t); yield return new WaitForSeconds(0.6f); break;
                     case BattleEventKind.StealItem: News(251, "获得%s ×%d", _g.ItemName(e.Id), e.Value); yield return new WaitForSeconds(0.9f); break; case BattleEventKind.StealMoney: News(194, "获得金钱×%d", e.Value); yield return new WaitForSeconds(0.9f); break; case BattleEventKind.Purse: if (e.Value > 0) News(194, "获得金钱×%d", e.Value); else News(267, "失去金钱×%d", -e.Value); yield return new WaitForSeconds(0.9f); break; case BattleEventKind.StealFailed: Hint(Words(268, "偷窃失败")); yield return new WaitForSeconds(0.5f); break; case BattleEventKind.StatusOn: Settle(t, e.Row); t.Held |= Bound(t.F); RefreshIdle(t); Panels(); break; case BattleEventKind.StatusOff: Calm(t, e.Row); t.Held &= Bound(t.F); RefreshIdle(t); Panels(); break;
                 }
                 // After the last sub-event of a strike/stunt (unless an in-place combo follows), immediately start returning the attacker and protector home.
@@ -363,6 +369,8 @@ namespace Pal4.Game
             var on = new List<Body>(); float far = 0; foreach (Fighter f in _mine) if (f.Active && _bodies.TryGetValue(f, out Body b)) { StopReturn(b); b.Fled = true; if (!b.Actor.Once("Z17")) continue; on.Add(b); far = Mathf.Max(far, b.Actor.Model.Clip("Z17").Animation.Duration); }
             const float Fade = 0.3f; for (float t = 0; t < far; t += Time.deltaTime) { float left = Mathf.Clamp01((far - t) / Fade); if (left < 1) foreach (Body b in on) b.Actor.SetAlpha(left * (b.F.Hidden ? 0.05f : 1)); yield return null; } foreach (Body b in on) b.Actor.Visible = false; if (far < 1.2f) yield return new WaitForSeconds(1.2f - far);
         }
+        /// Whoever fell where the next one comes in has to be gone first.
+        IEnumerator Cleared(Fighter f) { float until = Time.time + 6; while (Time.time < until && _bodies.Values.Any(b => !b.F.IsPlayer && b.F.Place == f.Place && !b.Gone && b.Actor != null && b.Actor.Visible)) yield return null; }
         IEnumerator Fall(Body t)
         {
             _acting++; t.Lying = false; Calm(t, null); t.Actor.SetAlpha(1f);
@@ -604,7 +612,7 @@ namespace Pal4.Game
         void BuildIcon(Body b) { if (_main == null) return; if (b.Icon != null) Destroy(b.Icon.gameObject); Sprite s = Atlas.Head(b.F.IsPlayer ? Main.Models[b.F.Id - 1001] : b.F.Row.S("MA_ICON")); Vector2 own = s == null ? new Vector2(24, 24) : Atlas.Size(s); b.Icon = _g.Ui.Picture(_main.transform, s, 0, 0, own.x, own.y); if (s == null) b.Icon.color = new Color(0.7f, 0.2f, 0.15f, 0.9f); }
         const float BarLeft = 454, BarWide = 320;
         /// Heads run along the original bar as the gauges fill.
-        void Icons() { int alive = 0; foreach (Body b in _bodies.Values) { if (!b.F.IsPlayer && b.F.Active) alive++; if (b.Icon == null) { if (_main == null) continue; BuildIcon(b); } b.Icon.enabled = b.F.Active && (Options.Bars & (b.F.IsPlayer ? 1 : 2)) != 0; Vector2 own = b.Icon.rectTransform.sizeDelta; Ui.Place(b.Icon.rectTransform, BarLeft + Ui.Spare.x - 10 + (BarWide - 45) * Mathf.Clamp01(b.F.Gauge / CombatFormulas.FullGauge) + 32 - own.x / 2, 43 - Ui.Spare.y - own.y / 2, own.x, own.y); } _main?.Write("guaishuliang", alive.ToString(), Color.white); }
+        void Icons() { int alive = 0; foreach (Body b in _bodies.Values) { if (!b.F.IsPlayer && b.F.Active) alive++; if (b.Icon == null) { if (_main == null) continue; BuildIcon(b); } b.Icon.enabled = b.F.Active && (Options.Bars & (b.F.IsPlayer ? 1 : 2)) != 0; Vector2 own = b.Icon.rectTransform.sizeDelta; Ui.Place(b.Icon.rectTransform, BarLeft + Ui.Spare.x - 10 + (BarWide - 45) * Mathf.Clamp01(b.F.Gauge / CombatFormulas.FullGauge) + 32 - own.x / 2, 43 - Ui.Spare.y - own.y / 2, own.x, own.y); } _main?.Write("guaishuliang", (alive + Rules.Waiting.Count).ToString(), Color.white); }
         static readonly Color Pale = new Color(1, 0.97f, 0.86f);
         static List<Sprite> StatusSprites(Fighter f)
         {
@@ -734,11 +742,13 @@ namespace Pal4.Game
         }
         /// Who strikes the button or the space bar in time for a joint attack often strikes it once more. Such a blow is not an order: without this it took the turn of the one who had joined in, who then stood with an empty bar.
         float _struck = -9, _opened; bool _joined; Fighter _joiner; bool Hasty() { bool hits = _g.Input.Confirm || _g.Input.Click; float open = Time.unscaledTime - _opened; bool hasty = Time.unscaledTime - _struck < 0.45f && open < 1.5f || _joined && open < 0.6f; if (hits && hasty) _struck = Time.unscaledTime; return hits && hasty; }
+        /// Whether there would be anything to choose in that window. What only works by itself, like 猎兽, is not an order.
+        bool Offers(Fighter f, bool magic) => (magic ? f.Magic : f.Stunts).Any(i => _party.Tables.Find(magic ? "Magic" : "Stunt", i) is Row r && r.I("AI_CMD_TYPE") != 3 && r.I("AI_CMD_TYPE") != 6);
         IEnumerator Choice(Fighter f)
         {
             Body b = _bodies[f]; if (_console == null) { Rules.Decide(f); yield break; } while (true)
             {
-                _order = null; Watch(b); _console.gameObject.SetActive(true); foreach (var o in Orders) { BattleCommand c = o.command; bool on = Rules.CanUse(f, c) && (c != BattleCommand.Magic || f.Magic.Count > 0) && (c != BattleCommand.Stunt || f.Stunts.Count > 0); _console.Enable(o.button, on); _console.Click(o.button, () => _order = c); } _console.Focus = "BtnAttack"; Turn = f; Waiting = "command"; _opened = Time.unscaledTime; _joined = _joiner == f; _joiner = null;
+                _order = null; Watch(b); _console.gameObject.SetActive(true); foreach (var o in Orders) { BattleCommand c = o.command; bool on = Rules.CanUse(f, c) && (c != BattleCommand.Magic && c != BattleCommand.Stunt || Offers(f, c == BattleCommand.Magic)); _console.Enable(o.button, on); _console.Click(o.button, () => _order = c); } _console.Focus = "BtnAttack"; Turn = f; Waiting = "command"; _opened = Time.unscaledTime; _joined = _joiner == f; _joiner = null;
                 _swap = -1; int since = Time.frameCount; while (_order == null && !Auto && _swap < 0 && !Meddled) { if (Hasty()) { Swallowed++; yield return null; continue; } if (_g.Input.Extra && Waiting4() != null) _swap = _mine.IndexOf(f); if (_g.Input.Again) { string no = Repeat(f); if (no == null) { _console.gameObject.SetActive(false); Waiting = ""; yield break; } Hint(no); } if (Wish) { Wish = false; Row r = f.Magic.Select(i => _party.Tables.Find("Magic", i)).FirstOrDefault(x => x != null && x.I("AI_CMD_TYPE") == 0 && Rules.CanUseSkill(f, x, true)); bool magic = r != null; r ??= f.Stunts.Select(i => _party.Tables.Find("Stunt", i)).FirstOrDefault(x => x != null && x.I("AI_CMD_TYPE") == 0 && Rules.CanUseSkill(f, x, false)); if (r != null) { Do(f, magic ? BattleCommand.Magic : BattleCommand.Stunt, r, Rules.Enemies.First(x => x.Active)); _console.gameObject.SetActive(false); Waiting = ""; yield break; } } if (Time.frameCount > since && Swift(f)) { _console.gameObject.SetActive(false); Waiting = ""; yield break; } _console.Steer(_g.Input); Ui.Heard(_g.Input); yield return null; } _console.gameObject.SetActive(false); Waiting = ""; if (Meddled) { Unwatch(); Rules.Meddled = false; yield return Play(); Sync(); if (Rules.Over || !f.Active) yield break; continue; } if (_swap >= 0 && !Auto) { int at = _swap; _swap = -1; Unwatch(); if (Waiting4() == null) { Hint("没有人能换上来"); continue; } yield return Exchange(at, f); yield break; } if (Auto) { Rules.Decide(f); yield break; }
                 switch (_order.Value)
                 {

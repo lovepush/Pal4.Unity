@@ -8,7 +8,7 @@ using Row = Pal4.Core.CombatTables.Row;
 namespace Pal4.Core
 {
     public enum BattleCommand { Attack, Defend, Stunt, Magic, Item, Flee }
-    public enum BattleEventKind { Turn, Attack, Cast, Item, Damage, Heal, Mana, Miss, FendOff, Immune, StatusOn, StatusOff, Defend, Flee, FleeFailed, Death, Revive, Protect, /* the next blow of the same action */ Blow, /* a skill shows the effect of its row on the target */ Effect, Joint, JointOffer, Counter, StealItem, StealMoney, StealFailed, /* the purse of the party became fuller or emptier; the value has the sign */ Purse, Summon, Transform, Pass }
+    public enum BattleEventKind { Turn, Attack, Cast, Item, Damage, Heal, Mana, Miss, FendOff, Immune, StatusOn, StatusOff, Defend, Flee, FleeFailed, Death, Revive, Protect, /* the next blow of the same action */ Blow, /* a skill shows the effect of its row on the target */ Effect, Joint, JointOffer, Counter, StealItem, StealMoney, StealFailed, /* the purse of the party became fuller or emptier; the value has the sign */ Purse, Summon, /* one of the monsters that waited comes in for one that is gone */ Enter, Transform, Pass }
     /// <summary>One visible step of a battle; the view plays them in order.</summary>
     public sealed class BattleEvent { public BattleEventKind Kind; public Fighter Actor, Target; public int Value, Id; public bool Critical; public Row Row; }
     /// <summary>What a battle needs from the party's bag.</summary>
@@ -18,7 +18,7 @@ namespace Pal4.Core
     public sealed class Fighter : ICombatant
     {
         public sealed class Effect { public Row Skill; public Fighter Source; public int Turns; public int Limit => Skill.I("EXIST_TIME"); }
-        public string Name = ""; public int Id, Slot; public bool IsPlayer, Gone, AttacksAll, Ranged; /* has what it is born with or wears */ internal bool Settled; public bool Boss => !IsPlayer && Row != null && Row.I("IS_BOSS") > 0; public Row Row; public CombatStats Base; public CombatStats Stats { get; private set; }
+        public string Name = ""; public int Id, Slot; /* where a monster stands, 0 to 5 */ public int Place = -1; /* begins its fight in disorder */ public bool Dazed; public bool IsPlayer, Gone, AttacksAll, Ranged; /* has what it is born with or wears */ internal bool Settled; public bool Boss => !IsPlayer && Row != null && Row.I("IS_BOSS") > 0; public Row Row; public CombatStats Base; public CombatStats Stats { get; private set; }
         public int Hp, Mp, Rage, TurnCount, AddedRage, Pending, ExtraAttacks; public float Gauge;
         internal CombatTables Tables;
         public int Level { get; set; } public int Race { get; set; } public bool Defending => Status[7] == 1;
@@ -144,7 +144,7 @@ namespace Pal4.Core
                 case 9118: if (t.Hidden || !Passes(s) || t.Dead) break; Outcome(t, N(s, 4), P(s, 5), N(s, 6), a); Outcome(t, N(s, 7), P(s, 8), N(s, 9), a); break;
                 case 9106: { if (t.Hidden || !Passes(s)) break; if (_b.Formulas.Roll() < t.ImmuneSpecial[0]) { _b.Emit(BattleEventKind.Immune, a, t); break; } int hp = (int)(t.MaxHp * P(s, 2)), mp = (int)(t.MaxMp * P(s, 3)); _b.ChangeHp(a, t, -hp, false, true); _b.ChangeHp(a, a, hp, false, false); _b.ChangeMp(a, t, -mp); _b.ChangeMp(a, a, mp); break; }
                 case 9107: _b.StealItem(a, t, Passes(s)); break; case 9108: _b.StealMoney(a, t, Passes(s)); break;
-                case 9115: { if (_b.Side(t).Count(f => f.Active) > P(s, 1)) break; for (int i = 2; i <= 8; i += 2) for (int n = N(s, i + 1); n > 0 && N(s, i) != 0; n--) _b.Summon(a, N(s, i)); break; }
+                case 9115: { if (!_b.Calls(s, t)) break; for (int i = 2; i <= 8; i += 2) for (int n = N(s, i + 1); n > 0 && N(s, i) != 0; n--) _b.Summon(a, N(s, i)); break; }
                 case 9116: case 9117: Damage(s, a, t, function == 9116); break;
                 case 9119: if (Passes(s)) Apply(t, PickId(s, 2, 9), a); break;
                 case 9133: if (Passes(s)) Run(PickId(s, 2, 9), a, t); break;
@@ -197,9 +197,17 @@ namespace Pal4.Core
         readonly List<Row> _config = new List<Row>(), _property = new List<Row>(); readonly HashSet<Fighter> _robbed = new HashSet<Fighter>(); int _slot;
         public Battle(CombatTables t, Func<int> random, IBattleBag bag) { Tables = t; Formulas = new CombatFormulas(t, random); Bag = bag; Skills = new BattleSkills(this); _config.AddRange(t.All("AiConfig")); _property.AddRange(t.All("AiProperty")); }
         public IEnumerable<Fighter> All => Party.Concat(Enemies); public List<Fighter> Side(Fighter f) => f.IsPlayer ? Party : Enemies; public List<Fighter> Other(Fighter f) => f.IsPlayer ? Enemies : Party;
-        public bool Won => _ruled == 1 || _ruled == null && !Enemies.Any(f => f.Active); public bool Lost => _ruled == 0 || _ruled == null && !Party.Any(f => f.Active) && !Fled; public bool Over => Won || Fled || Lost;
+        public bool Won => _ruled == 1 || _ruled == null && _waiting.Count == 0 && !Enemies.Any(f => f.Active); public bool Lost => _ruled == 0 || _ruled == null && !Party.Any(f => f.Active) && !Fled; public bool Over => Won || Fled || Lost;
         internal void Emit(BattleEventKind k, Fighter a, Fighter t, int value = 0, int id = 0, Row row = null, bool critical = false) => Events.Enqueue(new BattleEvent { Kind = k, Actor = a, Target = t, Value = value, Id = id, Row = row, Critical = critical });
-        public void Join(Fighter f) { f.Tables = Tables; f.Slot = _slot++; Side(f).Add(f); bool full = f.Hp >= f.MaxHp; Settle(f); if (full && !f.IsPlayer) f.Hp = f.MaxHp; }
+        public void Join(Fighter f) { f.Tables = Tables; f.Slot = _slot++; if (!f.IsPlayer && f.Place < 0) f.Place = Room(-1); Side(f).Add(f); bool full = f.Hp >= f.MaxHp; Settle(f); if (full && !f.IsPlayer) f.Hp = f.MaxHp; }
+        /// <summary>As many monsters stand on the ground at once. All others of a fight wait and come in one by one, in their order, for those who have fallen or fled.</summary>
+        public const int MaxEnemies = 6; readonly List<Fighter> _waiting = new List<Fighter>(); public IReadOnlyList<Fighter> Waiting => _waiting; /* the living, also those who still wait */ public int Foes => Enemies.Count(f => f.Active) + _waiting.Count;
+        int Room(int wish) { bool Free(int i, bool fallen) => !Enemies.Any(e => e.Place == i && (e.Active || !fallen && !e.Gone)); for (int n = 0; n < 2; n++) { if (wish >= 0 && wish < MaxEnemies && Free(wish, n > 0)) return wish; for (int i = 0; i < MaxEnemies; i++) if (Free(i, n > 0)) return i; } return -1; }
+        /// <summary>A monster takes the place it wishes, or a free one, or waits for one. Whoever lay there is gone for good. True if it stands on the ground now.</summary>
+        public bool Enter(Fighter f, int wish = -1) { int p = Room(wish); if (p < 0) { f.Tables = Tables; _waiting.Add(f); return false; } foreach (Fighter e in Enemies) if (e.Place == p) e.Gone = true; f.Place = p; Join(f); return true; }
+        void Fill() { while (_waiting.Count > 0 && !Over && Room(-1) >= 0) { Fighter f = _waiting[0]; _waiting.RemoveAt(0); Enter(f); f.Gauge = 0; Emit(BattleEventKind.Enter, f, f); Daze(); } }
+        /// <summary>Whoever breathed the scent in the field starts in disorder: three turns, as after the powder of the same kind.</summary>
+        const int Disorder = 7317; public void Daze() { foreach (Fighter f in Enemies.ToArray()) if (f.Dazed) { f.Dazed = false; if (f.Active && Party.Count > 0) Skills.Apply(f, Disorder, Party[0]); } }
         /// Someone from the reserve takes the place of a member. Both the newcomer and the one who gave the order wait a full gauge.
         public void Replace(Fighter old, Fighter fresh, Fighter giver)
         {
@@ -211,7 +219,7 @@ namespace Pal4.Core
         /// <summary>Lets time pass. Returns the fighter whose turn it is, or null.</summary>
         public Fighter Advance(float milliseconds)
         {
-            if (Over) return null; Clock += milliseconds; Fighter next = null; foreach (Fighter f in All) { if (!f.Active) continue; f.Gauge = Math.Min(CombatFormulas.FullGauge, f.Gauge + Formulas.GaugeRate(f) * milliseconds); if (f.Gauge >= CombatFormulas.FullGauge && (next == null || Formulas.GaugeRate(f) > Formulas.GaugeRate(next))) next = f; } return next;
+            Fill(); if (Over) return null; Clock += milliseconds; Fighter next = null; foreach (Fighter f in All) { if (!f.Active) continue; f.Gauge = Math.Min(CombatFormulas.FullGauge, f.Gauge + Formulas.GaugeRate(f) * milliseconds); if (f.Gauge >= CombatFormulas.FullGauge && (next == null || Formulas.GaugeRate(f) > Formulas.GaugeRate(next))) next = f; } return next;
         }
         /// <summary>Starts a turn: ends guarding, runs turn effects, ages lasting effects. False if the fighter cannot act.</summary>
         public bool BeginTurn(Fighter f)
@@ -223,7 +231,8 @@ namespace Pal4.Core
             if (!f.Active || Over || !StatusRules.CanAct(f)) { Emit(BattleEventKind.Pass, f, f); EndTurn(f); return false; }
             if (VipTurns > 0 && !f.IsPlayer && f.Id == Vip && f.TurnCount >= VipTurns) { _ruled = VipResult; if (VipResult == 2) Fled = true; EndTurn(f); return false; } return true;
         }
-        public void EndTurn(Fighter f, float nextGauge = 0)
+        public void EndTurn(Fighter f, float nextGauge = 0) { Close(f, nextGauge); Fill(); }
+        void Close(Fighter f, float nextGauge)
         {
             if (_empty != null && !_took) Emit(BattleEventKind.StealFailed, f, _empty); _took = false; _empty = null; f.Gauge = f.Active ? nextGauge : 0; int id = f.Pending; f.Pending = 0; if (id == 0 || !f.Active || Tables.Find("Monster", id) == null) return;
             f.Become(Tables, id); f.Effects.Clear(); Settle(f); Emit(BattleEventKind.Transform, f, f, 0, id);
@@ -360,8 +369,8 @@ namespace Pal4.Core
         }
         // ---- for testers: what happens is told like everything else
         /// <summary>Leaves an enemy this much health; 0 fells it, also one that would get up again.</summary>
-        /* set when something was done to the fight from outside, taken back by the view once it has shown it */ public bool Meddled; public void Hurt(Fighter t, int left) { if (t.IsPlayer) return; Meddled = true; Fighter a = Party.FirstOrDefault(f => f.Active) ?? Party.FirstOrDefault(); for (int i = 0; i < 2 && t.Active && t.Hp > left; i++) ChangeHp(a, t, left - t.Hp, false, false); }
-        public void Defeat() { foreach (Fighter f in Enemies.ToArray()) Hurt(f, 0); }
+        /* set when something was done to the fight from outside, taken back by the view once it has shown it */ public bool Meddled; public void Hurt(Fighter t, int left) { if (t.IsPlayer) return; Meddled = true; Fighter a = Party.FirstOrDefault(f => f.Active) ?? Party.FirstOrDefault(); for (int i = 0; i < 2 && t.Active && t.Hp > left; i++) ChangeHp(a, t, left - t.Hp, false, false); Fill(); }
+        /* those who wait are beaten with the others and count like them */ public void Defeat() { foreach (Fighter f in _waiting) { f.Slot = _slot++; f.Hp = 0; f.Gone = true; Enemies.Add(f); } _waiting.Clear(); foreach (Fighter f in Enemies.ToArray()) Hurt(f, 0); }
         public void Concede() { Meddled = true; _ruled = 0; }
         public void Raise(Fighter f) { Meddled = true; Revive(f, f); }
         internal void ChangeMp(Fighter a, Fighter t, int delta) { if (!t.Active || delta == 0) return; int before = t.Mp; t.Mp = Math.Max(0, Math.Min(t.MaxMp, t.Mp + delta)); if (t.Mp != before) Emit(BattleEventKind.Mana, a, t, t.Mp - before); }
@@ -370,7 +379,10 @@ namespace Pal4.Core
         bool _took; Fighter _empty; void Nothing(Fighter a, Fighter t) { if (a.IsPlayer) _empty = t; }
         internal void StealItem(Fighter a, Fighter t, bool lucky) { int id = t.Row != null && !t.IsPlayer ? t.Row.I("CA_LOSABLE_PROPERTY") : 0, n = id == 0 ? 0 : Math.Max(1, t.Row.I("CA_THE_LOSABLE_NUMBER")); if (!lucky || id == 0 || !_robbed.Add(t)) { Nothing(a, t); return; } _took = true; Bag.Add(id, n); Emit(BattleEventKind.StealItem, a, t, n, id); }
         readonly HashSet<Fighter> _pickedMoney = new HashSet<Fighter>(); /* for the tests: everybody has something again */ public void Forget() { _robbed.Clear(); _pickedMoney.Clear(); } internal void StealMoney(Fighter a, Fighter t, bool lucky) { int n = t.Row != null && !t.IsPlayer ? t.Row.I("CA_LOSABLE_MONEY") : 0; if (!lucky || n <= 0 || !_pickedMoney.Add(t)) { Nothing(a, t); return; } _took = true; Bag.Money += n; Emit(BattleEventKind.StealMoney, a, t, n); }
-        public const int MaxEnemies = 6; internal void Summon(Fighter a, int id) { if (a.IsPlayer || Tables.Find("Monster", id) == null || Enemies.Count(f => f.Active) >= MaxEnemies) return; Fighter f = Fighter.Monster(Tables, id); Join(f); Emit(BattleEventKind.Summon, a, f, 0, id); }
+        internal void Summon(Fighter a, int id) { if (a.IsPlayer || Tables.Find("Monster", id) == null) return; Fighter f = Fighter.Monster(Tables, id); if (Enter(f)) Emit(BattleEventKind.Summon, a, f, 0, id); }
+        /// <summary>Help comes only while no more than so many of the side are left, those who wait included.</summary>
+        internal bool Calls(Row skill, Fighter t) => (t.IsPlayer ? Party.Count(f => f.Active) : Foes) <= skill.F("SKILL_PARAM_1");
+        /* a call that nobody would hear is not made: the original wastes the turn with it */ bool Heard(Fighter f, Row r) { int id = r.I("ATTACHED_SKILL"); for (int i = 0; i < 16 && id != 0; i++) { Row s = Tables.Find("Skill", id); if (s == null) break; if (s.I("FUNCTION") == 9115) return Calls(s, f) && (f.IsPlayer || _waiting.Count == 0 && Enemies.Count(x => x.Active) < MaxEnemies); id = s.I("ATTACHED_SKILL"); } return true; }
 
         /// <summary>Lets the rules choose and carry out a turn; used by monsters and by maddened players.</summary>
         public void Decide(Fighter f)
@@ -387,15 +399,15 @@ namespace Pal4.Core
         int Team(Fighter f, Row c)
         {
             int times = (int)c.F("ACA_BOUT_TIMES"); if (f.TurnCount == (int)c.F("ACA_BOUT_COUNT")) return 6; if (times > 0 && f.TurnCount % times == 0) return 7; if (Rate(f) <= c.F("ACA_SELF_IN_DANGER")) return 0; if (Rate(f) >= c.F("ACA_MIN_SELF_HP") && Rate(f) <= c.F("ACA_MAX_SELF_HP")) return 1;
-            List<Fighter> s = Side(f).Where(x => !x.Gone).ToList(); if ((float)s.Count(x => x.Dead) / s.Count >= c.F("ACA_MATE_DEAD")) return 2; if (s.Any(x => Rate(x) <= c.F("ACA_MATE_IN_DANGER"))) return 3; return s.Any(x => Rate(x) <= c.F("ACA_MAX_MATE_HP") && Rate(x) >= c.F("ACA_MIN_MATE_HP")) ? 4 : 5;
+            List<Fighter> s = Side(f).Where(x => !x.Gone).ToList(); if (!f.IsPlayer) s.AddRange(_waiting); if ((float)s.Count(x => x.Dead) / s.Count >= c.F("ACA_MATE_DEAD")) return 2; if (s.Any(x => Rate(x) <= c.F("ACA_MATE_IN_DANGER"))) return 3; return s.Any(x => Rate(x) <= c.F("ACA_MAX_MATE_HP") && Rate(x) >= c.F("ACA_MIN_MATE_HP")) ? 4 : 5;
         }
         int Enemy(Fighter f, Row c) { List<Fighter> s = Other(f).Where(x => !x.Gone).ToList(); if (s.Count == 0 || (float)s.Count(x => x.Dead) / s.Count >= c.F("ACA_ENEMY_DEAD")) return 0; if (s.Any(x => Rate(x) <= c.F("ACA_ENEMY_IN_DANGER"))) return 1; return s.Any(x => Rate(x) >= c.F("ACA_MIN_ENEMY_HP") && Rate(x) <= c.F("ACA_MAX_ENEMY_HP")) ? 2 : 3; }
         bool Skill(Fighter f, int kind, Row p)
         {
-            var options = new List<KeyValuePair<Row, bool>>(); for (int magic = 0; magic < 2; magic++) { var l = (magic == 1 ? f.Magic : f.Stunts).Select(i => Tables.Find(magic == 1 ? "Magic" : "Stunt", i)).Where(r => r != null && r.I("AI_CMD_TYPE") == kind && CanUseSkill(f, r, magic == 1)).ToList(); if (l.Count > 0) options.Add(new KeyValuePair<Row, bool>(l[Formulas.Pick(l.Count)], magic == 1)); }
+            var options = new List<KeyValuePair<Row, bool>>(); for (int magic = 0; magic < 2; magic++) { var l = (magic == 1 ? f.Magic : f.Stunts).Select(i => Tables.Find(magic == 1 ? "Magic" : "Stunt", i)).Where(r => r != null && r.I("AI_CMD_TYPE") == kind && CanUseSkill(f, r, magic == 1) && Heard(f, r)).ToList(); if (l.Count > 0) options.Add(new KeyValuePair<Row, bool>(l[Formulas.Pick(l.Count)], magic == 1)); }
             while (options.Count > 0) { int i = Formulas.Pick(options.Count); if (Use(f, options[i].Key, options[i].Value, kind, p)) return true; options.RemoveAt(i); } return false;
         }
-        bool Named(Fighter f, int id, Row p) { Row m = Tables.Find("Magic", id), s = Tables.Find("Stunt", id); return m != null && CanUseSkill(f, m, true) && Use(f, m, true, m.I("AI_CMD_TYPE"), p) || s != null && CanUseSkill(f, s, false) && Use(f, s, false, s.I("AI_CMD_TYPE"), p); }
+        bool Named(Fighter f, int id, Row p) { Row m = Tables.Find("Magic", id), s = Tables.Find("Stunt", id); return m != null && CanUseSkill(f, m, true) && Heard(f, m) && Use(f, m, true, m.I("AI_CMD_TYPE"), p) || s != null && CanUseSkill(f, s, false) && Heard(f, s) && Use(f, s, false, s.I("AI_CMD_TYPE"), p); }
         bool Use(Fighter f, Row r, bool magic, int kind, Row p)
         {
             int category = r.I("TARGET"); Fighter t = f; if (kind == 5) t = Weigh(Side(f).Where(x => x.Dead && !x.Gone).ToList(), p, 5); else if (category != 0) t = Weigh((category == 1 || category == 3 ? Side(f) : Other(f)).Where(x => x.Active && !x.Hidden).ToList(), p, kind); if (t == null) return false; Cast(f, r, magic, t); return true;

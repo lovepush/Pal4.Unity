@@ -28,7 +28,7 @@ namespace Pal4.Game
         Vector2 _look, _stick; float _pinch = 1; Vector2? _poke; bool _held, _wantNext, _wantSkill, _wantMark; Vector4 _inset = new Vector4(-1, 0, 0, 0);
         public bool Shown => _on; public Vector2 Stick => _stick; /* for the tests: the places of the buttons on the picture */ public Vector3 Middle(string n) { foreach (Round3 b in All) if (b.Name == n) return b.Rect.TransformPoint(b.Rect.rect.center); return Vector3.zero; } public bool Has(string n) { foreach (Round3 b in All) if (b.Name == n) return b.Rect.gameObject.activeSelf; return false; }
 
-        sealed class Round3 { public string Name; public RectTransform Rect; public Picture Look; public Text Text; public Color Ink; bool _dim; public void Dim(bool on) { if (_dim == on) return; _dim = on; Color c = Look.color; c.a = on ? 0.4f : Solid; Look.color = c; Color t = Ink; t.a = on ? 0.5f : 1; Text.color = t; } public void Rest() { Paint(0); } public void Paint(int look) { Sprite p = Atlas.Bead(look); if (p != null) Look.sprite = p; Look.rectTransform.localScale = Vector3.one * (look == 2 ? 0.93f : 1); } public const float Solid = 0.9f; }
+        sealed class Round3 { public string Name; public RectTransform Rect; public Picture Look, Sign; public Text Text; public Color Ink; bool _dim; public void Dim(bool on) { if (_dim == on) return; _dim = on; Color c = Look.color; c.a = on ? 0.4f : Solid; Look.color = c; Color t = Ink; t.a = on ? 0.5f : 1; Text.color = t; if (Sign != null) Sign.color = new Color(1, 1, 1, on ? 0.45f : 1); } public void Rest() { Paint(0); } public void Paint(int look) { Sprite p = Atlas.Bead(look); if (p != null) Look.sprite = p; Look.rectTransform.localScale = Vector3.one * (look == 2 ? 0.93f : 1); } public const float Solid = 0.9f; }
         /// Takes every finger that no button takes.
         sealed class Ground : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IDragHandler, IInitializePotentialDragHandler { public Fingers Of; public void OnInitializePotentialDrag(PointerEventData e) => e.useDragThreshold = false; public void OnPointerDown(PointerEventData e) => Of.Down(e); public void OnPointerUp(PointerEventData e) => Of.Up(e); public void OnDrag(PointerEventData e) => Of.Drag(e); }
 
@@ -48,7 +48,7 @@ namespace Pal4.Game
         void Arrange(bool skill, bool mark, bool next, bool jump)
         {
             float k = Options.ButtonScale; int which = (skill ? 1 : 0) | (mark ? 2 : 0) | (next ? 4 : 0) | (jump ? 8 : 0); if (which == _which && k == _scale) return; bool leapt = _which >= 0 && (_which & 8) != 0; _which = which; _scale = k; int seat = 0;
-            void Sit(Round3 b, bool on, Vector3 at) { if (b.Rect.gameObject.activeSelf != on) { b.Rest(); b.Rect.gameObject.SetActive(on); } if (!on) return; float size = at.z * k; b.Rect.anchoredPosition = new Vector2(at.x, at.y) * k; b.Rect.sizeDelta = new Vector2(size + 8, size + 8); b.Look.rectTransform.sizeDelta = new Vector2(size, size); b.Text.fontSize = Mathf.RoundToInt(size * 0.29f); b.Text.rectTransform.sizeDelta = new Vector2(size, size); }
+            void Sit(Round3 b, bool on, Vector3 at) { if (b.Rect.gameObject.activeSelf != on) { b.Rest(); b.Rect.gameObject.SetActive(on); } if (!on) return; float size = at.z * k; b.Rect.anchoredPosition = new Vector2(at.x, at.y) * k; b.Rect.sizeDelta = new Vector2(size + 8, size + 8); b.Look.rectTransform.sizeDelta = new Vector2(size, size); b.Text.fontSize = Mathf.RoundToInt(size * 0.29f); b.Text.rectTransform.sizeDelta = new Vector2(size, size); if (b.Sign == null) return; /* the picture above, the word small below it */ b.Sign.rectTransform.sizeDelta = Vector2.one * size * 0.62f; b.Sign.rectTransform.anchoredPosition = new Vector2(0, size * 0.08f); b.Text.fontSize = Mathf.RoundToInt(size * 0.2f); b.Text.rectTransform.anchoredPosition = new Vector2(0, -size * 0.32f); }
             foreach (var (b, on) in new[] { (_skill, skill), (_mark, mark), (_next, next) }) Sit(b, on, Seats[on ? seat++ : 0]); Sit(_jump, jump, Above); /* a button that goes away under the finger never hears that it was let go */ if (leapt && !jump) _held = false;
         }
         static Picture Round(string n, Transform p, float size, Sprite s) { var i = Ui.Box(n, p).gameObject.AddComponent<Picture>(); i.rectTransform.anchorMin = i.rectTransform.anchorMax = Vector2.zero; i.rectTransform.sizeDelta = new Vector2(size, size); i.sprite = s; i.raycastTarget = false; return i; }
@@ -98,8 +98,15 @@ namespace Pal4.Game
         {
             if (_on != on) { _on = on; _group.blocksRaycasts = on; Drop(); } _seen = Mathf.MoveTowards(_seen, on ? 1 : 0, Time.unscaledDeltaTime * 7); if (_group.alpha != _seen) _group.alpha = _seen; if (!on) return;
             Vector4 inset = Ui.Inset; if (inset != _inset) { _inset = inset; _corner.anchoredPosition = new Vector2(-inset.z, inset.y); if (!_down.Exists(f => f.Walks)) Rest(); }
-            bool maze = _g.Granted(26); if (maze) _skill.Dim(!_g.Skills.Ready); Arrange(maze, maze, _g.Party != null && _g.Party.Members().Count() > 1, label == Main.Jump || _held && _g.Leap.Charging); if (_ringLook.enabled != Options.Stick) _ringLook.enabled = _knobLook.enabled = Options.Stick;
+            bool maze = _g.Skills.Allowed; if (maze) { _skill.Dim(!_g.Skills.Ready); Sign(_g.State.Leader); } Arrange(maze, maze, _g.Party != null && _g.Party.Members().Count() > 1, label == Main.Jump || _held && _g.Leap.Charging); if (_ringLook.enabled != Options.Stick) _ringLook.enabled = _knobLook.enabled = Options.Stick;
         }
+
+        /// The button shows what the leader can do here.
+        void Sign(int who)
+        {
+            if (who == _who && _skill.Sign != null && _skill.Sign.sprite != null) return; _who = who; Sprite s = Hud.SkillSign(who); if (_skill.Sign == null) { if (s == null) return; _skill.Sign = Ui.Box("sign", _skill.Look.transform).gameObject.AddComponent<Picture>(); _skill.Sign.raycastTarget = false; _skill.Sign.preserveAspect = true; RectTransform r = _skill.Sign.rectTransform; r.anchorMin = r.anchorMax = r.pivot = new Vector2(0.5f, 0.5f); r.SetAsFirstSibling(); _which = -1; } _skill.Sign.sprite = s; _skill.Sign.enabled = s != null; Color c = Color.white; c.a = _g.Skills.Ready ? 1 : 0.45f; _skill.Sign.color = c;
+        }
+        int _who = -1; /* for the tests */ public Sprite SkillSign => _skill.Sign != null && _skill.Sign.enabled ? _skill.Sign.sprite : null;
 
         static Sprite _full, _hoop; static Sprite Circle(bool hoop)
         {

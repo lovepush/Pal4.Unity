@@ -35,9 +35,14 @@ namespace Pal4.Core
         public Row Enchantment(int id) => id < First ? null : _t.Find("Prescription", _s.Get(Key(id, "skill"), 0));
         public int Skill(int id) { Row e = Enchantment(id), r = RowOf(id); return e != null ? e.I("PRA_SKILL_ID") : r == null ? 0 : r.I("EA_SKILL_ID"); }
         public int Times(int id) => id < First ? 0 : _s.Get(Key(id, "times"), 0);
+        /// <summary>A piece from a save of the original brings its own numbers, because that keeps only what came out and not the recipes. They stand under this name, numbered as there.</summary>
+        public const string Own = "own"; int Kept(int id, int i) => _s.Get(Key(id, Own + "/" + i), 0); static float Of(int bits) => BitConverter.ToSingle(BitConverter.GetBytes(bits), 0); bool Brought(int id) => id >= First && _s.Get(Key(id, Own), 0) != 0;
+        /// <summary>The share of cost that a piece spares.</summary>
+        public float Spare(int id) => Brought(id) ? Of(Kept(id, 12)) : RowOf(id)?.F("CA_PAY_FOR_SPARE") ?? 0;
         public CombatStats Stats(int id)
         {
             Row r = RowOf(id); if (r == null) return new CombatStats(); CombatStats s = CombatStats.Read(r.Table, r.Cells);
+            if (Brought(id)) { for (int i = 0; i < 8; i++) s.Main[i] = Kept(id, 1 + i); for (int i = 0; i < 3; i++) s.Rate[i] = Of(Kept(id, 9 + i)); for (int i = 0; i < 6; i++) { s.Extra[i] = Kept(id, 13 + i); s.React[i] = Of(Kept(id, 19 + i)); s.Resist[i] = Of(Kept(id, 25 + i)); } for (int i = 0; i < 5; i++) s.Element[i] = Kept(id, 31 + i); }
             for (int i = 0; i < Times(id); i++) { Row p = _t.Find("Prescription", _s.Get(Key(id, "with/" + i), 0)); if (p != null) Improve(s, p); } return s;
         }
         public static void Improve(CombatStats s, Row p)

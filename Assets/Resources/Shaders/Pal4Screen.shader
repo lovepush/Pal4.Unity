@@ -1,4 +1,4 @@
-// Whole-screen looks of story scenes: 1 old film, 2 negative, 3 soft focus, 0 plain (used for trails).
+// Whole-screen looks of story scenes, as the original reckons them (OldTV.fx, Invert.fx, Blur.fx): 1 old film, 2 negative, 3 blur, 0 plain (used for trails).
 Shader "Pal4/Screen"
 {
     Properties { _MainTex ("Picture", 2D) = "white" {} _Mode ("Mode", Float) = 0 _Alpha ("Alpha", Float) = 1 }
@@ -15,13 +15,13 @@ Shader "Pal4/Screen"
             sampler2D _MainTex; float4 _MainTex_TexelSize; float _Mode, _Alpha;
             struct V { float4 p : SV_POSITION; float2 uv : TEXCOORD0; };
             V vert(appdata_base i) { V o; o.p = UnityObjectToClipPos(i.vertex); o.uv = i.texcoord.xy; return o; }
-            float noise(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
+            static const float2 Around[12] = { float2(-0.326212, -0.405805), float2(-0.840144, -0.073580), float2(-0.695914, 0.457137), float2(-0.203345, 0.620716), float2(0.962340, -0.194983), float2(0.473434, -0.480026), float2(0.519456, 0.767022), float2(0.185461, -0.893124), float2(0.507431, 0.064425), float2(0.896420, 0.412458), float2(-0.321940, -0.932615), float2(-0.791559, -0.597705) };
             float4 frag(V i) : SV_Target
             {
                 float3 c = tex2D(_MainTex, i.uv).rgb;
-                if (_Mode > 2.5) { float2 t = _MainTex_TexelSize.xy * 3; c = c * 0.2; for (int k = 0; k < 8; k++) { float a = k * 0.7854; c += tex2D(_MainTex, i.uv + float2(cos(a), sin(a)) * t).rgb * 0.1; } }
+                if (_Mode > 2.5) { for (int k = 0; k < 12; k++) c += tex2D(_MainTex, i.uv + 0.0125 * Around[k]).rgb; c /= 13; }
                 else if (_Mode > 1.5) c = 1 - c;
-                else if (_Mode > 0.5) { float g = dot(c, float3(0.3, 0.59, 0.11)); float f = floor(_Time.y * 18); g *= 0.92 + 0.08 * noise(float2(f, 1)); g += (noise(i.uv * 640 + f) - 0.5) * 0.09; float x = noise(float2(f * 0.13, 7)); if (abs(i.uv.x - x) < 0.0012) g += 0.18; c = g * float3(1.07, 0.98, 0.8); float2 d = i.uv - 0.5; c *= 1 - dot(d, d) * 0.9; }
+                else if (_Mode > 0.5) c = dot(c, float3(0.45, 0.65, 0.25)) * float3(1, 0.75, 0.375);
                 return float4(c, _Alpha);
             }
             ENDHLSL

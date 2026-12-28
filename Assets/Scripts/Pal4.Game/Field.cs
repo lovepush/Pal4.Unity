@@ -95,16 +95,18 @@ namespace Pal4.Game
         public void Show() { foreach (Thing t in _posts) if (t.Body != null && !t.Body.Visible) { t.Body.Visible = true; t.Glow = Glow("Signpost", t.At); } }
         EffectView Glow(string n, Vector3 at) => EffectView.Document(n) == null ? null : EffectView.Create(n, _g.Scene.transform, at, Quaternion.identity, 1);
         Actor Body(string model) { Actor p = _g.Player; if (!GameData.Has("palobject.cpk", $"{model}\\{model}.dff")) { Debug.LogWarning("model missing: " + model); return null; } Actor a = Actor.Create("@" + model, _g.Scene.transform, model); a.Place(p.transform.position, p.Yaw); return a; }
+        /// The scripts allow it, and this is a maze: in towns and rooms nobody does such things.
+        public bool Allowed => _g.Scene != null && _g.Player != null && _g.Granted(26) && _g.Hud.Maze;
         /// Whether the leader has the strength for it.
         public bool Ready => _g.Party != null && _g.Party.Rage(_g.State.Leader) >= Cost[_g.State.Leader];
         public bool Use()
         {
-            int who = _g.State.Leader; if (_g.Scene == null || _g.Player == null || !_g.Granted(26)) return false; int rage = _g.Party.Rage(who); if (rage < Cost[who]) { _g.Hud.Hint(_g.Text("GameString", 108) ?? "“气”不足", 0.5f, 0.15f, 2); return false; } _g.Party.SetRage(who, rage - Cost[who]);
+            int who = _g.State.Leader; if (!Allowed) return false; int rage = _g.Party.Rage(who); if (rage < Cost[who]) { _g.Hud.Hint(_g.Text("GameString", 108) ?? "“气”不足", 0.5f, 0.15f, 2); return false; } _g.Party.SetRage(who, rage - Cost[who]);
             var t = new Thing { Kind = who, At = _g.Player.transform.position, Left = Lasts }; if (who == 0) { t.Body = Body("OM05"); t.Body?.Once("OM05"); } else if (who == 2) t.Glow = Glow("Enthrall", t.At); _on.Add(t); _g.Sound.Effect("WF03" + (2 + who), 1); _g.Hud.Look(); return true;
         }
         public bool Mark()
         {
-            if (_g.Scene == null || _g.Player == null || !_g.Granted(26)) return false; if (_posts.Count >= Posts) { Drop(_posts[0]); _posts.RemoveAt(0); } var t = new Thing { Kind = 4, At = _g.Player.transform.position, Body = Body("M001") }; t.Glow = Glow("M_001", t.At); _posts.Add(t); return true;
+            if (!Allowed) return false; if (_posts.Count >= Posts) { Drop(_posts[0]); _posts.RemoveAt(0); } var t = new Thing { Kind = 4, At = _g.Player.transform.position, Body = Body("M001") }; t.Glow = Glow("M_001", t.At); _posts.Add(t); return true;
         }
         public void Tick(float dt)
         {

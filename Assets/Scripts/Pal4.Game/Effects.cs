@@ -472,7 +472,7 @@ namespace Pal4.Game
             const string cpk = "ui.cpk", dir = "uiWorld\\zjm\\"; byte[] b = GameData.Read(cpk, dir + "ZJM.bsp"); if (b == null) return null; var v = new GameObject("title").AddComponent<TitleView>();
             try
             {
-                Batch.Create(Batch.World(RenderWare.ReadWorld(b)), "world", v.transform, cpk, dir, Render.Kind.World, SceneLook.Default); foreach (string k in new[] { "water", "trans" }) { byte[] d = GameData.Read(cpk, $"{dir}ZJM_{k}.dff"); if (d != null) { byte[] u = GameData.Read(cpk, $"{dir}ZJM_{k}.uva"); Dictionary<string, RwUvAnim> uv = u != null ? RenderWare.ReadUvAnimDict(u) : null; Batch.Create(Batch.Clump(RenderWare.ReadClump(d)), k, v.transform, cpk, dir, k == "water" ? Render.Kind.Water : Render.Kind.Layer, SceneLook.Default, null, uv); } }
+                Batch.Create(Batch.World(RenderWare.ReadWorld(b)), "world", v.transform, cpk, dir, Render.Kind.World, SceneLook.Default); foreach (string k in new[] { "water", "trans" }) { byte[] d = GameData.Read(cpk, $"{dir}ZJM_{k}.dff"); if (d != null) { byte[] u = GameData.Read(cpk, $"{dir}ZJM_{k}.uva"); Dictionary<string, RwUvAnim> uv = u != null ? RenderWare.ReadUvAnimDict(u) : null; Batch.Create(Batch.Clump(RenderWare.ReadClump(d)), k, v.transform, cpk, dir, k == "water" ? Render.Kind.Water : Render.Kind.Layer, SceneLook.Default, null, uv, 1.5f); } }
                 EffectView.Create("ZJM", v.transform, Space.V(16, 209, -70), Quaternion.identity, 1.2f); Vector3 look = Space.V(10.133f, 420, -515.763f); Main.Instance.Rig.Fix(look + CameraRig.Offset(181, 353.5f, 1126), look); return v;
             }
             catch (Exception e) { Debug.LogWarning("title scene: " + e.Message); Destroy(v.gameObject); return null; }

@@ -124,6 +124,7 @@ namespace Pal4.Game
             }
         }
         IEnumerable<Row> Quests() => P.Tables.All("Mission").Where(m => m.I("TRUNK") == 0 && m.I("QUEST_ID") > 0);
+        /* six stand on the ground, the others wait for a place */ const int MostFoes = 30;
         void FillFights()
         {
             Switch("特技仙术不耗气神", "气和神不够也能使用", () => X.Free, v => X.Free = v); Do("全队恢复", "精气神全满，阵亡的队员复活", ("恢复", X.Heal));
@@ -133,8 +134,8 @@ namespace Pal4.Game
                 int n = 0; foreach (Fighter f in b.Rules.Enemies) if (f.Active) { Fighter own = f; Do($"敌人 {++n}：{f.Name}", $"精 {f.Hp}/{f.MaxHp}　神 {f.Mp}/{f.MaxMp}　{f.Level} 级", ("剩 1", () => b.Rules.Hurt(own, 1)), ("击倒", () => b.Rules.Hurt(own, 0))); } return;
             }
             Do("野外怪物", $"这里共 {G.Scene.Monsters.Count} 组，出现 {G.Scene.Monsters.Count(m => m.Visible)} 组", ("全部清除", () => X.Monsters(false)), ("全部恢复", () => X.Monsters(true)));
-            Do($"测试战斗 {X.Foes.Count}/{Battle.MaxEnemies}", X.Foes.Count == 0 ? "从下面的列表加入敌人" : string.Join("、", X.Foes.Select(i => Flat(P.Tables.Find("Monster", i).S("MA_NAME")))), ("清空", () => X.Foes.Clear()), ("开战", () => { if (X.Foes.Count == 0) Say("请先加入敌人"); else X.Fight(); }));
-            Kinds("全部怪物", "首领"); foreach (Row r in P.Tables.All("Monster")) { if (_kind[Fights] == 1 && r.I("IS_BOSS") == 0) continue; int id = r.I("MONSTER_ID"); Do(Flat(r.S("MA_NAME")), $"{id}　{r.I("CA_LEVEL")} 级　精 {r.I("CA_MAX_HP")}　武 {r.I("CA_PHYSICAL")}　防 {r.I("CA_TOUGHNESS")}", ("加入", () => { if (X.Foes.Count < Battle.MaxEnemies) X.Foes.Add(id); else Say("最多 " + Battle.MaxEnemies + " 个敌人"); })); }
+            Do($"测试战斗 {X.Foes.Count}/{MostFoes}", X.Foes.Count == 0 ? "从下面的列表加入敌人" : string.Join("、", X.Foes.Select(i => Flat(P.Tables.Find("Monster", i).S("MA_NAME")))), ("清空", () => X.Foes.Clear()), ("开战", () => { if (X.Foes.Count == 0) Say("请先加入敌人"); else X.Fight(); }));
+            Kinds("全部怪物", "首领"); foreach (Row r in P.Tables.All("Monster")) { if (_kind[Fights] == 1 && r.I("IS_BOSS") == 0) continue; int id = r.I("MONSTER_ID"); Do(Flat(r.S("MA_NAME")), $"{id}　{r.I("CA_LEVEL")} 级　精 {r.I("CA_MAX_HP")}　武 {r.I("CA_PHYSICAL")}　防 {r.I("CA_TOUGHNESS")}", ("加入", () => { if (X.Foes.Count < MostFoes) X.Foes.Add(id); else Say("最多 " + MostFoes + " 个敌人"); })); }
         }
         static readonly string[] Skies = { "无", "小雨", "大雨", "小雪", "薄雾", "中雾", "大雾", "沙尘暴", "暴风雪", "花雨" }; static readonly int[] Looks = { -1, 1, 5, 9, 11 };
         void FillSight()

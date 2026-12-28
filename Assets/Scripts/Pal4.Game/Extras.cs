@@ -205,7 +205,7 @@ namespace Pal4.Game
     /// Films that the story has already shown, or the ten pictures.
     public sealed class GalleryWindow : GameWindow
     {
-        public bool Films; LayoutView _v; List<Row> _all; int _at; public static bool Seen(int film) => (PlayerPrefs.GetInt(Options.Root + "films", 5) >> film & 1) != 0; public static void See(int film) { if (film < 0 || film > 30 || Seen(film)) return; PlayerPrefs.SetInt(Options.Root + "films", PlayerPrefs.GetInt(Options.Root + "films", 5) | 1 << film); PlayerPrefs.Save(); }
+        public bool Films; LayoutView _v; List<Row> _all; int _at; public static bool Seen(int film) => (PlayerPrefs.GetInt(Options.Root + "films", 5) >> film & 1) != 0; /* one bit for each */ internal static int All => PlayerPrefs.GetInt(Options.Root + "films", 5); /* a save of the original brings what was seen there */ internal static void See(int films, bool many) { if ((All | films) == All) return; PlayerPrefs.SetInt(Options.Root + "films", All | films); PlayerPrefs.Save(); } public static void See(int film) { if (film < 0 || film > 30 || Seen(film)) return; PlayerPrefs.SetInt(Options.Root + "films", PlayerPrefs.GetInt(Options.Root + "films", 5) | 1 << film); PlayerPrefs.Save(); }
         protected override void Build()
         {
             _v = LayoutView.Open(Ui, Stage, Films ? "moviePreviewWindow" : "picturePreviewWindow"); if (_v == null) { Close(); return; } _v.Click("BtnClose", Close); _v.On("ImgSelectMask", false); _all = P.Tables.All("PreviewInfo").Where(r => r.I("ID") < 100 == Films).OrderBy(r => r.I("ID")).ToList();

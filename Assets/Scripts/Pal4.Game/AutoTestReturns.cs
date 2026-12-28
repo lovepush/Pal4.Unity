@@ -111,7 +111,7 @@ namespace Pal4.Game
             _g.Fight(bs, r => { });
             while (_g.Battle != null && !_g.Battle.Ready) yield return null;
             BattleView b = _g.Battle; if (b == null) { Debug.LogError("no battle"); Finish(); yield break; }
-            float tOpen = Time.realtimeSinceStartup;
+            foreach (Fighter f in b.Rules.Enemies) f.Hp = 99999; /* a lucky blow must not end it before the check is through */ float tOpen = Time.realtimeSinceStartup;
             while (b.Opening && Time.realtimeSinceStartup - tOpen < 12) { _g.AutoConfirm = true; yield return null; }
             float tWaitStart = Time.realtimeSinceStartup;
             while (b.Waiting != "command" && Time.realtimeSinceStartup - tWaitStart < 25) yield return null;

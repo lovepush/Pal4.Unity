@@ -23,6 +23,7 @@ static class Program
         if (args.Length > 2 && args[1] == "dialog") return PackageTests.Dialog(args[2]);
         if (args.Length > 2 && args[1] == "packs") return PackTests.Run(args[2], args.Length > 3 ? args[3] : null, args.Length > 4 ? args[4] : null);
         if (args.Length > 1 && args[1] == "font") return FontTests.Run(root, args.Length > 2 ? args[2] : null);
+        if (args.Length > 2 && args[1] == "saves") return SaveTests.Run(args[2]);
         if (args.Length > 1 && args[1] == "puzzle") return PuzzleTests.Run();
         if (args.Length > 1 && args[1] == "forge") return ForgeTests.Run(root);
         if (args.Length > 1 && args[1] == "battle") return BattleTests.Run(root, args.Length > 2 ? int.Parse(args[2]) : 1500);

@@ -178,7 +178,7 @@ namespace Pal4.Game
             {
                 /* What the original keeps of a place that is left: things and monsters that are marked for it. People, areas and everything else are as in the files again, and the script of the place puts them right. The third flag says whether a thing can be used; the second is only for the walls. */
                 bool store = o.Config.Float("PAL4-GameObject-object-store", 1) != 0 || Goods(o) || Pays(o); var v = new SceneObjectView { Data = o, Visible = (store ? state.Get(Key("object", o.Name), (int)o.Flags[0]) : (int)o.Flags[0]) != 0, Research = o.Flags[2] != 0, High = o.Config.Float("PAL4_GameObject-object-height-limit", 1) != 0, Range = BitConverter.ToSingle(BitConverter.GetBytes(o.Flags[3]), 0), Saver = IsSaver(o), Made = (int)o.Config.Float("PAL4-GameObject-object-research-num", 1), Store = store }; v.Uses = v.Store ? state.Get(Key("uses", o.Name), v.Made) : v.Made; if (v.Uses > 0 && Pays(o) && Paid(o, state)) v.Uses = 0; Objects.Add(v); if (v.Visible) ShowEffect(v); if (Marker(o)) continue; string mk = ModelKey(o); var m = p.Models[mk]; if (m.batches.Count == 0) continue;
-                Render.Kind kind = o.Type == 6 ? Render.Kind.Glow : Render.Kind.Object; string ck = mk + "|" + o.Variant.ToLowerInvariant() + "|" + (int)kind;
+                /* only the signs of light on the ground shine; flags, curtains and boats move as well and are solid things */ Render.Kind kind = o.Type == 6 && o.Model.StartsWith("OT0", StringComparison.OrdinalIgnoreCase) ? Render.Kind.Glow : Render.Kind.Object; string ck = mk + "|" + o.Variant.ToLowerInvariant() + "|" + (int)kind;
                 if (!builtModels.TryGetValue(ck, out List<Batch.Piece> pieces)) { LoadedTexture other = o.Variant.Length > 0 ? Textures.Get(m.cpk, m.dir, o.Variant) : null; pieces = Batch.Prepare(m.batches, m.cpk, m.dir, kind, Look, other); if (kind == Render.Kind.Object) Gloss.On(pieces, m.cpk, m.dir, o.Model, o.Variant); builtModels[ck] = pieces; }
                 v.Object = Batch.Instantiate(pieces, o.Name, _objectRoot, m.uv); v.Object.transform.SetPositionAndRotation(Space.V(o.Position), Space.Euler(o.Rotation)); v.Object.transform.localScale = Vector3.one * o.Scale; if (o.Type == 6) Sign(v); if (o.Type == 8) foreach (Renderer x in v.Object.GetComponentsInChildren<Renderer>(true)) x.forceRenderingOff = true; /* an effect has a body only for the pointer to lie on; the game never draws it */ v.Object.SetActive(v.Visible);
             }
@@ -338,6 +338,12 @@ namespace Pal4.Game
         public void StopChase(SceneMonsterView v, float pause) { v.Chasing = false; v.Pause = pause; Halt(v); } static void Halt(SceneMonsterView v) { if (v.Actor == null) return; v.Actor.CancelMove(); v.Actor.Play(v.Actor.Idle); }
         /* the last picture in which the monsters could move */ int _hunted; /// While a story or a window holds everybody, whoever was running waits as well.
         void Hold() { if (Time.frameCount - _hunted > 1) foreach (SceneMonsterView v in Monsters) if (v.Chasing && v.Actor != null && v.Actor.Action != v.Actor.Idle) Halt(v); }
+        /// Whether a monster comes to the fight another one has begun: it is after the player as well, on the same ground, not too far away and not behind a wall. There is no limit to how many do.
+        public bool Joins(SceneMonsterView o, SceneMonsterView m, Vector3 player)
+        {
+            if (!o.Visible || o.Actor == null || o.Script.Length > 0) return false; Vector3 a = o.Actor.transform.position, b = m.Actor.transform.position, up = Vector3.up * 25; if (!o.Chasing && (new Vector2(a.x - player.x, a.z - player.z).magnitude > 32 || o.Pause > 0)) return false;
+            return Mathf.Abs(a.y - b.y) < 80 && new Vector2(a.x - b.x, a.z - b.z).magnitude <= m.Group && !Wall.Blocks(a + up, b + up);
+        }
         /// Moves the monsters. Returns the one that has reached the player.
         public SceneMonsterView Hunt(Vector3 player, float dt, bool calm = false)
         {
@@ -493,7 +499,7 @@ namespace Pal4.Game
     {
         /// A small picture of what the camera sees, without the interface.
         public Texture2D Snapshot(int w, int h) { RenderTexture old = Camera.targetTexture, active = RenderTexture.active, r = RenderTexture.GetTemporary(w, h, 24); int mask = Camera.cullingMask; Camera.cullingMask = mask & ~(1 << 5); Camera.targetTexture = r; Camera.Render(); RenderTexture.active = r; var t = new Texture2D(w, h, TextureFormat.RGB24, false); t.ReadPixels(new Rect(0, 0, w, h), 0, 0); t.Apply(); Camera.targetTexture = old; Camera.cullingMask = mask; RenderTexture.active = active; RenderTexture.ReleaseTemporary(r); return t; }
-        static readonly float[,] Modes = { { 225, 26, 538 }, { 180, 18, 249.6f }, { 240, 18, 249.6f }, { 120, 18, 249.6f }, { 180, 18, 480 }, { 225, 7, 293 } };
+        /* the views that do not turn with the leader look from here */ public static float? Fixed(int mode) => mode > 0 && mode < 5 ? Modes[mode, 0] : (float?)null; public static float PitchOf(int mode) => Modes[Mathf.Clamp(mode, 0, 5), 1]; static readonly float[,] Modes = { { 225, 26, 538 }, { 180, 18, 249.6f }, { 240, 18, 249.6f }, { 120, 18, 249.6f }, { 180, 18, 480 }, { 225, 7, 293 } };
         /// A battle shakes the picture and may draw its ground view nearer. Both count for the cameras of effects.
         public Vector3 Shake; public float Closer;
         public Camera Camera; public float Yaw = 225, Pitch = 30, Distance = 350; public int Mode; public bool Scripted, Collide = true; public Func<Vector3?> Target; public SceneView Scene; Vector3 _eye, _look, _fromEye, _fromLook, _toEye, _toLook; float _t, _duration; public bool Running => Following != null || Moves; bool Moves => _t < _duration; public Vector3 Looked => _look; float _shown = 350; List<SceneCamera> _shots = new List<SceneCamera>(); /* the wheel changes Distance at once and the view follows it, nearer as smoothly as further away */ float _zoom = 350, _zoomSpeed; bool _held; public float Shown => _shown; public float Roll; float _fromRoll, _toRoll;

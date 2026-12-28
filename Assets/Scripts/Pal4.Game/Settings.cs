@@ -73,7 +73,7 @@ namespace Pal4.Game
             else if (Page == Data)
             {
                 bool phone = Application.isMobilePlatform; int saves = 0; for (int i = 0; i < 100; i++) if (GameState.At(i)) saves++; _lines.Add(new Line { Title = "游戏数据", Hint = Tail(GameData.Root, 44), Value = () => phone ? "" : "打开目录", Press = () => Browse(GameData.Root), Off = phone }); Do("导入数据", G.InGame ? "回到标题后可用" : phone ? "选择数据包（.pal4data 或 ZIP）" : "选择《仙剑奇侠传四》的游戏目录，直接使用", phone ? "选择" : "选择目录", () => { Close(); G.StartCoroutine(G.Import.Again()); }, G.InGame); Do("存档", $"共有 {saves} 个", phone ? "" : "打开目录", () => Browse(GameState.Home), phone);
-                Do("导入存档", "复制到空的存档位，不覆盖已有存档", "选择", () => G.StartCoroutine(Bring())); Do("导入存档包", "完全采用存档包内容，现有存档移到备份文件夹", "选择", () => G.StartCoroutine(BringArchive())); Do("导出存档包", phone ? "全部存档压成一个 ZIP，存到选定的位置" : "选一个文件夹，把全部存档压成一个 ZIP", phone ? "选择位置" : "选择文件夹", () => G.StartCoroutine(Export()), saves == 0);
+                Do("导入存档", "本作、原版或 OpenPAL4 的单个存档，放到空的存档位", "选择", () => G.StartCoroutine(Bring())); Do("导入存档包", "本作、原版或 OpenPAL4 的存档包，现有存档移到备份文件夹", "选择", () => G.StartCoroutine(BringArchive())); Do("导出存档包", phone ? "全部存档压成一个 ZIP，存到选定的位置" : "选一个文件夹，把全部存档压成一个 ZIP", phone ? "选择位置" : "选择文件夹", () => G.StartCoroutine(Export()), saves == 0); Do("导出原版存档包", "转成原版格式，解压到原版的 save 文件夹（先备份）", phone ? "选择位置" : "选择文件夹", () => G.StartCoroutine(Export(true)), saves == 0);
             }
             else
             {
@@ -97,10 +97,12 @@ namespace Pal4.Game
         public string Answer; IEnumerator Pick(string title, string name, string mask, Action<string> got) { yield return null; if (Answer != null) { got(Answer); Answer = null; yield break; } if (Application.platform == RuntimePlatform.Android) { yield return Chosen(got); yield break; } if (Application.isMobilePlatform) { Say("请在电脑上使用这一项"); yield break; } string file = null; try { file = FileDialog.Open(title, "", "", $"{name} ({mask})", mask); } catch (Exception e) when (!(e is OutOfMemoryException)) { Say(e.Message); } if (file != null) got(file); }
         /// The file chooser of a telephone. The file is a copy, which is thrown away at the next choice.
         IEnumerator Chosen(Action<string> got) { DataImport.AndroidDocument d; try { d = new DataImport.AndroidDocument(true); } catch (Exception e) { Say("文件选择打不开：" + e.Message); yield break; } while (!d.Ready) yield return null; if (d.Error.Length > 0) Say(d.Error); else if (d.Copied != null) got(d.Copied); }
-        IEnumerator Put()
+        /// All saves in one ZIP, for this game or for the original.
+        static string Pack(string to, bool old, out int n, out string note) { note = ""; if (!old) return GameState.Export(to, out n); string f = GameState.ExportOfficial(to, out n, out List<string> left); if (left.Count > 0) note = $"\n{left.Count} 个没有导出，" + left[0]; return f; }
+        IEnumerator Put(bool old)
         {
-            string made = null; try { made = GameState.Export(Path.Combine(Application.temporaryCachePath, "out"), out int n); } catch (Exception e) when (!(e is OutOfMemoryException)) { Say("没有导出：" + e.Message); } if (made == null) yield break; DataImport.AndroidDocument d = null; try { d = new DataImport.AndroidDocument(made, Path.GetFileName(made)); } catch (Exception e) { Say("文件选择打不开：" + e.Message); }
-            if (d != null) { while (!d.Ready) yield return null; if (d.Error.Length > 0) Say("没有导出：" + d.Error); else if (d.Saved) { Exported = made; Ui.Toast("存档包已导出：" + Path.GetFileName(made), 5); } } try { File.Delete(made); } catch (IOException) { }
+            string made = null, note = ""; try { made = Pack(Path.Combine(Application.temporaryCachePath, "out"), old, out int n, out note); } catch (Exception e) when (!(e is OutOfMemoryException)) { Say("没有导出：" + e.Message); } if (made == null) yield break; DataImport.AndroidDocument d = null; try { d = new DataImport.AndroidDocument(made, Path.GetFileName(made)); } catch (Exception e) { Say("文件选择打不开：" + e.Message); }
+            if (d != null) { while (!d.Ready) yield return null; if (d.Error.Length > 0) Say("没有导出：" + d.Error); else if (d.Saved) { Exported = made; Ui.Toast("存档包已导出：" + Path.GetFileName(made) + note, 5); } } try { File.Delete(made); } catch (IOException) { }
         }
         public bool Working { get; private set; }
         IEnumerator Add()
@@ -113,22 +115,22 @@ namespace Pal4.Game
         {
             Pack p = Packs.Came(i); string s = i.Before == null ? $"导入完成：{i.Pack.Title}" : $"已更新：{i.Pack.Title}" + (i.Before.Length > 0 && i.Before != i.Pack.Version ? $"（{i.Before} → {i.Pack.Version}）" : "") + "\n旧版移到 mods-removed"; if (p == null) return s; return p.Problem != null ? s + "\n还不能用：" + p.Problem : !p.On ? s + "\n目前是停用状态" : s;
         }
-        IEnumerator Bring() { string file = null; yield return Pick("选择存档", "存档", "*.json", f => file = f); if (file == null) yield break; try { int slot = GameState.Import(file); Say(slot < 0 ? "存档位已满" : $"已导入到第 {slot + 1} 个存档位"); } catch (Exception e) when (!(e is OutOfMemoryException)) { Say("不能导入：" + e.Message); } if (this != null) Draw(); }
+        IEnumerator Bring() { string file = null; yield return Pick("选择存档", "存档", "*.json;*.dat", f => file = f); if (file == null) yield break; try { int slot = GameState.Import(file); Say(slot < 0 ? "存档位已满" : $"已导入到第 {slot + 1} 个存档位"); } catch (Exception e) when (!(e is OutOfMemoryException)) { Say("不能导入：" + e.Message); } if (this != null) Draw(); }
         IEnumerator BringArchive()
         {
-            string file = null; yield return Pick("选择存档包", "ZIP", "*.zip", f => file = f); if (file == null) yield break;
+            string file = null; yield return Pick("选择存档包", "存档包", "*.zip;*" + SavePackage.Suffix, f => file = f); if (file == null) yield break;
             Ask("导入存档包会用包里的存档替换所有现有存档，现有存档移到备份文件夹，确定继续吗？", () =>
             {
-                try { int count = GameState.ImportArchive(file); Say($"已导入 {count} 个存档" + (GameState.Aside != null ? "，原有存档移到 " + GameState.Aside : "")); }
+                try { int count = GameState.ImportArchive(file); Say($"已导入 {count} 个存档" + (GameState.Beyond > 0 ? $"，{GameState.Beyond} 个编号超过 99，没有导入" : "") + (GameState.Aside != null ? "，原有存档移到 " + GameState.Aside : "")); }
                 catch (Exception e) when (!(e is OutOfMemoryException)) { Say("不能导入存档包：" + e.Message); }
                 if (this != null) Draw();
             });
         }
 
-        IEnumerator Export()
+        IEnumerator Export(bool old = false)
         {
-            if (Working) yield break; Working = true; yield return null; string to = Answer; Answer = null; if (to == null && Application.platform == RuntimePlatform.Android) { yield return Put(); Working = false; yield break; } if (to == null) { if (Application.isMobilePlatform) Say("请在电脑上使用这一项"); else try { to = FolderDialog.Open("选择存放存档压缩包的文件夹", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)); } catch (Exception e) when (!(e is OutOfMemoryException)) { Say(e.Message); } } if (to == null) { Working = false; yield break; }
-            try { Exported = GameState.Export(to, out int n); Ui.Toast($"已导出 {n} 个存档：{Exported}", 5); Debug.Log($"[saves] {n} in {Exported}"); } catch (Exception e) when (!(e is OutOfMemoryException)) { Exported = null; Say("没有导出：" + e.Message); Debug.LogWarning("[saves] " + e); } Working = false;
+            if (Working) yield break; Working = true; yield return null; string to = Answer; Answer = null; if (to == null && Application.platform == RuntimePlatform.Android) { yield return Put(old); Working = false; yield break; } if (to == null) { if (Application.isMobilePlatform) Say("请在电脑上使用这一项"); else try { to = FolderDialog.Open("选择存放存档压缩包的文件夹", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)); } catch (Exception e) when (!(e is OutOfMemoryException)) { Say(e.Message); } } if (to == null) { Working = false; yield break; }
+            try { Exported = Pack(to, old, out int n, out string note); Ui.Toast($"已导出 {n} 个存档：{Exported}{note}", 5); Debug.Log($"[saves] {n} in {Exported}"); } catch (Exception e) when (!(e is OutOfMemoryException)) { Exported = null; Say("没有导出：" + e.Message); Debug.LogWarning("[saves] " + e); } Working = false;
         }
         public string Exported { get; private set; }
 

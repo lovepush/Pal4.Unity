@@ -346,6 +346,9 @@ namespace Pal4.Game
             }
             catch (Exception e) when (!(e is OutOfMemoryException)) { Debug.LogWarning($"weapon {weapon}: {e.Message}"); return false; }
         }
+        /// The story has let somebody draw the own weapon for a stance; as in the original it is put away again with the next step, turn or other action.
+        public bool Drawn { get; private set; } public void Draw(Action<Actor> arm) { if (Drawn) return; arm(this); Drawn = true; }
+        public void Sheathe() { if (!Drawn) return; Drawn = false; foreach (string h in new[] { "hook_LHWeapon", "hook_RHWeapon" }) { Transform hand = Hook(h), w = hand == null ? null : hand.Find("weapon"); if (w == null) continue; w.name = "old"; foreach (Renderer r in w.GetComponentsInChildren<Renderer>(true)) _renderers.Remove(r); w.gameObject.SetActive(false); Destroy(w.gameObject); } }
         /// Shows or hides what is held in the hands.
         public void Armed(bool on) { foreach (string h in new[] { "hook_LHWeapon", "hook_RHWeapon" }) { Transform t = Hook(h), w = t == null ? null : t.Find("weapon"); if (w != null) w.gameObject.SetActive(on); } }
         public bool Visible { get => gameObject.activeSelf; set => gameObject.SetActive(value); }
@@ -367,6 +370,7 @@ namespace Pal4.Game
         /// loops 0: repeat (free idle/walk when !scripted, or scripted loop until EndAction when scripted); -1: repeat or hold until ended; n: play n times, then idle.
         public bool Play(string action, int loops = 0, float blend = 0.2f, bool scripted = false)
         {
+            if (Drawn && !scripted) Sheathe();
             ActionClip c = Model?.Clip(action); if (c == null) return false; if (!scripted && loops == 0 && c == _clip && !_scripted && _loops == 0) return true;
             if (_clip != null) { int[] h = Model.Clump.Hierarchy; for (int i = 0; i < h.Length; i++) { _fromQ[i] = _frames[h[i]].localRotation; _fromP[i] = _frames[h[i]].localPosition; } _blend = Mathf.Max(0, blend); _blendLen = Mathf.Max(0.01f, _blend); }
             _clip = c; _time = 0; _loops = loops; _scripted = scripted; _done = 0; _endAt = -1; _released = _ending = Held = _stay = _posedHeld = false; _dirtyPose = true; if (_keyHint != null) Array.Clear(_keyHint, 0, _keyHint.Length); return true;
@@ -388,6 +392,8 @@ namespace Pal4.Game
             return false;
         }
         public void Stop() { _scripted = false; _loops = 0; _ending = false; _endAt = -1; _stay = false; Play(Idle); }
+        /// Put down by a story, somebody of the place stands: C01, and Z01 where there is none.
+        public void Rest() { Stop(); if (!Play("C01")) Play("Z01"); }
         public void MoveTo(Vector3 p, bool run) { _target = p; _speed = run ? RunSpeed : WalkSpeed; _moveAction = run ? "C03" : "C02"; _turnTo = float.NaN; if (!Play(_moveAction)) Play("C02"); }
         public void FinishMove() { if (_target.HasValue) { transform.position = _target.Value; _target = null; Play(Idle); } }
         public void CancelMove() => _target = null;

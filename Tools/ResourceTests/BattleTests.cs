@@ -41,7 +41,7 @@ static class BattleTests
     public static int Run(string root, int battles)
     {
         var sw = Stopwatch.StartNew(); int won = 0, lost = 0, fled = 0, endless = 0, turns = 0; var ranks = new int[5]; var unknown = new ConcurrentDictionary<int, int>(); CombatTables first = Load(root); int[] monsters = first.Index("Monster").Keys.OrderBy(i => i).ToArray();
-        VerifyFixes(first); VerifyAudit(first);
+        VerifyFixes(first); VerifyAudit(first); VerifyCrowds(first);
         // Every table row that can be used must run without an error, on both sides.
         var one = new Random(5); foreach (string table in new[] { "Magic", "Stunt", "Property" }) foreach (CombatTables.Row row in first.Index(table).Values) for (int side = 0; side < 2; side++) for (int n = 0; n < 6; n++)
         {
@@ -71,6 +71,29 @@ static class BattleTests
         });
         Console.WriteLine($"{battles} battles, {turns} turns: {won} won, {lost} lost, {fled} fled, {endless} undecided after 600 turns; ranks {string.Join("/", ranks)}; rows {rows:0.0}s, all {sw.Elapsed.TotalSeconds:0.0}s"); Console.WriteLine("events " + string.Join(" ", Seen.OrderBy(k => k.Key).Select(k => k.Key + "=" + k.Value)));
         foreach (BattleEventKind k in Enum.GetValues(typeof(BattleEventKind))) if (!Seen.ContainsKey(k.ToString())) Console.WriteLine("never seen: " + k); Console.WriteLine("unknown ids " + string.Join(" ", unknown.OrderBy(k => k.Key).Select(k => k.Key + "x" + k.Value))); Console.WriteLine(Bad.Count + " kinds of error"); foreach (var k in Bad.OrderByDescending(k => k.Value).Take(25)) Console.WriteLine($"  {k.Value,6} {k.Key}"); return Bad.IsEmpty ? 0 : 1;
+    }
+
+    /// More enemies than there are places, and those who call for help: who waits comes in when a place is free, a call that is made is heard, and the fight is won when nobody is left at all.
+    static void VerifyCrowds(CombatTables t)
+    {
+        var g = new CombatGrowth(t); var told = new System.Text.StringBuilder(); foreach (int id in new[] { 2521, 2701 }) foreach (int size in new[] { 1, 2, 3, 6, 7, 12, 30 })
+        {
+            int calls = 0, came = 0, fights = 40, with = 0, entered = 0; for (int seed = 0; seed < fights; seed++)
+            {
+                var r = new Random(seed * 77 + size); var b = new Battle(t, r.Next, new Bag { Money = 1000 }); for (int p = 0; p < 4; p++) { Fighter f = Player(t, g, p, 20); b.Join(f); } for (int i = 0; i < size; i++) b.Enter(Fighter.Monster(t, id)); b.Start(0); int turns = 0, own = 0, summoned = 0, dead = 0, most = 0; string at = $"{size} x {id}: ";
+                while (!b.Over && turns < 900)
+                {
+                    Fighter f = b.Advance(20); foreach (BattleEvent e in b.Events) { if (e.Kind == BattleEventKind.Enter) entered++; } b.Events.Clear(); if (f == null) continue; turns++; int before = b.Foes; most = Math.Max(most, b.Enemies.Count(x => x.Active)); if (b.BeginTurn(f))
+                    {
+                        if (!f.IsPlayer) b.Decide(f); else { foreach (Fighter q in b.Party) q.Hp = q.MaxHp; if (r.Next(3) == 0) b.Defend(f); else { var e = b.Enemies.Where(x => x.Active).ToList(); if (e.Count > 0) b.Attack(f, e[r.Next(e.Count)]); } }
+                    }
+                    bool called = false; int heard = 0; foreach (BattleEvent e in b.Events) { if (e.Kind == BattleEventKind.Cast && e.Id is 15023 or 5840 or 5842 && e.Kind == BattleEventKind.Cast) called = true; if (e.Kind == BattleEventKind.Summon) heard++; if (e.Kind == BattleEventKind.Enter) entered++; if (e.Kind == BattleEventKind.Death && !e.Target.IsPlayer) dead++; } b.Events.Clear(); if (called) { calls++; own++; Need(heard > 0, at + "a call was not heard"); Need(id != 2521 || before <= 2, at + "called with too many left"); } summoned += heard; most = Math.Max(most, b.Enemies.Count(x => x.Active)); Need(b.Enemies.Where(x => x.Active).Select(x => x.Place).Distinct().Count() == b.Enemies.Count(x => x.Active), at + "two at one place"); Need(b.Enemies.Where(x => x.Active).All(x => x.Place >= 0 && x.Place < Battle.MaxEnemies), at + "no place");
+                }
+                Need(b.Over, at + "no end"); Need(most <= Battle.MaxEnemies && most >= Math.Min(size, Battle.MaxEnemies), at + "wrong number at once"); if (b.Won) { Need(b.Foes == 0, at + "won with some left"); Need(b.Enemies.Count(x => !x.Active) >= size + summoned, at + $"some never came"); } came += summoned; if (own > 0) with++;
+            }
+            told.Append($"  {size}x{id}: {calls} calls in {with}/{fights} fights, {came} came, {entered} moved up;"); if (size <= 3) Need(with > fights / 3, $"{size} x {id} hardly ever call");
+        }
+        Console.WriteLine("crowds" + told);
     }
 
     /// What the change lists of OpenPAL4 told about fights: bosses, shapes, sleepers, immunity, the dead, the reserve, and who gets how much.

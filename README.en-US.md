@@ -41,7 +41,7 @@ To build the game yourself, see [How to build](#how-to-build).
 
 | Game | Windows x64 | Android |
 | --- | :---: | :---: |
-| Sword and Fairy 4 | [Download v1.0 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.0-alpha/Pal4.Unity-v1.0-alpha-Windows-x64.zip) | [Download v1.0 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.0-alpha/Pal4.Unity-v1.0-alpha-Android-arm64.apk) (64-bit, Android 8.0 or later) |
+| Sword and Fairy 4 | [Download v1.1 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1-alpha/Pal4.Unity-v1.1-alpha-Windows-x64.zip) | [Download v1.1 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1-alpha/Pal4.Unity-v1.1-alpha-Android-arm64.apk) (64-bit, Android 8.0 or later) |
 
 ## How to run the project
 Open the project with the Unity version specified in [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) (6000.7.0f1). The project uses Unity 6.7 / URP 17.7.

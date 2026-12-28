@@ -67,23 +67,29 @@ namespace Pal4.Game
         public override void Tick(Controls c) { if (c.Cancel || c.Menu) { Close(); return; } int d = (c.Right ? 1 : 0) - (c.Left ? 1 : 0); if (d != 0) Mark(_l[(_l.IndexOf(_at) + d + _l.Count) % _l.Count]); if (c.Confirm) Take(); }
     }
 
+    /// The board at the upper right of the system pages and of the smith: money, the time of all games together and the time since this one was started or loaded, and the way to the help.
+    public sealed class GameInfo
+    {
+        readonly LayoutView _v; readonly Main G; float _next; public Transform Root => _v != null ? _v.transform : null; static string Clock(int s) => $"{s / 3600}: {s % 3600 / 60:00}: {s % 60:00}";
+        public GameInfo(GameWindow w, Main g, Transform stage, Func<int> topic) { G = g; _v = LayoutView.Open(g.Ui, stage, "gameInfo"); _v?.Click("btnHelp", () => GameWindow.Open<HelpWindow>(g, h => h.Topic = topic())); Tick(); }
+        public void Tick() { if (_v == null || Time.unscaledTime < _next) return; _next = Time.unscaledTime + 0.25f; _v.Write("staticMoney", G.State.Money.ToString()); _v.Write("staticTimeInfo", Clock((int)G.State.Seconds)); _v.Write("staticGameTimeInfo", Clock((int)(G.State.Seconds - G.Began))); }
+    }
+
     /// The seven system pages with the original tool bar.
     public sealed class SystemWindow : GameWindow
     {
-        public const int Data = 6; public static readonly string[] Tabs = { "Role", "Property", "Equipment", "Magic", "Forging", "Task", "System" }; public int Start; public int Page { get; private set; } = -1; LayoutView _bar, _frame; SystemPage _page; LayoutView _info; float _next; public LayoutView View => _page?.V; internal int Tab; /* a thing has been used that lets the player save in a maze too */ internal bool Anywhere; bool _again; public override void Redraw() { int p = Page; Wipe(); _bar = _frame = _info = null; _page = null; Page = -1; Start = p; _again = true; Build(); _again = false; }
+        public const int Data = 6; public static readonly string[] Tabs = { "Role", "Property", "Equipment", "Magic", "Forging", "Task", "System" }; public int Start; public int Page { get; private set; } = -1; LayoutView _bar, _frame; SystemPage _page; GameInfo _info; public LayoutView View => _page?.V; internal int Tab; /* a thing has been used that lets the player save in a maze too */ internal bool Anywhere; bool _again; public override void Redraw() { int p = Page; Wipe(); _bar = _frame = null; _info = null; _page = null; Page = -1; Start = p; _again = true; Build(); _again = false; }
         protected override void Build()
         {
-            _frame = LayoutView.Open(Ui, Stage, "frameToolbar"); _frame?.Click("btnClose", Close); _bar = LayoutView.Open(Ui, Stage, "sysToolBar"); for (int i = 0; i < Tabs.Length; i++) { int n = i; _bar?.Click(Tabs[i], () => Show(n)); _bar?.Enable(Tabs[i], G.Granted(8 + i)); } _info = LayoutView.Open(Ui, Stage, "gameInfo"); if (_info != null) { _info.Click("btnHelp", () => Open<HelpWindow>(G, w => w.Topic = Topics[Mathf.Max(0, Page)])); } Info(); Show(Start);
+            _frame = LayoutView.Open(Ui, Stage, "frameToolbar"); _frame?.Click("btnClose", Close); LayoutView.Open(Ui, Stage, "decorator"); _bar = LayoutView.Open(Ui, Stage, "sysToolBar"); for (int i = 0; i < Tabs.Length; i++) { int n = i; _bar?.Click(Tabs[i], () => Show(n)); _bar?.Enable(Tabs[i], G.Opens(i)); } _info = new GameInfo(this, G, Stage, () => Topics[Mathf.Max(0, Page)]); Show(Start);
         }
-        static readonly int[] Topics = { 2, 3, 4, 5, 9, 6, 1 }; static string Clock(int s) => $"{s / 3600}: {s % 3600 / 60:00}: {s % 60:00}";
-        /// Money, the time of all games together and the time since this one was started or loaded.
-        void Info() { if (_info == null) return; _info.Write("staticMoney", G.State.Money.ToString()); _info.Write("staticTimeInfo", Clock((int)G.State.Seconds)); _info.Write("staticGameTimeInfo", Clock((int)(G.State.Seconds - G.Began))); }
-        void Update() { if (Time.unscaledTime < _next) return; _next = Time.unscaledTime + 0.25f; Info(); }
+        static readonly int[] Topics = { 2, 3, 4, 5, 9, 6, 1 };
+        void Update() => _info?.Tick();
         public void Show(int n)
         {
-            int way = n < Page ? -1 : 1; n = (n + Tabs.Length) % Tabs.Length; for (int i = 0; i < Tabs.Length && !G.Granted(8 + n); i++) n = (n + way + Tabs.Length) % Tabs.Length; if (n == Page) return; if (!_again) Tab = 0; _page?.V?.Close(); if (Page >= 0) _bar?.Glow(Tabs[Page], false); if (n != Data) Anywhere = false; Page = n; _bar?.Glow(Tabs[n], true); SystemPage[] all = { new RolePage(), new ItemPage(), new EquipmentPage(), new MagicPage(), new ForgePage(), new TaskPage(), new DataPage() }; _page = all[n]; _page.Open(this, G); if (_info != null) _info.transform.SetAsLastSibling(); if (_bar != null) _bar.transform.SetAsLastSibling();
+            int way = n < Page ? -1 : 1; n = (n + Tabs.Length) % Tabs.Length; for (int i = 0; i < Tabs.Length && !G.Opens(n); i++) n = (n + way + Tabs.Length) % Tabs.Length; if (n == Page) return; if (!_again) Tab = 0; _page?.V?.Close(); if (Page >= 0) _bar?.Glow(Tabs[Page], false); if (n != Data) Anywhere = false; Page = n; _bar?.Glow(Tabs[n], true); SystemPage[] all = { new RolePage(), new ItemPage(), new EquipmentPage(), new MagicPage(), new ForgePage(), new TaskPage(), new DataPage() }; _page = all[n]; _page.Open(this, G); _info?.Root?.SetAsLastSibling(); if (_bar != null) _bar.transform.SetAsLastSibling();
         }
-        public override void Tick(Controls c) { if (c.Cancel || c.Menu) { if (!_page.Back()) Close(); return; } if (c.Page > 0) { if (G.Granted(7 + c.Page)) Show(c.Page - 1); } else if (c.Prev) Show(Page - 1); else if (c.Next) Show(Page + 1); else _page.Tick(c); }
+        public override void Tick(Controls c) { if (c.Cancel || c.Menu) { if (!_page.Back()) Close(); return; } if (c.Page > 0) { if (G.Opens(c.Page - 1)) Show(c.Page - 1); } else if (c.Prev) Show(Page - 1); else if (c.Next) Show(Page + 1); else _page.Tick(c); }
         internal abstract class SystemPage
         {
             protected SystemWindow W; protected Main G; protected Ui Ui => G.Ui; protected Party P => G.Party; public LayoutView V; protected abstract string File { get; } protected abstract void Fill(); public virtual void Tick(Controls c) { } public virtual bool Back() => false;
@@ -182,16 +188,18 @@ namespace Pal4.Game
             static readonly string[] Tab = { "BtnStunt", "BtnMagicWater", "BtnMagicFire", "BtnMagicThunder", "BtnMagicAir", "BtnMagicEarth" }, Pic = { "PicWater", "PicFire", "PicThurder", "PicWind", "PicEarth" }, Art = { "5water", "5fire", "5thurder", "5wind", "5earth" }, Heading = { "yuntianheheng", "hanlingshaheng", "liumengliheng", "murongziyinheng" }; int _tab = 1, _p, _row; List<Row> _rows = new List<Row>(); protected override string File => "magicWindow";
             protected override void Fill()
             {
-                _p = G.State.Leader; for (int i = 0; i < 6; i++) { int n = i; V.Click(Tab[i], () => Page(n)); V.Click("StaticMagicName" + i, () => { if (_row == n) Use(); else Select(n); }); V.Click("BtnMagicPoint" + i, () => { Select(n); if (Heals(n)) Use(); else Learn(); }); } for (int i = 0; i < 7; i++) { int n = i; V.Click("BtnStunt" + i, () => Select(n)); }
+                _p = G.State.Leader; for (int i = 0; i < 6; i++) { int n = i; V.Click(Tab[i], () => Page(n)); V.Enable(Tab[i], May(i)); V.Click("StaticMagicName" + i, () => { if (_row == n) Use(); else Select(n); }); V.Click("BtnMagicPoint" + i, () => { Select(n); if (Heals(n)) Use(); else Learn(); }); } for (int i = 0; i < 7; i++) { int n = i; V.Click("BtnStunt" + i, () => Select(n)); }
                 V.Click("BtnLeft", () => Who(-1)); V.Click("BtnRight", () => Who(1)); Who(0);
             }
             void Who(int d) { List<int> l = P.Members().ToList(); if (l.Count == 0) return; _p = Turn(l, _p, d); V.Image("StaticRoleName", Atlas.Get("zi0", Heading[_p])); V.Note("StaticRoleName", P.Level(_p).ToString(), 48, 0, 30, 18, 14, Color.black); Page(_tab); }
+            /// The story opens the stunts and the spells one after the other.
+            bool May(int tab) => G.Granted(tab == 0 ? 19 : 20);
             /// A spell that does something here: its button uses it, once it is known.
             bool Heals(int i) => i < _rows.Count && P.Tree.Knows(_p, _rows[i]) && _rows[i].I("AI_CMD_TYPE") == 2 && P.Mends(_rows[i], "ATTACHED_SKILL", false);
             static string Icon(Row r) { int t = r.I("TARGET"); return t == 1 || t == 3 ? r.I("AI_CMD_TYPE") == 2 ? "skillcure" : "skillbuff" : "skillattack"; }
             void Page(int n)
             {
-                V.Glow(Tab[_tab], false); _tab = (n + 6) % 6; V.Glow(Tab[_tab], true); bool magic = _tab > 0; V.On("PanelMagic", magic); V.On("PanelStunt", !magic); V.Image("zuozi", Atlas.Get("zi0", magic ? "xianshu" : "teji")); for (int e = 0; e < 5; e++) V.Image(Pic[e], Atlas.Get("maimai0", Art[e] + (_tab == e + 1 ? "_l" : "_s"))); int level = P.Level(_p);
+                V.Glow(Tab[_tab], false); int way = n < _tab ? 5 : 1; n = (n + 6) % 6; for (int i = 0; i < 5 && !May(n); i++) n = (n + way) % 6; _tab = n; V.Glow(Tab[_tab], true); bool magic = _tab > 0; V.On("PanelMagic", magic); V.On("PanelStunt", !magic); V.Image("zuozi", Atlas.Get("zi0", magic ? "xianshu" : "teji")); for (int e = 0; e < 5; e++) V.Image(Pic[e], Atlas.Get("maimai0", Art[e] + (_tab == e + 1 ? "_l" : "_s"))); int level = P.Level(_p);
                 if (magic)
                 {
                     _rows = P.Tree.Of(_tab - 1).ToList(); int left = P.Tree.Left(_p, level); V.Write("zia", P.Tree.Total(level).ToString()); V.Write("zib", left.ToString()); V.Write("zi1", P.Tree.Invested(_p, _tab - 1).ToString());
@@ -208,7 +216,7 @@ namespace Pal4.Game
             }
             void Learn()
             {
-                if (_tab == 0 || _row >= _rows.Count) return; Row r = _rows[_row]; if (P.Tree.Knows(_p, r)) return; int need = r.I("NEED_POINT"); string name = Ui.Rich(r.S("NAME")); if (!P.Tree.Open(_p, r)) { Row first = _rows.Take(_row).FirstOrDefault(x => !P.Tree.Knows(_p, x)); if (first != null) Say(5, "必须先学会仙术%s", Ui.Rich(first.S("NAME"))); else Say(6, "仙灵不足"); return; } if (P.Tree.Left(_p, P.Level(_p)) < need) { Say(6, "仙灵不足"); return; }
+                if (_tab == 0 || !May(_tab) || _row >= _rows.Count) return; Row r = _rows[_row]; if (P.Tree.Knows(_p, r)) return; int need = r.I("NEED_POINT"); string name = Ui.Rich(r.S("NAME")); if (!P.Tree.Open(_p, r)) { Row first = _rows.Take(_row).FirstOrDefault(x => !P.Tree.Knows(_p, x)); if (first != null) Say(5, "必须先学会仙术%s", Ui.Rich(first.S("NAME"))); else Say(6, "仙灵不足"); return; } if (P.Tree.Left(_p, P.Level(_p)) < need) { Say(6, "仙灵不足"); return; }
                 W.Ask(G.Say(7, "使用仙灵%d点学习仙术%s", need, name), () => { if (P.Tree.Learn(_p, P.Level(_p), r)) { G.Sound.Effect("wa08", 1); Say(9, "学会仙术%s", name); } Page(_tab); });
             }
             void Use()
@@ -313,7 +321,7 @@ namespace Pal4.Game
     /// The smith in a town: same panel, but it costs a fee.
     public sealed class SmithWindow : GameWindow
     {
-        ForgePanel _f; protected override void Build() { LayoutView v = LayoutView.Open(Ui, Stage, "SmithWindow"); if (v == null) { Close(); return; } LayoutView f = LayoutView.Open(Ui, Stage, "frameToolbar"); f?.Click("btnClose", Close); f?.transform.SetAsFirstSibling(); _f = new ForgePanel(this, G, v, true); } public override void Tick(Controls c) { if (c.Cancel || c.Menu) { if (_f == null || !_f.Back()) Close(); } else _f?.Tick(c); }
+        /* the original puts the bar on the right, the leaves on the left and the board with the money and the time around it, as around its system pages */ ForgePanel _f; GameInfo _info; protected override void Build() { LayoutView f = LayoutView.Open(Ui, Stage, "frameToolbar"); f?.Click("btnClose", Close); LayoutView.Open(Ui, Stage, "decorator"); LayoutView v = LayoutView.Open(Ui, Stage, "SmithWindow"); if (v == null) { Close(); return; } _info = new GameInfo(this, G, Stage, () => 9); _f = new ForgePanel(this, G, v, true); } void Update() => _info?.Tick(); public override void Tick(Controls c) { if (c.Cancel || c.Menu) { if (_f == null || !_f.Back()) Close(); } else _f?.Tick(c); }
     }
 
     /// A handle on a bar; the layouts name the place, the drawing is done here.

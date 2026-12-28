@@ -13,8 +13,8 @@ namespace Pal4.Game
     /// Levels, health, equipment and skills of the party. Everything lives in the flags of the save, so older saves stay readable.
     public sealed class Party : IBattleBag, IForgeStore
     {
-        public const int Slots = 6; readonly Main _g; public readonly CombatTables Tables; public readonly CombatGrowth Growth; public readonly Forge Forge; public readonly MagicTree Tree; GameState S => _g.State;
-        public Party(Main g) { _g = g; Tables = new CombatTables(g.Database); Growth = new CombatGrowth(Tables); Forge = new Forge(Tables, this, () => UnityEngine.Random.Range(0, 32768)); Tree = new MagicTree(Tables, this); Forge.Members = Members; Forge.Fits = Fits; Forge.Changed = Trim; }
+        public const int Slots = 6; readonly Main _g; readonly Func<GameState> _of; public readonly CombatTables Tables; public readonly CombatGrowth Growth; public readonly Forge Forge; public readonly MagicTree Tree; GameState S => _of != null ? _of() : _g.State;
+        /* with the second part it works on a save that is not the one being played */ public Party(Main g, Func<GameState> of = null) { _g = g; _of = of; Tables = new CombatTables(g.Database); Growth = new CombatGrowth(Tables); Forge = new Forge(Tables, this, () => UnityEngine.Random.Range(0, 32768)); Tree = new MagicTree(Tables, this); Forge.Members = Members; Forge.Fits = Fits; Forge.Changed = Trim; }
         public int Get(string key, int fallback) => S.Get(key, fallback); public void Set(string key, int value) => S.Set(key, value);
         // ---- bag
         public int Count(int id) => S.Count(id); public void Add(int id, int n) => S.Give(id, n); public int Money { get => S.Money; set => S.Money = Mathf.Max(0, value); }
@@ -71,9 +71,11 @@ namespace Pal4.Game
         }
         public IEnumerable<int> Members() { for (int i = 0; i < 4; i++) if (S.Team[i]) yield return i; }
         // ---- skills
+        /// Knowing a skill and being kept from it are two things: 1 known, -2 known and forbidden, -3 forbidden only. Older saves have -1 for both kinds and get the skill back.
+        public static int Forbid(int was, bool on) => on ? was > 0 || was == -2 ? -2 : was == -1 ? -1 : -3 : was == -3 ? 0 : was < 0 ? 1 : was;
         public bool Forbidden(int p, int id) => S.Get($"skill/{p}/{id}", 0) < 0;
         public IEnumerable<int> Stunts(int p) => Growth.StuntsAt(p, Level(p)).Concat(Granted(p, "Stunt")).Distinct().OrderBy(i => i); public IEnumerable<int> Magic(int p) => Granted(p, "Magic").OrderBy(i => i);
-        IEnumerable<int> Granted(int p, string table) { string k = $"skill/{p}/"; foreach (Flag f in S.Flags) if (f.Value > 0 && f.Key.StartsWith(k) && int.TryParse(f.Key.Substring(k.Length), out int id) && Tables.Find(table, id) != null) yield return id; }
+        IEnumerable<int> Granted(int p, string table) { string k = $"skill/{p}/"; foreach (Flag f in S.Flags) if ((f.Value > 0 || f.Value == -2) && f.Key.StartsWith(k) && int.TryParse(f.Key.Substring(k.Length), out int id) && Tables.Find(table, id) != null) yield return id; }
         public Fighter Fighter(int p)
         {
             Row role = Tables.Find("Role", 1001 + p); var f = new Fighter { IsPlayer = true, Id = 1001 + p, Row = role, Name = role.S("RA_NAME"), Level = Level(p), Base = Stats(p), Race = role.I("RACE"), AttacksAll = role.I("PHYSICAL_ATK_TARGET") == 1, Ranged = role.I("PHYSICAL_ATK_RANGE") != 0 };

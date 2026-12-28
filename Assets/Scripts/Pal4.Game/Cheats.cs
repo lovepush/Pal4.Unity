@@ -55,7 +55,7 @@ namespace Pal4.Game
         public void Sleep() { Kind = CheatKind.None; Floor = 0; OneHit = Free = Calm = Peace = false; Pace(1); }
 
         // ---- the box
-        public bool May => Kind != CheatKind.None && _g.InGame && !_g.Loading && _g.Party != null && _g.Windows.Count == 0 && !_g.Ui.MenuOpen && !_g.Ui.DialogOpen && (_g.Battle != null ? _g.Battle.Pausable : _g.Scene != null && _g.Player != null && !_g.Locked && !_g.Scripts.Busy && !_g.Leap.Flying);
+        public bool May => Kind != CheatKind.None && _g.InGame && !_g.Loading && !_g.Ui.Veiled && _g.Party != null && _g.Windows.Count == 0 && !_g.Ui.MenuOpen && !_g.Ui.DialogOpen && (_g.Battle != null ? _g.Battle.Pausable : _g.Scene != null && _g.Player != null && !_g.Locked && !_g.Scripts.Busy && !_g.Leap.Flying);
         public void Open() { if (!May) return; if (_g.Battle == null) { _g.Player.CancelMove(); _g.Player.Play(_g.Player.Idle); } Ui.Heard(); GameWindow.Open<CheatWindow>(_g); }
         bool _frozen; float _kept = 1; public static float Speed { get; private set; } = 1;
         /// How fast everything goes. Scenes of the story have a speed of their own, chosen in the settings.
@@ -101,7 +101,7 @@ namespace Pal4.Game
         /// Goes to a place without the way there. The script of the place comes after it and may put the leader somewhere else.
         public bool Go(string world, string variant) { string s = Folder(world, variant); if (s == null || _g.Loading || _g.Battle != null) return false; _g.CloseWindows(); _g.LoadScene(world, s, Land, variant); return true; }
         /// The same place once more, with everything the story now wants to have in it.
-        public void Again() { SceneView v = _g.Scene; Vector3 at = _g.Player.transform.position; float yaw = _g.Player.Yaw; _g.CloseWindows(); _g.LoadScene(v.World, v.Scene, () => { _g.PlaceLeader(at); _g.Player.Face(yaw); }, v.Variant); }
+        public void Again() { SceneView v = _g.Scene; Vector3 at = _g.Player.transform.position; float yaw = _g.Player.Yaw; _g.CloseWindows(); _g.LoadScene(v.World, v.Scene, () => { _g.PlaceLeader(at); _g.Player.Face(yaw); }, v.Variant, keep: true); }
         /// Somebody or something that has ground beside it.
         void Land()
         {

@@ -119,8 +119,11 @@ namespace Pal4.Core
             object r = _host.Invoke(new ScriptArgs { Id = id, Values = a2 }, out _wait);
             switch (g.Result) { case 'i': _ret = (uint)Convert.ToInt32(r ?? 0); break; case 'b': _ret = r is bool x && x ? 1u : 0u; break; case 'f': _ret = Bits(Convert.ToSingle(r ?? 0f)); break; case 's': _obj = new Str { V = r as string ?? "" }; break; }
         }
+        /// For the tests: the conditions before this instruction are passed over, whatever they say.
+        public int From;
         void Step(CsbInstruction i)
         {
+            if (_pc <= From && _frames.Count == 0 && (i.Op == 14 || i.Op == 15 || i.Op == 16 || i.Op >= 91 && i.Op <= 94)) { if (i.Op != 14) Pop(); return; }
             uint u = (uint)i.Operand; int s = (int)u; short l = (short)u;
             switch (i.Op)
             {
