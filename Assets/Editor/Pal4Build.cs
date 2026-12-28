@@ -20,7 +20,7 @@ public static class Pal4Build
     [MenuItem("PAL4/Prepare project")]
     public static void Prepare()
     {
-        PlayerSettings.companyName = "Pal4Unity"; PlayerSettings.productName = "Pal4Unity"; PlayerSettings.bundleVersion = "1.1.1 Alpha"; PlayerSettings.colorSpace = ColorSpace.Gamma; PlayerSettings.runInBackground = true; PlayerSettings.SplashScreen.show = false; /* the game opens with its own two pages */ PlayerSettings.defaultScreenWidth = 1280; PlayerSettings.defaultScreenHeight = 720; PlayerSettings.fullScreenMode = FullScreenMode.Windowed; PlayerSettings.resizableWindow = true; PlayerSettings.gcIncremental = true;
+        PlayerSettings.companyName = "Pal4Unity"; PlayerSettings.productName = "Pal4Unity"; PlayerSettings.bundleVersion = "1.1.2 Alpha"; PlayerSettings.colorSpace = ColorSpace.Gamma; PlayerSettings.runInBackground = true; PlayerSettings.SplashScreen.show = false; /* the game opens with its own two pages */ PlayerSettings.defaultScreenWidth = 1280; PlayerSettings.defaultScreenHeight = 720; PlayerSettings.fullScreenMode = FullScreenMode.Windowed; PlayerSettings.resizableWindow = true; PlayerSettings.gcIncremental = true;
         /* Avoid Unity 6 D3D12 + SplitJobs + FlipModel windowed flicker (black/white frame drops affecting 3D + Overlay UI); keep D3D12 as fallback (-force-d3d12). */
         PlayerSettings.graphicsJobs = false; PlayerSettings.useFlipModelSwapchain = false; PlayerSettings.allowHDRDisplaySupport = false; PlayerSettings.useHDRDisplay = false;
         PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneWindows64, false); PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneWindows64, new[] { GraphicsDeviceType.Direct3D11, GraphicsDeviceType.Direct3D12 });
@@ -45,6 +45,16 @@ public static class Pal4Build
     {
         const string dir = "Assets/Settings/AppIcons/"; Texture2D Get(string n) { string p = dir + n + ".png"; if (AssetImporter.GetAtPath(p) is TextureImporter t && (t.textureCompression != TextureImporterCompression.Uncompressed || t.mipmapEnabled)) { t.textureCompression = TextureImporterCompression.Uncompressed; t.mipmapEnabled = false; t.SaveAndReimport(); } var o = AssetDatabase.LoadAssetAtPath<Texture2D>(p); if (o == null) Debug.LogError("[Pal4Build] no " + p); return o; }
         Texture2D back = Get("android-back"), front = Get("android-front"), mono = Get("android-mono"); /* the third is for telephones that give all icons one colour */ PlatformIconKind kind = UnityEditor.Android.AndroidPlatformIconKind.Adaptive; PlatformIcon[] all = PlayerSettings.GetPlatformIcons(NamedBuildTarget.Android, kind); foreach (PlatformIcon i in all) i.SetTextures(back, front, mono); PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, kind, all);
+    }
+#endif
+#if UNITY_ANDROID
+    /// The game may ask the system to install a new version of itself; the player still has to agree.
+    sealed class Permit : UnityEditor.Android.IPostGenerateGradleAndroidProject
+    {
+        public int callbackOrder => 0; public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            string file = Path.Combine(path, "src/main/AndroidManifest.xml"), s = File.ReadAllText(file); const string name = "android.permission.REQUEST_INSTALL_PACKAGES"; if (s.Contains(name)) return; int i = s.IndexOf("<application", StringComparison.Ordinal); if (i < 0) throw new BuildFailedException("no <application in " + file); File.WriteAllText(file, s.Insert(i, $"<uses-permission android:name=\"{name}\" />\n  "));
+        }
     }
 #endif
     /// Upscalers, dark corners and lights that throw shadows. The set-up of the upscalers follows the PAL3 version (https://github.com/0x7c13/Pal3.Unity), GPL-3.0.
@@ -72,7 +82,7 @@ public static class Pal4Build
 #if UNITY_ANDROID
         PhoneIcon();
 #endif
-        NamedBuildTarget t = NamedBuildTarget.Android; PlayerSettings.SetApplicationIdentifier(t, "com.pal4unity.game"); PlayerSettings.SetScriptingBackend(t, ScriptingImplementation.IL2CPP); PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64; PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26; PlayerSettings.Android.bundleVersionCode = 17; /* the picture turns with the telephone, but never upright */ PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation; PlayerSettings.allowedAutorotateToPortrait = PlayerSettings.allowedAutorotateToPortraitUpsideDown = false; PlayerSettings.allowedAutorotateToLandscapeLeft = PlayerSettings.allowedAutorotateToLandscapeRight = true; PlayerSettings.Android.renderOutsideSafeArea = true; PlayerSettings.Android.optimizedFramePacing = false; /* it halves 60 frames to 30 on a screen of 120 Hz */ PlayerSettings.Android.predictiveBackSupport = false; /* the way back comes as the escape key */
+        NamedBuildTarget t = NamedBuildTarget.Android; PlayerSettings.SetApplicationIdentifier(t, "com.pal4unity.game"); PlayerSettings.SetScriptingBackend(t, ScriptingImplementation.IL2CPP); PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64; PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26; PlayerSettings.Android.bundleVersionCode = 18; /* the picture turns with the telephone, but never upright */ PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation; PlayerSettings.allowedAutorotateToPortrait = PlayerSettings.allowedAutorotateToPortraitUpsideDown = false; PlayerSettings.allowedAutorotateToLandscapeLeft = PlayerSettings.allowedAutorotateToLandscapeRight = true; PlayerSettings.Android.renderOutsideSafeArea = true; PlayerSettings.Android.optimizedFramePacing = false; /* it halves 60 frames to 30 on a screen of 120 Hz */ PlayerSettings.Android.predictiveBackSupport = false; /* the way back comes as the escape key */
         /* PAL4_STATS=1: a build that can measure (-load) */ PlayerSettings.enableFrameTimingStats = Environment.GetEnvironmentVariable("PAL4_STATS") == "1"; PlayerSettings.SetManagedStrippingLevel(t, ManagedStrippingLevel.Low); EditorUserBuildSettings.buildAppBundle = false; Build(BuildTarget.Android, Out("Build/Pal4Unity.apk"));
     }
     /// Unattended play test in the editor; needs no window. Same arguments as the player: -autotest <folder> ...

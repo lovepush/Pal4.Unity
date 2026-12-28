@@ -41,7 +41,7 @@
 
 | 游戏版本 | Windows x64 | Android |
 | --- | :---: | :---: |
-| 仙剑奇侠传四 | [v1.1.1 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.1-alpha/Pal4.Unity-v1.1.1-alpha-Windows-x64.zip) | [v1.1.1 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.1-alpha/Pal4.Unity-v1.1.1-alpha-Android-arm64.apk)（64 位，安卓 8.0 以上） |
+| 仙剑奇侠传四 | [v1.1.2 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.2-alpha/Pal4.Unity-v1.1.2-alpha-Windows-x64.zip) | [v1.1.2 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.2-alpha/Pal4.Unity-v1.1.2-alpha-Android-arm64.apk)（64 位，安卓 8.0 以上） |
 
 ## 如何运行项目
 使用 [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) 指定的 Unity 版本（6000.7.0f1）打开项目。项目使用 Unity 6.7 / URP 17.7。
@@ -81,13 +81,19 @@ IL2CPP 版还需要 Unity 的 “Windows Build Support (IL2CPP)” 模块和 Vis
 
 ## 版本更新
 
-启动时会查询 GitHub 发布页有没有新版本，有的话在标题画面提示，可以看更新说明、用浏览器下载；程序不会自己下载或安装。在“游戏设置 → 版本更新”里可以：
+启动时会查询 GitHub 发布页有没有新版本，有的话在标题画面提示，点“立即更新”就在游戏里下载、校验并安装，也可以改用浏览器下载。在“游戏设置 → 版本更新”里可以：
 
 - 手动检查更新；
 - 关掉“启动时检查更新”；
+- 选择“更新方式”：**手动更新**（默认，先询问再下载安装）或**自动更新**（在后台下载；电脑版下次启动时自动安装，安卓版只在 Wi-Fi 下自动下载）；
 - 选择“GitHub 线路”：**镜像站加速**（默认，经第三方镜像站 `gh-proxy.com`、`gh-proxy.org`，都连不上时改用直连）或**直连**。
 
-只读取公开的版本列表，不会上传存档或个人信息。镜像站不是本项目的，不放心可以改用直连。
+- **电脑版**：安装时游戏会自动重新启动，只替换程序文件；存档、游戏数据、`mods` 都不动，装不上会退回原来的版本。程序所在的文件夹不能写入时请用浏览器下载。
+- **安卓版**：每次安装都要由系统请你确认，第一次还要允许本游戏“安装未知应用”。直接覆盖安装，不要先卸载。游戏内安装还没有在手机上验证。
+- **校验**：每个版本都附一份有签名的清单（`…-update.txt`），签名、大小和 SHA-256 都对才会安装，经镜像站下载也一样。
+- v1.1.1 及更早的版本里没有这个功能，要先用浏览器更新一次。
+
+只查询和下载公开发布的版本，不会上传存档或个人信息。镜像站不是本项目的，不放心可以改用直连。
 
 ## 如何在终端设备上运行游戏
   - 程序启动时依次在这些地方找 `gamedata` 文件夹（里面有 `script.cpk`、`PALWorld`、`Music` 等）：

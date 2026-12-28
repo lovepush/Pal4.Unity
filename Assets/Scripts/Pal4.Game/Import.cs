@@ -72,8 +72,8 @@ namespace Pal4.Game
         IEnumerator Choose(string text, IList<string> items, Action<int> done, int focus = 0) { bool ok = false; Ui.Choose(text, items, focus); Main.Instance.MenuDone(i => { done(i); ok = true; }); while (!ok) yield return null; }
         IEnumerator Tell(string text, string button) => Choose(text, new[] { button }, i => { });
 
-        /// A bar with the state of the import and a way to stop it.
-        sealed class Panel
+        /// A bar with the state of the import, or of an update, and a way to stop it.
+        internal sealed class Panel
         {
             readonly GameObject _o; readonly Text _head, _line; readonly RectTransform _bar; const float W = 420;
             public Panel(Ui ui, Action stop)

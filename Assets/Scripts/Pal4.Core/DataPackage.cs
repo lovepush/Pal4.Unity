@@ -114,7 +114,7 @@ namespace Pal4.Core
             long free = Free(parent); if (free >= 0 && free < Total + (200L << 20)) throw new PackageException($"空间不够：需要 {Size(Total + (200L << 20))}，{parent} 只剩 {Size(free)}。"); Extract(stage, workers); string to = Path.Combine(parent, name); for (int i = 2; System.IO.Directory.Exists(to) || System.IO.File.Exists(to); i++) to = Path.Combine(parent, name + "-" + i);
             try { System.IO.Directory.Move(stage, to); } catch { Discard(stage); throw; } System.IO.File.Delete(Path.Combine(to, Marker)); return to;
         }
-        static long Free(string folder) { try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folder))).AvailableFreeSpace; } catch (Exception e) when (!(e is OutOfMemoryException)) { return -1; } }
+        internal static long Free(string folder) { try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folder))).AvailableFreeSpace; } catch (Exception e) when (!(e is OutOfMemoryException)) { return -1; } }
         public static string Size(long n) => n >= 1L << 30 ? (n / (double)(1L << 30)).ToString("0.00") + " GB" : (n / (double)(1L << 20)).ToString("0") + " MB";
         /// Packages in the given folder, in the folders above it, and in the folders beside those.
         public static List<string> Around(string folder, int up)
@@ -144,7 +144,11 @@ namespace Pal4.Core
     public static class Program
     {
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "ShellExecuteW")] static extern IntPtr ShellExecute(IntPtr owner, string verb, string file, string words, string folder, int show);
-        public static bool Start(string file, string folder) => ShellExecute(IntPtr.Zero, "open", Path.GetFullPath(file), null, folder, 1).ToInt64() > 32;
+        public static bool Start(string file, string folder, string words = null) => ShellExecute(IntPtr.Zero, "open", Path.GetFullPath(file), words, folder, 1).ToInt64() > 32;
+        [DllImport("kernel32.dll")] static extern int GetCurrentProcessId(); [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int rights, bool inherit, int id); [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms); [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        public static int Me => GetCurrentProcessId();
+        /// Waits until that program has ended.
+        public static bool Gone(int id, int ms) { const int synchronize = 0x100000; IntPtr h = id == 0 ? IntPtr.Zero : OpenProcess(synchronize, false, id); if (h == IntPtr.Zero) return true; try { return WaitForSingleObject(h, (uint)ms) == 0; } finally { CloseHandle(h); } }
     }
 
     /// The file dialog of Windows. Called on Windows only.

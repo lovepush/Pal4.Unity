@@ -13,7 +13,7 @@ namespace Pal4.Game
     public sealed partial class AutoTest
     {
         /// -update start: the program itself looks at its start, as it does for a player, and takes itself for an older version.
-        public static bool Early { get { if (Arg("-autotest") == null || Arg("-update") != "start") return false; Updates.Own = "1.0 Alpha"; return true; } }
+        public static bool Early { get { if (Arg("-autotest") == null) return false; if (Arg("-update") != "start") return Staged(); Updates.Own = "1.0 Alpha"; return true; } }
         /// Every line of the page ends before its button begins, every name fits on its button, and all of it lies inside the frame.
         void Neat(string where)
         {
@@ -27,7 +27,7 @@ namespace Pal4.Game
         /// -update 1: the search for a new version with lists of its own and without a browser: at the start, in the settings, with ways that fail. -update net: the real list by the mirror and directly.
         IEnumerator UpdateTest()
         {
-            yield return new WaitForSecondsRealtime(1); Keep(); if (Early) { float late = Time.realtimeSinceStartup + 30; while (!_g.Ui.MenuOpen && Time.realtimeSinceStartup < late) yield return null; Expect(_g.Ui.MenuOpen && Updates.Now == Updates.Stage.Newer && _g.Ui.TitleShown, $"offered by itself at the start: {Updates.Now} {Updates.Fresh?.Tag}"); yield return Shot("start"); Finish(); yield break; } yield return Wait(3); string opened = null; var asked = new List<string>(); Updates.Browser = u => opened = u; Updates.Own = "1.1 Alpha"; Func<string, bool, string> real = Updates.Address; const string home = "https://github.com/lovepush/Pal4.Unity/releases/download/v1.2-alpha/G-v1.2-alpha-Windows-x64.zip";
+            if (Arg("-from") != null) { yield return FetchTest(); yield break; } yield return new WaitForSecondsRealtime(1); Keep(); if (Early) { float late = Time.realtimeSinceStartup + 30; while (!_g.Ui.MenuOpen && Time.realtimeSinceStartup < late) yield return null; Expect(_g.Ui.MenuOpen && Updates.Now == Updates.Stage.Newer && _g.Ui.TitleShown, $"offered by itself at the start: {Updates.Now} {Updates.Fresh?.Tag}"); yield return Shot("start"); Finish(); yield break; } yield return Wait(3); string opened = null; var asked = new List<string>(); Updates.Browser = u => opened = u; Updates.Own = "1.1 Alpha"; Func<string, bool, string> real = Updates.Address; const string home = "https://github.com/lovepush/Pal4.Unity/releases/download/v1.2-alpha/G-v1.2-alpha-Windows-x64.zip";
             IEnumerator Until(Func<bool> f, float s) { float end = Time.realtimeSinceStartup + s; while (!f() && Time.realtimeSinceStartup < end) yield return null; }
             if (Arg("-update") == "net")
             {

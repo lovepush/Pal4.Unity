@@ -1,5 +1,5 @@
 // Pal4.Unity - Copyright (C) 2026. GPL-3.0-or-later.
-// Looks whether a newer version has been published. Only the list of versions is read and nothing about the player is sent; the file itself is fetched by the browser.
+// Looks whether a newer version has been published, and offers it. Nothing about the player is sent. UpdateFetch.cs brings the file, UpdateInstall.cs puts it in place; where that cannot be done the browser fetches it.
 
 using System;
 using System.Collections;
@@ -10,7 +10,7 @@ using UnityEngine.Networking;
 
 namespace Pal4.Game
 {
-    public static class Updates
+    public static partial class Updates
     {
         public enum Stage { None, Looking, Newest, Newer, Failed }
         /// Sites that pass on what GitHub has: one stands before the whole address. When one does not answer the next is asked, and at last GitHub itself.
@@ -37,17 +37,22 @@ namespace Pal4.Game
         static string Reason(UnityWebRequest q) => q.responseCode == 403 || q.responseCode == 429 ? "访问次数过多，请稍后再试" : q.responseCode >= 400 ? "服务器返回 " + q.responseCode : (q.error ?? "").IndexOf("timeout", StringComparison.OrdinalIgnoreCase) >= 0 ? "连接超时" : "连接不上";
 
         /// At the start of the program. It holds nothing up, says nothing when it fails, and waits for the quiet title.
-        public static void Begin(Main g) { if (Options.UpdateCheck) g.StartCoroutine(Greet(g)); }
+        public static void Begin(Main g) => g.StartCoroutine(Greet(g));
         static IEnumerator Greet(Main g)
         {
-            yield return Look(); for (float calm = 0; calm < Calm; calm = Free(g) ? calm + Mathf.Min(0.1f, Time.unscaledDeltaTime) : 0) { if (_told || Now != Stage.Newer) yield break; yield return null; } if (!_told && Now == Stage.Newer) Tell(g);
+            if (News.Length > 0) { yield return Quiet(g, () => false); g.Ui.Toast(News, 5); News = ""; } if (!Options.UpdateCheck) yield break; yield return Look(); if (Now != Stage.Newer) yield break;
+            /* by itself, unless this version could not be put in place before; a telephone only where the traffic costs nothing */
+            if (Options.UpdateAuto && CanInstall && Refused != Fresh.Tag && (!Android || Application.internetReachability == NetworkReachability.ReachableViaLocalAreaNetwork)) { yield return Fetch(); if (Lies && !Android) { yield return Quiet(g, () => _told); if (!_told && Lies) { _told = true; g.Ui.Toast($"新版本 {Fresh.Version} 已下载好\n下次启动游戏时自动安装", 5); } yield break; } }
+            yield return Quiet(g, () => _told || Now != Stage.Newer); if (!_told && Now == Stage.Newer) Tell(g);
         }
+        static IEnumerator Quiet(Main g, Func<bool> off) { for (float calm = 0; calm < Calm && !off(); calm = Free(g) ? calm + Mathf.Min(0.1f, Time.unscaledDeltaTime) : 0) yield return null; }
         static bool Free(Main g) => Welcome.Page == 0 && g.Ui.TitleShown && !g.Ui.MenuOpen && !g.Ui.Fading && !g.InGame && !g.Loading && g.Windows.Count == 0 && g.Import != null && !g.Import.Busy && g.Movie.Finished;
 
         public static void Tell(Main g)
         {
-            if (Fresh == null) return; _told = true; Published p = Fresh; g.Ui.Choose($"发现新版本 {p.Version}<br/>当前版本 {Own ?? Release.Version}", new[] { "下载新版本", "更新说明", "以后再说" }, 0); g.Ui.Escape = 2;
-            g.MenuDone(i => { if (i == 0) Get(g); else if (i == 1) { g.Ui.Read($"Pal4.Unity {p.Version}\n\n" + (p.Notes.Length > 0 ? p.Notes : "这个版本没有写说明。")); g.Ui.Escape = 0; g.MenuDone(_ => Tell(g)); } });
+            if (Fresh == null) return; _told = true; Published p = Fresh; bool can = CanInstall; var l = new List<(string name, Action act)>(); if (can) l.Add((Lies ? Android ? "现在安装" : "重新启动并安装" : Loads ? "查看下载进度" : "立即更新", () => { if (Lies) Install(g); else g.StartCoroutine(Progress(g)); })); if (!can || !Lies) l.Add((can ? "用浏览器下载" : "下载新版本", () => Get(g)));
+            l.Add(("更新说明", () => { g.Ui.Read($"Pal4.Unity {p.Version}\n\n" + (p.Notes.Length > 0 ? p.Notes : "这个版本没有写说明。")); g.Ui.Escape = 0; g.MenuDone(_ => Tell(g)); })); l.Add(("以后再说", () => { }));
+            g.Ui.Choose($"发现新版本 {p.Version}<br/>" + (Lies ? "已经下载并校验" : "当前版本 " + (Own ?? Release.Version)), l.ConvertAll(x => x.name), 0); g.Ui.Escape = l.Count - 1; g.MenuDone(i => { if (i >= 0 && i < l.Count) l[i].act(); });
         }
         static void Get(Main g) { string to = Link; if (to == null) return; Debug.Log("[update] " + to); Browser(to); g.Ui.Toast(Android ? "已在浏览器中打开下载\n下载后直接覆盖安装，不要先卸载" : Word == null ? "已在浏览器中打开发布页" : "已在浏览器中打开下载\n下载后解压到新的文件夹，再运行新版本", 5); }
     }

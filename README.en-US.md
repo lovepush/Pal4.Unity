@@ -41,7 +41,7 @@ To build the game yourself, see [How to build](#how-to-build).
 
 | Game | Windows x64 | Android |
 | --- | :---: | :---: |
-| Sword and Fairy 4 | [Download v1.1.1 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.1-alpha/Pal4.Unity-v1.1.1-alpha-Windows-x64.zip) | [Download v1.1.1 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.1-alpha/Pal4.Unity-v1.1.1-alpha-Android-arm64.apk) (64-bit, Android 8.0 or later) |
+| Sword and Fairy 4 | [Download v1.1.2 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.2-alpha/Pal4.Unity-v1.1.2-alpha-Windows-x64.zip) | [Download v1.1.2 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.2-alpha/Pal4.Unity-v1.1.2-alpha-Android-arm64.apk) (64-bit, Android 8.0 or later) |
 
 ## How to run the project
 Open the project with the Unity version specified in [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) (6000.7.0f1). The project uses Unity 6.7 / URP 17.7.
@@ -81,7 +81,9 @@ A short status line (version, frame rate, resolution, author, QQ group) is shown
 
 ## Updates
 
-At startup the game asks GitHub whether a newer version has been published and tells about it on the title screen. It never downloads or installs anything by itself: the file is opened in the browser. The page “版本更新” (Updates) of the game settings has a manual check, the switch “启动时检查更新” (Check at startup) and the choice “GitHub 线路” (Route): “镜像站加速” (third-party mirrors `gh-proxy.com` and `gh-proxy.org`, the default, with GitHub itself as the last resort) or “直连” (GitHub directly). Only the public list of versions is read; no saves or personal data are sent.
+At startup the game asks GitHub whether a newer version has been published and tells about it on the title screen. “立即更新” (Update now) downloads, checks and installs it inside the game; the browser can be used instead. The page “版本更新” (Updates) of the game settings has a manual check, the switch “启动时检查更新” (Check at startup), the choice “更新方式” (Way of updating): “手动更新” (ask first, the default) or “自动更新” (download in the background; Windows installs at the next start, Android downloads only on Wi-Fi), and the choice “GitHub 线路” (Route): “镜像站加速” (third-party mirrors `gh-proxy.com` and `gh-proxy.org`, the default, with GitHub itself as the last resort) or “直连” (GitHub directly). Only what has been published is read; no saves or personal data are sent.
+
+On Windows the game restarts and only the files of the program are exchanged: saves, game data and `mods` stay, and the old version comes back when something fails. On Android the system asks for your consent every time; installing from inside the game has not been verified on a phone. Every version comes with a signed list (`…-update.txt`); a file is installed only when signature, size and SHA-256 agree, whichever route it took. v1.1.1 and older cannot do this yet and have to be updated once through the browser.
 
 ## How to run the game
   - On start, the program looks for the `gamedata` folder (with `script.cpk`, `PALWorld`, `Music` and so on) in this order:
