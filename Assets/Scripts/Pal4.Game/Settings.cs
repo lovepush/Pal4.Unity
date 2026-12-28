@@ -15,11 +15,14 @@ using Picture = UnityEngine.UI.Image;
 
 namespace Pal4.Game
 {
+    /// The version as the player knows it. iOS takes nothing but numbers for one, so the word is added here.
+    static class Release { const string Stage = " Alpha"; public static string Version => Application.platform == RuntimePlatform.IPhonePlayer ? Application.version + Stage : Application.version; }
+
     public sealed class SettingsWindow : GameWindow
     {
         /// One line: a name, a few words about it, and a value to go through, a handle to pull, or a button to press.
         sealed class Line { public string Title, Hint = ""; public Func<string> Value; public Action<int> Turn; public Action Press; public Func<float> Get; public Action<float, bool> Set; public bool Off; public (string text, Action act)[] More; /* what the foot says about the line; a hint in the colour of a warning; to another place in the list, and whether there is one */ public string Note; public bool Bad; public Action<int> Move; public bool Up, Down; /* a press on the name */ public Action Tell; }
-        public static readonly string[] Pages = { "画面", "声音", "操作", "按键", "游戏", "界面尺寸", "数据与存档", "插件管理" }; public const int Sounds = 1, Control = 2, Keyboard = 3, Play = 4, Size = 5, Data = 6, Mods = 7; static readonly string[] Views = { "显示与清晰度", "视觉效果" }; /* a page of its own behind the button of the effects */ public const int Lens = 2; static readonly Color Pale = new Color(0.13f, 0.28f, 0.42f), Head = new Color(0.03f, 0.16f, 0.3f), Alarm = new Color(0.66f, 0.1f, 0.06f);
+        public static readonly string[] Pages = { "画面", "声音", "操作", "按键", "游戏", "界面尺寸", "数据与存档", "插件管理", "版本更新" }; public const int Sounds = 1, Control = 2, Keyboard = 3, Play = 4, Size = 5, Data = 6, Mods = 7, News = 8; static readonly string[] Views = { "显示与清晰度", "视觉效果" }; /* a page of its own behind the button of the effects */ public const int Lens = 2; static readonly Color Pale = new Color(0.13f, 0.28f, 0.42f), Head = new Color(0.03f, 0.16f, 0.3f), Alarm = new Color(0.66f, 0.1f, 0.06f);
         public int Start; public int Page { get; private set; } = -1; public int View { get; private set; } public Scroller Roll => _roll; int _row; float _at; Scroller _roll; readonly List<Picture> _areas = new List<Picture>(); readonly Button[] _tabs = new Button[Pages.Length]; /* the deed that waits for its new key */ Deed? _ask; RectTransform _body; readonly List<Line> _lines = new List<Line>(); readonly List<(Button plate, Text value, Slide slide)> _shown = new List<(Button, Text, Slide)>(); Text _foot; float _next, _sfxPreviewAt = -10, _sfxPreviewVal = -1, _scalePreview = -1; public IEnumerable<string> Titles => _lines.Select(l => l.Title); protected override float Dim => 0.55f;
         const float Left = 234, Wide = 474, Top = 104, High = 47, Low = 463;
         protected override void Build()
@@ -70,6 +73,11 @@ namespace Pal4.Game
             {
                 Go("按钮尺寸", Fingers.Phone ? "剧情、场景和战斗里的按钮" : "剧情对话上方的“自动”和倍速按钮", new[] { 0, 1, 2 }, () => Options.Buttons, v => Options.Buttons = v, v => Options.Sizes[v]); Go("对话文字尺寸", "剧情对话的文字，“小”是原版的大小", new[] { 0, 1, 2 }, () => Options.Letters, v => Options.Letters = v, v => Options.Sizes[v]);
             }
+            else if (Page == News)
+            {
+                Updates.Stage at = _news = Updates.Now; bool looking = at == Updates.Stage.Looking; Do("当前版本 " + Release.Version, at == Updates.Stage.None ? "启动后还没有检查过" : looking ? "正在检查……" : at == Updates.Stage.Newest ? "已经是最新版本" : at == Updates.Stage.Newer ? "有新版本可以下载" : "没有检查成功：" + Updates.Why, looking ? "正在检查" : "检查更新", () => G.StartCoroutine(Look()), looking); _lines[0].Bad = at == Updates.Stage.Failed;
+                if (at == Updates.Stage.Newer) Do("新版本 " + Updates.Fresh.Version, "查看更新说明，或用浏览器下载", "查看", () => Updates.Tell(G)); Switch("启动时检查更新", "有新版本时在标题画面提示", () => Options.UpdateCheck, v => Options.UpdateCheck = v); Go("GitHub 线路", Options.Mirror ? "经第三方镜像站检查和下载，连不上时改用直连" : "直接连接 GitHub，有的网络可能打不开", new[] { true, false }, () => Options.Mirror, v => Options.Mirror = v, v => v ? "镜像站加速" : "直连");
+            }
             else if (Page == Data)
             {
                 bool phone = Application.isMobilePlatform; int saves = 0; for (int i = 0; i < 100; i++) if (GameState.At(i)) saves++; _lines.Add(new Line { Title = "游戏数据", Hint = Tail(GameData.Root, 44), Value = () => phone ? "" : "打开目录", Press = () => Browse(GameData.Root), Off = phone }); Do("导入数据", G.InGame ? "回到标题后可用" : phone ? "选择数据包（.pal4data 或 ZIP）" : "选择《仙剑奇侠传四》的游戏目录，直接使用", phone ? "选择" : "选择目录", () => { Close(); G.StartCoroutine(G.Import.Again()); }, G.InGame); Do("存档", $"共有 {saves} 个", phone ? "" : "打开目录", () => Browse(GameState.Home), phone);
@@ -85,6 +93,7 @@ namespace Pal4.Game
                 }
             }
         }
+        Updates.Stage _news; /* whoever has asked sees the answer at once, unless they have gone on */ IEnumerator Look() { yield return Updates.Look(); if (this == null || !G.Windows.Contains(this) || Page != News || Ui.MenuOpen) yield break; if (Updates.Now == Updates.Stage.Newer) Updates.Tell(G); else if (Updates.Now == Updates.Stage.Newest) Say("已经是最新版本"); }
         static string Named(Blur b) => b == Blur.Off ? "关" : b == Blur.Light ? "小光圈" : "大光圈";
         static string Tail(string s, int n) => s == null ? "" : s.Length <= n ? s : "…" + s.Substring(s.Length - n);
         /// The beginning of a text, as much as fits into the width of so many Chinese signs; a letter takes half of one.
@@ -226,9 +235,9 @@ namespace Pal4.Game
         void Shift(int n, Line l, int d) { Mark(n); l.Move(d); G.Sound.Effect("wa01", 1); After(true); }
         /// A choice may bring other lines with it, and other pictures. Whoever closes the window by a press is not drawn again.
         void After(bool all) { if (this == null || !G.Windows.Contains(this)) return; if (all) { Draw(); return; } for (int i = 0; i < _shown.Count; i++) _shown[i].value.text = _lines[i].Value(); }
-        void Foot() { string s = Page == 0 && View == 0 ? "当前：" + Visuals.Instance.State : Page == Control ? Help() : Page == Keyboard ? _ask != null ? $"请按下“{Keys.Title(_ask.Value)}”的新按键，Esc 取消" : "点按键名后按下新的键；方向键、回车、Esc 始终可用；手柄按键不变" : Page == Mods ? _row < _lines.Count && _lines[_row].Bad ? Short(_lines[_row].Note, 39) : Packs.All.Count > 1 ? "点插件名看完整介绍；排在上面的插件优先，点箭头调整先后" : "高清界面请导入 Pal4.Unity.HD.zip；卸载的插件会移到 mods-removed" : "即时生效"; if (_foot.text != s) _foot.text = s; }
+        void Foot() { string s = Page == 0 && View == 0 ? "当前：" + Visuals.Instance.State : Page == Control ? Help() : Page == Keyboard ? _ask != null ? $"请按下“{Keys.Title(_ask.Value)}”的新按键，Esc 取消" : "点按键名后按下新的键；方向键、回车、Esc 始终可用；手柄按键不变" : Page == Mods ? _row < _lines.Count && _lines[_row].Bad ? Short(_lines[_row].Note, 39) : Packs.All.Count > 1 ? "点插件名看完整介绍；排在上面的插件优先，点箭头调整先后" : "高清界面请导入 Pal4.Unity.HD.zip；卸载的插件会移到 mods-removed" : Page == News ? "只查询版本列表，不会上传存档或个人信息" : "即时生效"; if (_foot.text != s) _foot.text = s; }
         string Help() => G.Device == 2 ? "左摇杆移动 · 右摇杆视角 · A 确认 · B 取消 · Start 菜单" : G.Device == 3 ? "左半边推动移动 · 右半边拖动转视角 · 点对象交谈、调查" : $"{Keys.Walks} 移动 · 按住右键转视角 · {Keys.Name(Deed.Confirm)}确认 · {Keys.Name(Deed.March)}自动行走 · {Keys.Name(Deed.Menu)} 菜单";
-        void Update() { if (Time.unscaledTime < _next) return; _next = Time.unscaledTime + 0.3f; Foot(); }
+        void Update() { if (Page == News && _news != Updates.Now) Draw(); if (Time.unscaledTime < _next) return; _next = Time.unscaledTime + 0.3f; Foot(); }
         public override void Tick(Controls c)
         {
             if (_card != null) { if (c.Cancel || c.Menu || c.Confirm || c.Extra) Untell(); else if (_words != null) { _words.Steer(c); if (c.Up || c.Down) _words.To(_words.Top + (c.Down ? High : -High)); } return; } if (_ask != null) { Listen(); return; } if (c.Cancel || c.Menu) { if (!Leave()) Close(); return; } if (c.Next || c.Prev) { Show(Page + (c.Next ? 1 : -1)); return; } if (Page == 0 && c.Extra) { if (View != Lens) Show(0, 1 - View); return; } if (_lines.Count == 0) return; if (Page == Keyboard) { if (c.Left || c.Right) Mark(_row + (_row < Rows ? Rows : -Rows)); if (c.Up) Mark((_row + _lines.Count - 1) % _lines.Count); if (c.Down) Mark((_row + 1) % _lines.Count); if (c.Confirm) Use(_lines[_row], 1); return; } if (c.Up) Step(-1); if (c.Down) Step(1); if (c.Extra && _lines[_row].Tell != null) { _lines[_row].Tell(); return; }

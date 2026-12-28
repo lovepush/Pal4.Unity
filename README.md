@@ -41,7 +41,7 @@
 
 | 游戏版本 | Windows x64 | Android |
 | --- | :---: | :---: |
-| 仙剑奇侠传四 | [v1.1 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1-alpha/Pal4.Unity-v1.1-alpha-Windows-x64.zip) | [v1.1 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1-alpha/Pal4.Unity-v1.1-alpha-Android-arm64.apk)（64 位，安卓 8.0 以上） |
+| 仙剑奇侠传四 | [v1.1.1 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.1-alpha/Pal4.Unity-v1.1.1-alpha-Windows-x64.zip) | [v1.1.1 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.1-alpha/Pal4.Unity-v1.1.1-alpha-Android-arm64.apk)（64 位，安卓 8.0 以上） |
 
 ## 如何运行项目
 使用 [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) 指定的 Unity 版本（6000.7.0f1）打开项目。项目使用 Unity 6.7 / URP 17.7。
@@ -78,6 +78,16 @@ IL2CPP 版还需要 Unity 的 “Windows Build Support (IL2CPP)” 模块和 Vis
 界面随窗口大小实时适配，从 4:3 到 21:9：对话框、战斗信息、小地图靠边，原版整页窗口居中并补满两侧。
 
 运行信息默认在屏幕最上面中间显示简洁版（版本号、帧率、分辨率、作者、Q群），在“游戏设置 → 游戏”里可以改成详细或关闭，也可以换位置。
+
+## 版本更新
+
+启动时会查询 GitHub 发布页有没有新版本，有的话在标题画面提示，可以看更新说明、用浏览器下载；程序不会自己下载或安装。在“游戏设置 → 版本更新”里可以：
+
+- 手动检查更新；
+- 关掉“启动时检查更新”；
+- 选择“GitHub 线路”：**镜像站加速**（默认，经第三方镜像站 `gh-proxy.com`、`gh-proxy.org`，都连不上时改用直连）或**直连**。
+
+只读取公开的版本列表，不会上传存档或个人信息。镜像站不是本项目的，不放心可以改用直连。
 
 ## 如何在终端设备上运行游戏
   - 程序启动时依次在这些地方找 `gamedata` 文件夹（里面有 `script.cpk`、`PALWorld`、`Music` 等）：

@@ -370,7 +370,7 @@ namespace Pal4.Game
         /// The frames of the windows are drawn in the same places as the branches of the title, so it steps aside for them.
         public void TitleVisible(bool on) { if (_title != null && _title.activeSelf != on) _title.SetActive(on); }
         public void TitlePress(int i) { if (i >= 0 && i < _titleButtons.Count) _titleButtons[i].onClick.Invoke(); }
-        public void CloseMenu() { if (_menu != null) Destroy(_menu); _menu = null; _ask = null; _buttons.Clear(); }
+        /* what the way back means in a list; below 0 it means nothing */ public int Escape = -1; public void CloseMenu() { if (_menu != null) Destroy(_menu); _menu = null; _ask = null; Escape = -1; _buttons.Clear(); }
         bool _barMenu; Transform NewMenu(bool dim) { CloseMenu(); _barMenu = false; MenuChoice = -1; Focus = 0; var r = Box("menu", _full); Stretch(r); _menu = r.gameObject; if (dim) { var i = _menu.AddComponent<UnityEngine.UI.Image>(); i.color = new Color(0, 0, 0, 0.45f); } var s = Box("stage", r); s.sizeDelta = new Vector2(800, 600); return s; }
         public void Choose(string title, IList<string> items, int focus)
         {
@@ -400,7 +400,7 @@ namespace Pal4.Game
         public void Highlight(int i) { if (_buttons.Count == 0) return; Focus = (i + _buttons.Count) % _buttons.Count; if (_ask != null) { _ask.Focus = Focus == 0 ? "BtYes" : "BtNo"; return; } for (int k = 0; k < _buttons.Count; k++) { if (_buttons[k].transition == Selectable.Transition.SpriteSwap) { Lit(_buttons[k], k == Focus); continue; } var c = _buttons[k].colors; if (_barMenu) { c.normalColor = k == Focus ? Color.white : Color.clear; c.pressedColor = c.highlightedColor = c.selectedColor = Color.white; c.fadeDuration = 0; _buttons[k].colors = c; continue; } c.normalColor = k == Focus ? Color.white : new Color(0.62f, 0.62f, 0.62f); c.highlightedColor = c.selectedColor = Color.white; _buttons[k].colors = c; } }
         public void Confirm() { if (_buttons.Count > 0) { Heard(); MenuChoice = Focus; } }
         /// Escape on a question with yes and no means no.
-        public void Refuse() { if (_ask != null) { Heard(); MenuChoice = 1; } }
+        public void Refuse() { if (_ask != null) { Heard(); MenuChoice = 1; } else if (_menu != null && Escape >= 0) { Heard(); MenuChoice = Escape; } }
         void Build(Atlas.Window w, Transform p, List<string> names, Dictionary<Atlas.Window, RectTransform> made)
         {
             var r = made[w] = Box(w.Name, p); Place(r, w.Area.x, w.Area.y, w.Area.width, w.Area.height); bool button = w.Type.EndsWith("Button", StringComparison.Ordinal); Sprite n = Atlas.Named(w, "olNormalImage", "Image", "NormalImage");

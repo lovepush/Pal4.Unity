@@ -380,6 +380,8 @@ namespace Pal4.Game
         // ---- story
         public static bool AutoStory { get => B("autostory", false); set => B("autostory", value, true); } public static bool HoldSkip { get => B("holdskip", true); set => B("holdskip", value, true); } public static float StorySpeed { get => Mathf.Clamp(F("storyspeed", 1), 1, 10); set => F("storyspeed", value, true); }
         /* the music gives way to the voices */ public static bool Duck { get => B("duck", true); set => B("duck", value, true); } /* 0 above in the middle, 1 above left, 2 above right, 3 below in the middle, 4 below left, 5 below right */ public static int InfoAt { get => Mathf.Clamp(I("infoat", 0), 0, 5); set => I("infoat", value, true); }
+        // ---- new versions: whether the start looks for one, and whether a mirror of GitHub is asked
+        public static bool UpdateCheck { get => B("updatecheck", true); set => B("updatecheck", value, true); } public static bool Mirror { get => B("updatemirror", true); set => B("updatemirror", value, true); }
         public static bool Near { get => I("near", 0) != 0; set => I("near", value ? 1 : 0, true); } public static bool Hints { get => I("hints", 1) != 0; set => I("hints", value ? 1 : 0, true); }
     }
 }

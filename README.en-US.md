@@ -41,7 +41,7 @@ To build the game yourself, see [How to build](#how-to-build).
 
 | Game | Windows x64 | Android |
 | --- | :---: | :---: |
-| Sword and Fairy 4 | [Download v1.1 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1-alpha/Pal4.Unity-v1.1-alpha-Windows-x64.zip) | [Download v1.1 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1-alpha/Pal4.Unity-v1.1-alpha-Android-arm64.apk) (64-bit, Android 8.0 or later) |
+| Sword and Fairy 4 | [Download v1.1.1 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.1-alpha/Pal4.Unity-v1.1.1-alpha-Windows-x64.zip) | [Download v1.1.1 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.1-alpha/Pal4.Unity-v1.1.1-alpha-Android-arm64.apk) (64-bit, Android 8.0 or later) |
 
 ## How to run the project
 Open the project with the Unity version specified in [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) (6000.7.0f1). The project uses Unity 6.7 / URP 17.7.
@@ -78,6 +78,10 @@ Open “游戏设置” (Game settings) at the bottom of the title screen, or fr
 The interface adapts to the window size, from 4:3 to 21:9.
 
 A short status line (version, frame rate, resolution, author, QQ group) is shown at the top of the screen by default. It can be moved, extended or turned off in the game settings.
+
+## Updates
+
+At startup the game asks GitHub whether a newer version has been published and tells about it on the title screen. It never downloads or installs anything by itself: the file is opened in the browser. The page “版本更新” (Updates) of the game settings has a manual check, the switch “启动时检查更新” (Check at startup) and the choice “GitHub 线路” (Route): “镜像站加速” (third-party mirrors `gh-proxy.com` and `gh-proxy.org`, the default, with GitHub itself as the last resort) or “直连” (GitHub directly). Only the public list of versions is read; no saves or personal data are sent.
 
 ## How to run the game
   - On start, the program looks for the `gamedata` folder (with `script.cpk`, `PALWorld`, `Music` and so on) in this order:
