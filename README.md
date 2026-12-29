@@ -41,7 +41,7 @@
 
 | 游戏版本 | Windows x64 | Android |
 | --- | :---: | :---: |
-| 仙剑奇侠传四 | [v1.1.2 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.2-alpha/Pal4.Unity-v1.1.2-alpha-Windows-x64.zip) | [v1.1.2 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.2-alpha/Pal4.Unity-v1.1.2-alpha-Android-arm64.apk)（64 位，安卓 8.0 以上） |
+| 仙剑奇侠传四 | [v1.1.3 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.3-alpha/Pal4.Unity-v1.1.3-alpha-Windows-x64.zip) | [v1.1.3 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.3-alpha/Pal4.Unity-v1.1.3-alpha-Android-arm64.apk)（64 位，安卓 8.0 以上） |
 
 ## 如何运行项目
 使用 [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) 指定的 Unity 版本（6000.7.0f1）打开项目。项目使用 Unity 6.7 / URP 17.7。
