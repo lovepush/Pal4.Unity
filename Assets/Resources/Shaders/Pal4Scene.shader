@@ -27,6 +27,7 @@ Shader "Pal4/Scene"
         _BarkRun ("Size of the bark", Vector) = (1,1,0,0)
         _EnvTex ("What a polished surface reflects", 2D) = "black" {}
         _Env ("How strongly it does", Float) = 0
+        _Own ("Drawn into a picture that is laid over another one", Float) = 0
     }
     SubShader
     {
@@ -36,7 +37,7 @@ Shader "Pal4/Scene"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
             TEXTURE2D(_LightTex); SAMPLER(sampler_LightTex);
             CBUFFER_START(UnityPerMaterial)
-                float4 _MainTex_ST; float4 _LightTex_ST; float4 _Color; float4 _Saturation; float4 _Lit; float4 _Scroll; float4 _UvRow0; float4 _UvRow1; float _Cutoff; float _SrcBlend; float _DstBlend; float _ZWrite; float _Cull; float _Fade; float _Away; float4 _MainTex_TexelSize; float4 _Detail; float _Worn; float _Crisp; float4 _Twig; float4 _BarkRun; float _Env;
+                float4 _MainTex_ST; float4 _LightTex_ST; float4 _Color; float4 _Saturation; float4 _Lit; float4 _Scroll; float4 _UvRow0; float4 _UvRow1; float _Cutoff; float _SrcBlend; float _DstBlend; float _ZWrite; float _Cull; float _Fade; float _Away; float4 _MainTex_TexelSize; float4 _Detail; float _Worn; float _Crisp; float4 _Twig; float4 _BarkRun; float _Env; float _Own;
             CBUFFER_END
             float2 AnimUv(float2 uv) { return float2(dot(uv, _UvRow0.xy) + _UvRow0.z, dot(uv, _UvRow1.xy) + _UvRow1.z) + _Scroll.xy * _Time.y; }
             float4 _See; // x: distance of the player while the camera follows, 0 = off; y: aspect
@@ -207,6 +208,7 @@ Shader "Pal4/Scene"
                 #if defined(_PAL4_THRIFTY)
                 r.rgb = Air(r.rgb, i.w, _DstBlend == 1.0);
                 #endif
+                /* the picture keeps how much is covered: light covers nothing, solid things all */ if (_Own > 0.5) { if (_DstBlend == 1.0) r = half4(r.rgb * r.a, 0.0); else if (_ZWrite > 0.5) r.a = 1.0; }
                 return r;
             }
             ENDHLSL

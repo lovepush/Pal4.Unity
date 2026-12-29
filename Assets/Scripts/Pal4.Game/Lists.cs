@@ -56,7 +56,9 @@ namespace Pal4.Game
         }
         float Knob => _up + (Most > 0 ? (_track - _length) * Top / Most : 0); void Pull(float y) => To(Mathf.RoundToInt((y - _up) / Mathf.Max(1, _track - _length) * Most));
 
-        Text Cell(Transform parent, string s, float x, float y, float w, float h, TextAnchor a, Color c) { Text t = _ui.Label(parent, x, y, w, h, 13, a); Destroy(t.GetComponent<Shadow>()); t.horizontalOverflow = HorizontalWrapMode.Overflow; t.color = c; t.text = s; return t; }
+        Text Cell(Transform parent, string s, float x, float y, float w, float h, TextAnchor a, Color c) { Text t = _ui.Label(parent, x, y, w, h, 13, a); Destroy(t.GetComponent<Shadow>()); t.horizontalOverflow = HorizontalWrapMode.Overflow; t.color = c; t.text = s; if (a == TextAnchor.MiddleLeft) Squeeze(t, w + 5); return t; }
+        /// A text that is longer than its place is drawn narrower, so that it never runs into the next column.
+        internal static void Squeeze(Text t, float room) { float need = t.preferredWidth; RectTransform r = t.rectTransform; if (need <= room + 0.5f) { r.localScale = Vector3.one; return; } r.sizeDelta = new Vector2(need, r.sizeDelta.y); r.localScale = new Vector3(Mathf.Max(0.6f, room / need), 1, 1); }
         void Captions(Transform to)
         {
             for (int c = 0; c < Header.Length && c < Widths.Length; c++)

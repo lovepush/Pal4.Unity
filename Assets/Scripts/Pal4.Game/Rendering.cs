@@ -136,6 +136,22 @@ namespace Pal4.Game
             }
             return new List<Batch>(d.Values);
         }
+        /// The stone doors were painted only on the side from which they are seen first; all of their back has one dark spot of the picture. It gets the picture of the front.
+        public static void Backs(List<Batch> l) { foreach (Batch b in l) b.Back(); }
+        void Back()
+        {
+            var room = new float[6]; var paint = new float[6]; var side = new int[_i.Count / 3]; var great = new int[6]; var most = new float[6];
+            for (int t = 0; t < side.Length; t++)
+            {
+                int i = _i[t * 3], j = _i[t * 3 + 1], k = _i[t * 3 + 2]; Vector3 n = Vector3.Cross(_v[j] - _v[i], _v[k] - _v[i]); float a = n.magnitude / 2; Vector3 m = new Vector3(Mathf.Abs(n.x), Mathf.Abs(n.y), Mathf.Abs(n.z)); int x = m.x >= m.y && m.x >= m.z ? 0 : m.y >= m.z ? 1 : 2, s = side[t] = x * 2 + (n[x] < 0 ? 1 : 0); Vector2 u = _a[j] - _a[i], w = _a[k] - _a[i]; float p = Mathf.Abs(u.x * w.y - u.y * w.x) / 2; room[s] += a; paint[s] += p; if (p > most[s]) { most[s] = p; great[s] = t; }
+            }
+            for (int s = 0; s < 6; s++)
+            {
+                int o = s ^ 1; float all = 0; foreach (float r in room) all += r; if (room[s] < all * 0.2f || room[o] < room[s] * 0.6f || paint[o] <= 0 || paint[s] / room[s] > paint[o] / room[o] * 0.04f) continue; int x = s / 2, p = (x + 1) % 3, q = (x + 2) % 3, g = great[o] * 3; Vector3 A = _v[_i[g]], B = _v[_i[g + 1]] - A, C = _v[_i[g + 2]] - A; Vector2 ua = _a[_i[g]], ub = _a[_i[g + 1]] - ua, uc = _a[_i[g + 2]] - ua; float det = B[p] * C[q] - B[q] * C[p]; if (Mathf.Abs(det) < 1e-3f) continue;
+                for (int t = 0; t < side.Length; t++) if (side[t] == s) for (int e = 0; e < 3; e++) { int i = _i[t * 3 + e]; Vector3 d = _v[i] - A; float h = (d[p] * C[q] - d[q] * C[p]) / det, f = (B[p] * d[q] - B[q] * d[p]) / det; Vector2 uv = ua + ub * h + uc * f; _v.Add(_v[i]); _n.Add(_n[i]); _c.Add(_c[i]); _b.Add(_b[i] == _a[i] ? uv : _b[i]); _a.Add(uv); _i[t * 3 + e] = _v.Count - 1; } Turned++;
+            }
+        }
+        /* for the tests */ public static int Turned;
         static Batch Of(Dictionary<string, Batch> d, RwMaterial m) { string k = Key(m); if (!d.TryGetValue(k, out Batch b)) d[k] = b = new Batch { Material = m }; return b; }
         public static void Collect(List<Batch> l, string cpk, string dir, HashSet<(string, string, string)> to) { foreach (Batch b in l) { if (!string.IsNullOrEmpty(b.Material.Texture)) to.Add((cpk, dir, b.Material.Texture)); if (!string.IsNullOrEmpty(b.Material.Lightmap)) to.Add((cpk, dir, b.Material.Lightmap)); } }
         public void AddTo(Collision c) { for (int i = 0; i + 2 < _i.Count; i += 3) c.Add(_v[_i[i]], _v[_i[i + 1]], _v[_i[i + 2]]); }

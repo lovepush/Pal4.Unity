@@ -70,7 +70,7 @@ namespace Pal4.Core
         /// <summary>Turns one piece into a piece with its own number, in the bag or where it is worn.</summary>
         int Single(Spot at)
         {
-            int id = at.Id; if (id >= First) return id; int n = _s.Get("made/next", 0); _s.Set("made/next", n + 1); int made = First + n; _s.Set(Key(made, "base"), id); _s.Set(Key(made, "potential"), Potential(id)); if (at.Worn) _s.Set(WornKey(at.Who, at.Slot), made); else { _s.Add(id, -1); _s.Add(made, 1); } return made;
+            int id = at.Id; if (id >= First) return id; int n = _s.Get("made/next", 0); _s.Set("made/next", n + 1); int made = First + n; _s.Set(Key(made, "base"), id); _s.Set(Key(made, "potential"), Potential(id)); if (at.Worn) _s.Set(WornKey(at.Who, at.Slot), made); else { _s.Add(id, -1); _s.Add(made, 1); /* it is still the same piece */ _s.Set("new/" + made, _s.Get("new/" + id, 0)); } return made;
         }
 
         // ---- recipes: type 0 makes a new piece, 1 strengthens, 2 gives a skill

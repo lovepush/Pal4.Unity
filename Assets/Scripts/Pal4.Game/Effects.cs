@@ -118,7 +118,7 @@ namespace Pal4.Game
         sealed class Nested : Item
         {
             readonly EffectView _v; public Nested(XmlNode n, Transform t, EffectView up) { T = t; Pose(V3(n, "EffectObject_Position"), V3(n, "EffectObject_Rotate"), V3(n, "EffectObject_Scale", 1), Color.white); XmlNode e = n.Child("Effect"); if (e != null) { _v = t.gameObject.AddComponent<EffectView>(); _v._child = true; _v._above = up; _v.Message = up.Say; _v.Build(e); } }
-            public bool Paused; public override void Reset() { base.Reset(); Paused = false; } public bool Filming => _v != null && _v.Filming; public void Cut() { if (_v != null) _v.Cut(); } public void Quiet() { if (_v != null) _v.Quiet(); }
+            public void Drawn(List<Renderer> l) { if (_v != null) _v.Drawn(l); } public bool Paused; public override void Reset() { base.Reset(); Paused = false; } public bool Filming => _v != null && _v.Filming; public void Cut() { if (_v != null) _v.Cut(); } public void Quiet() { if (_v != null) _v.Quiet(); }
             public override void Tick(float dt, Camera cam) { if (Shown && !Paused && _v != null) _v.Step(dt, cam); } public override void Play(int loops) { base.Play(loops); Paused = false; if (_v != null) { _v._loops = loops; _v.Restart(); } } public override void Show(bool on) { base.Show(on); if (!on && _v != null) _v.Hide(); } public override void Decrease(float s, bool increase = false) { if (_v != null) foreach (Item i in _v._items) i?.Decrease(s, increase); }
         }
 
@@ -191,6 +191,7 @@ namespace Pal4.Game
             protected void Begin(string texture, bool add) { _mesh.MarkDynamic(); _o = new GameObject("ribbon"); LoadedTexture x = Textures.Get(Cpk, "tex\\", texture); if (x?.Texture != null) _rim = new Vector2(0.5f / x.Texture.width, 0.5f / x.Texture.height); Shape(_o, _mesh, Blend(x, add)); _o.SetActive(false); }
             /// Two edges make one piece; the picture runs along it.
             protected void Piece(Vector3 a0, Vector3 a1, Vector3 b0, Vector3 b1, float u0, float u1, Color c0, Color c1, Color? last = null) { u0 = Mathf.Clamp(u0, _rim.x, 1 - _rim.x); u1 = Mathf.Clamp(u1, _rim.x, 1 - _rim.x); float top = 1 - _rim.y, low = _rim.y; int n = V.Count; V.Add(a0); V.Add(a1); V.Add(b0); V.Add(b1); Uv.Add(new Vector2(u0, top)); Uv.Add(new Vector2(u0, low)); Uv.Add(new Vector2(u1, top)); Uv.Add(new Vector2(u1, low)); Cs.Add(c0); Cs.Add(c0); Cs.Add(c1); Cs.Add(last ?? c1); _i.Add(n); _i.Add(n + 2); _i.Add(n + 1); _i.Add(n + 1); _i.Add(n + 2); _i.Add(n + 3); }
+            public void Drawn(List<Renderer> l) { if (_o != null) l.Add(_o.GetComponent<Renderer>()); }
             protected void Write() { _mesh.Clear(); if (V.Count > 0) { _mesh.SetVertices(V); _mesh.SetColors(Cs); _mesh.SetUVs(0, Uv); _mesh.SetTriangles(_i, 0); } V.Clear(); Cs.Clear(); Uv.Clear(); _i.Clear(); }
             public override void Show(bool on) { base.Show(on); if (_o != null) _o.SetActive(on); }
             public void Free() { if (_o != null) { Destroy(_o.GetComponent<MeshRenderer>().sharedMaterial); Destroy(_o); } Destroy(_mesh); }
@@ -269,6 +270,7 @@ namespace Pal4.Game
                 int queue = On(n, "Render_BeforeClump") ? 3080 : On(n, "Render_Last") ? 3140 : 3110;
                 _mesh.MarkDynamic(); _o = new GameObject("particles"); _o.transform.SetParent(null); Shape(_o, _mesh, Blend(Textures.Get(Cpk, "tex\\", n.Text("Attr_Prt_Texture")), !On(n, "Prt_AlphaBlend_off"), queue)); _limit = _max;
             }
+            public void Drawn(List<Renderer> l) { if (_o != null) l.Add(_o.GetComponent<Renderer>()); }
             static float R(float c, float b) => c + UnityEngine.Random.Range(-1f, 1f) * b; static Color R(Color c, Color b) => new Color(R(c.r, b.r), R(c.g, b.g), R(c.b, b.b), R(c.a, b.a));
             P Birth()
             {
@@ -392,6 +394,8 @@ namespace Pal4.Game
                 if (end) Running = false;
             }
         }
+        /// Everything it can draw, also what does not hang below it.
+        public void Drawn(List<Renderer> l) { l.AddRange(GetComponentsInChildren<Renderer>(true)); foreach (Item i in _items) if (i is Particles p) p.Drawn(l); else if (i is Ribbon r) r.Drawn(l); else if (i is Nested n) n.Drawn(l); }
         readonly List<Item> _items = new List<Item>(); readonly List<Job> _jobs = new List<Job>(); float _time; int _loops, _played; bool _child, _clip; public bool Finished { get; private set; } /* only tasks without an end are left */ public bool Idle { get; private set; } /* nobody holds this effect any more: it goes as soon as it is idle */ public bool Released; float _born = -1; public float Age => _born < 0 ? 0 : Time.time - _born; public bool Ends => _loops > 0; /* what has been turned along its way (for the tests) */ public IEnumerable<Transform> Aimed { get { foreach (Job j in _jobs) if (j.Aims && j.Target != null) yield return j.Target.T; } }
         /// Called with the text of every message task; "ATK" is the moment of the blow.
         /* what an effect inside another one says stays there */ public Action<string> Message; EffectView _above; void Say(string what) => Message?.Invoke(what);
@@ -431,7 +435,7 @@ namespace Pal4.Game
         }
         void OnEnable() { if (!_child && _jobs.Count > 0) Restart(); }
         void OnDisable() { if (!_child) Hide(); }
-        void LateUpdate() { if (_child) return; Camera c = Main.Instance.Rig.Camera; if (_clip && (c.transform.position - transform.position).sqrMagnitude > 4000f * 4000f) return; Step(Mathf.Min(0.1f, Time.deltaTime), c); }
+        /* who looks at it, if it is not the player */ public Camera Lens; void LateUpdate() { if (_child) return; Camera c = Lens != null ? Lens : Main.Instance.Rig.Camera; if (_clip && Lens == null && (c.transform.position - transform.position).sqrMagnitude > 4000f * 4000f) return; Step(Mathf.Min(0.1f, Time.deltaTime), c); }
         void OnDestroy() { Cut(); foreach (Job j in _jobs) j.Free(); foreach (Item i in _items) { (i as Particles)?.Free(); (i as Ribbon)?.Free(); } }
 
         /// What a weapon leaves in the air while it is in the hand: the trail of a famous blade (hook 1) and the sparks of a spell that has been put into it (hook 0), from script\*.hef.

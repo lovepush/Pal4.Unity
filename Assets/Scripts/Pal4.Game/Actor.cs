@@ -17,7 +17,7 @@ namespace Pal4.Game
         public static ActorModel Load(string id) { if (Cache.TryGetValue(id, out ActorModel m)) return m; try { m = new ActorModel(id); } catch (Exception e) { Debug.LogWarning($"actor {id}: {e.Message}"); m = null; } Cache[id] = m; return m; }
         // ---- worker thread half: parsing only
         static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RwClump> ReadyModels = new System.Collections.Concurrent.ConcurrentDictionary<string, RwClump>(); static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ActionClip> ReadyClips = new System.Collections.Concurrent.ConcurrentDictionary<string, ActionClip>();
-        static RwClump ReadModel(string id) { byte[] b = GameData.Read(Cpk(id), $"{Dir(id)}\\{File(id)}.dff"); if (b == null) throw new Exception("model missing"); RwClump c = RenderWare.ReadClump(b); /* an effect gives its creatures the place and the turn itself */ if (id[0] == '#' && c.Frames.Count > 0) c.Frames[0].Local = Mat.Identity; return c; }
+        static RwClump ReadModel(string id) { byte[] b = GameData.Read(Cpk(id), $"{Dir(id)}\\{File(id)}.dff"); if (b == null) throw new Exception("model missing"); RwClump c = RenderWare.ReadClump(b); /* whoever stands in the game is placed and turned by it: as in the original engine that takes the place of the own frame at the root, which lies crosswise in the coach, the horses and some beasts */ if (c.Frames.Count > 0) c.Frames[0].Local = Mat.Identity; return c; }
         static ActionClip ReadClip(string id, string action) { byte[] b = GameData.Read(Cpk(id), $"{Dir(id)}\\{action}.anm"); return b == null ? null : new ActionClip { Name = action, Animation = RenderWare.ReadAnimation(b), Hold = -1 }.With(GameData.Read(Cpk(id), $"{Dir(id)}\\{action}.amf"), GameData.Read(Cpk(id), $"{Dir(id)}\\{action}.amd")).Struck(id); }
         /// The second clothes of a member move as the first ones do, but the marks of the blows are missing in one of their actions (无影连剑诀): then those of the first clothes count, which lie at the same moments.
         internal static List<ActionEvent> Strikes(string model, string action, List<ActionEvent> own, float length)
@@ -354,6 +354,10 @@ namespace Pal4.Game
         public bool Visible { get => gameObject.activeSelf; set => gameObject.SetActive(value); }
         public float Height => Model == null ? 60 : Model.Height;
         public float Radius => Model == null ? 15 : Model.Radius;
+        /// Not drawn, but there all the same.
+        internal void Unseen(bool on) { _unseen = on; Hide(); } bool _unseen, _close; void Hide() { foreach (Renderer r in _renderers) if (r != null) r.forceRenderingOff = _unseen || _close; }
+        /// The camera stands right behind the head, before a gate that it cannot go through: a body would fill the whole picture.
+        internal bool Close { get => _close; set { if (_close == value) return; _close = value; Hide(); } }
         public void ClearActionCompleted() => _done = 0;
         public void SeekAction(float time) { if (_clip == null) return; float len = Mathf.Max(0.01f, _clip.Animation.Duration); _time = time > 0 ? time % len : 0; if (_keyHint != null) Array.Clear(_keyHint, 0, _keyHint.Length); _dirtyPose = true; }
         public void Place(Vector3 p, float yaw) { transform.position = p; Face(yaw); _target = null; }

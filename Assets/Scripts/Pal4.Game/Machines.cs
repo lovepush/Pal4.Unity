@@ -69,7 +69,9 @@ namespace Pal4.Game
         public void Halt() { if (_run != null) foreach (Step t in _run) Leave(t); _run = null; Free(); if (_fx != null) UnityEngine.Object.Destroy(_fx.gameObject); _fx = null; }
         void Free() { if (_locked && G != null) G.Locked = false; _locked = false; if (_shook && G != null) G.Rig.Shake = Vector3.zero; _shook = false; }
         /// Back to its place in the scene file.
-        public void Reset() { Halt(); Put(Space.V(V.Data.Position)); Put(V.Data.Rotation); }
+        public void Reset() { Halt(); Put(Space.V(V.Data.Position)); Put(V.Data.Rotation); Keep(V.Data.Position, V.Data.Rotation, 0); }
+        /// A script moves it. The original keeps the place where a thing is when the scene is left, whoever has brought it there: a lift that has gone down is not up again at the next visit.
+        public void Moved(Vector3 to) { if (Store && _s.State != null) Keep(Space.Back(to), Turn, Mathf.Max(0, _s.State.Get(_s.Key("machine", V.Data.Name), 0) - 1)); }
 
         // ---- the steps
         bool Due(int i)
@@ -89,6 +91,8 @@ namespace Pal4.Game
         }
         /// The way back, the last step first; then everything begins again. Ferries and lava never rest.
         void Rewound() { var l = new List<Step>(); for (int i = _run.Count - 1; i >= 0; i--) { Step t = _run[i]; if (t.Type == Move || t.Type == Rotate || t.Type == MoveTurn || t.Type == Roll || t.Type == Spin || t.Type == Pause || t.Type == Place || t.Type == Act) l.Add(new Step { Type = t.Type, Mode = 1, Wait = t.Wait, Time = t.Time, X = t.X, Back = true, Forth = t }); } Begin(l, true); }
+        /// For the tests: how far it has got.
+        public string Told => _run == null ? "-" : string.Join(",", _run.ConvertAll(t => t.Type + ":" + t.Phase));
         void Finish()
         {
             bool back = _run.Count > 0 && _run[0].Back || _run != _steps; _run = null; if (back) { Begin(_steps, false); return; } if (Type != 10 || Uses != 0) KeepNow(); if (_own.Float("PAL4_GameObject-machine-repeat") != 0 && Uses != 0) { Touch(); return; } if (Uses == 0 && Vanishes) _fade = 1; if (_shook) Free();
@@ -130,7 +134,7 @@ namespace Pal4.Game
                 case Roll: { Put(Vector3.Lerp(t.From, t.To, k)); Vec3 v = t.V3("moveAndSelfRot_speed_"); float a = (t.Back ? -1 : 1) * Mathf.Min(t.At, t.Time); if (T != null) T.rotation = t.Pose * Space.Euler(new Vec3(v.X * a, v.Y * a, v.Z * a)); return k >= 1; }
                 case Spin: { float y = (t.Back ? -1 : 1) * t.F("even_rotate_speedY") * dt; if (T != null) { T.rotation = Quaternion.AngleAxis(-y, Vector3.up) * T.rotation; Turn = new Vec3(Turn.X, Turn.Y + y, Turn.Z); } return k >= 1; }
                 case Pause: return k >= 1; case Act: return t.Body == null || t.Body.Held || !t.Body.Playing;
-                case Script: { string f = t.S("script_func"); if (t.Wait2 != null) return t.Wait2(); if (f.Length == 0) return true; if (G.Scripts.Busy) return false; if (G.Player != null) { G.Player.CancelMove(); G.Player.Play(G.Player.Idle); } if (!G.Scripts.Push(_s.World, f)) { Debug.LogWarning($"machine {V.Data.Name}: no {_s.World}.{f}"); return true; } if (t.F("script_wait") == 0) return true; t.Wait2 = () => !G.Scripts.Busy; return false; }
+                case Script: { string f = t.S("script_func"); if (t.Wait2 != null) return t.Wait2(); if (f.Length == 0) return true; if (G.Scripts.Beside(_s.World, f)) { if (t.F("script_wait") == 0) return true; t.Wait2 = () => !G.Scripts.Goes(f); return false; } if (G.Scripts.Busy) return false; if (G.Player != null) { G.Player.CancelMove(); G.Player.Play(G.Player.Idle); } if (!G.Scripts.Push(_s.World, f)) { Debug.LogWarning($"machine {V.Data.Name}: no {_s.World}.{f}"); return true; } if (t.F("script_wait") == 0) return true; t.Wait2 = () => !G.Scripts.Busy; return false; }
                 case Item: case Gear: case Money: return t.At > 0.2f && !G.Ui.ToastShown; case Shots: return t.Wait2 == null || t.Wait2();
                 case TouchOther: return t.F("touch_other_wait") == 0 || t.Other == null || !t.Other.Running || !t.Other.V.Visible;
                 case Quake: { float w = t.F("camera_quake_time"), f = Mathf.Clamp(t.F("camera_quake_frequency"), 1, 60), a = t.F("camera_quake_amplitude"), s = Time.time * f * 2; G.Rig.Shake = new Vector3(Mathf.PerlinNoise(s, 3) - 0.5f, Mathf.PerlinNoise(s, 8) - 0.5f, Mathf.PerlinNoise(s, 13) - 0.5f) * a; if (!_shook || t.At >= w) { G.Rig.Shake = Vector3.zero; return true; } return false; }
@@ -140,23 +144,13 @@ namespace Pal4.Game
         static void Leave(Step t) { if (t.Glow != null) UnityEngine.Object.Destroy(t.Glow.gameObject); t.Glow = null; t.Body = null; t.Other = null; t.Wait2 = null; }
 
         // ---- its body: ground to stand on, and something to run into
-        Collision _shape; Vector3 _center; float _size;
-        Collision Shape()
-        {
-            if (_shape != null) return _shape; _shape = new Collision(32); Vector3 lo = Vector3.one * float.MaxValue, hi = -lo; if (T != null) for (int i = 0; i < T.childCount; i++) { MeshFilter f = T.GetChild(i).GetComponent<MeshFilter>(); if (f == null || f.sharedMesh == null || !f.sharedMesh.isReadable) continue; Vector3[] v = f.sharedMesh.vertices; int[] t = f.sharedMesh.triangles; for (int k = 0; k + 2 < t.Length; k += 3) _shape.Add(v[t[k]], v[t[k + 1]], v[t[k + 2]]); foreach (Vector3 x in v) { lo = Vector3.Min(lo, x); hi = Vector3.Max(hi, x); } }
-            _center = (lo + hi) / 2; _size = (hi - lo).magnitude / 2; return _shape;
-        }
-        bool Close(Vector3 p, float more) { if (!V.Visible || V.Lent || T == null || Shape().Count == 0) return false; float s = T.localScale.x; return (T.TransformPoint(_center) - p).sqrMagnitude <= (_size * s + more) * (_size * s + more); }
+        Collision _shape => V.Shape(); float _size => V.BodySize;
+        Collision Shape() => V.Shape(); bool Close(Vector3 p, float more) => V.Close(p, more);
         /// The highest place of it between two heights.
         public bool Floor(Vector3 p, float above, float below, out float y) { y = 0; if (Type == 10 || !Close(p, above + below)) return false; float s = T.localScale.x; if (s < 0.01f) return false; Vector3 o = p + Vector3.up * above; float far = (above + below) / s, d = _shape.Ray(T.InverseTransformPoint(o), Quaternion.Inverse(T.rotation) * Vector3.down, far + 0.01f); if (d > far) return false; y = o.y - d * s; return true; }
         /// Somebody stands on it.
         bool Under(Vector3 feet) => Floor(feet, 12, 15, out float y) && (!_s.Floor.Floor(feet, 12, 15, out float g) || g <= y + 0.5f);
-        bool Near(Vector3 c, float r, out Vector3 q) { q = default; if (!Close(c, r)) return false; float s = T.localScale.x; if (s < 0.01f || !_shape.Near(T.InverseTransformPoint(c), r / s, out Vector3 l)) return false; q = T.TransformPoint(l); return true; }
-        /// Keeps a figure out of it. Whoever is inside already may leave.
-        public Vector3 PushOut(Vector3 from, Vector3 c, float r)
-        {
-            if (Type != 5 || !Close(c, r) || Near(from, r * 0.95f, out _)) return c; for (int i = 0; i < 4; i++) { if (!Near(c, r, out Vector3 q)) break; Vector3 d = c - q; float up = d.y; d.y = 0; float m = d.magnitude; if (m < 1e-4f) break; float need = Mathf.Sqrt(Mathf.Max(0, r * r - up * up)) - m; if (need <= 1e-3f) break; c += d / m * need; } return c;
-        }
+        bool Near(Vector3 c, float r, out Vector3 q) => V.Near(c, r, out q);
         void Carry(Actor p, Vector3 was, Quaternion turned)
         {
             float yaw = Mathf.DeltaAngle(Space.YawOf(turned * Vector3.forward), Space.YawOf(T.rotation * Vector3.forward)); if ((turned * Vector3.forward).y > 0.99f) yaw = 0; Vector3 at = T.position + Space.Yaw(yaw) * (p.transform.position - was); if (Floor(at, 20, 20, out float y)) at.y = y; p.transform.position = at; if (Mathf.Abs(yaw) > 0.001f) p.Face(p.Yaw + yaw);
@@ -172,8 +166,10 @@ namespace Pal4.Game
             if (near && far > reach && F("suction") > 0) p.transform.position = _s.Move(at, d / far * Mathf.Min(far - reach, F("suction") * dt), Radius); if (near && F("thrust") > 0 && _push <= 0 && Uses != 0) { Harm(); _way = F("applyDirect") != 0 && T != null ? T.forward * far : -d; _way.y = 0; _push = F("thrust"); }
             if (_push > 0) { p.transform.position = _s.Move(p.transform.position, _way * _push * dt, Radius); _push -= 45 * dt; } Launch(dt);
         }
+        /// Somebody touches it in the middle of a leap.
+        public bool Pass(Actor p) { if (_trap == null) return false; bool hit = V.Visible && Uses != 0 && Near(p.transform.position + Vector3.up * Middle, Radius + 2, out _), first = hit && !_on; _on = hit; return first && Contact(p); }
         float Reach() { if (T == null) return 0; Shape(); return Mathf.Min(_size * T.localScale.x, V.Range); }
-        bool Contact(Actor p) { string f = V.Data.Script; bool said = false; if (f.Length > 0) { p.CancelMove(); said = G.Scripts.Push(_s.World, f); if (said) p.Play(p.Idle); else Debug.LogWarning($"trap {V.Data.Name}: no {_s.World}.{f}"); } if (F("thrust") <= 0) Harm(); if (!Running) Touch(); return said; }
+        bool Contact(Actor p) { string f = V.Data.Script; bool said = false; if (f.Length > 0) { p.CancelMove(); said = G.Scripts.Push(_s.World, f); if (said) { if (!G.Leap.Flying) p.Play(p.Idle); } else Debug.LogWarning($"trap {V.Data.Name}: no {_s.World}.{f}"); } if (F("thrust") <= 0) Harm(); if (!Running) Touch(); return said; }
         void Harm() { float hurt = F("effHurt"); switch ((int)F("effType")) { case 1: if (hurt > 0) G.Ailments.Hurt(hurt); break; case 2: if (hurt > 0) G.Ailments.Burn(F("effTime"), F("effDuration"), hurt); break; case 3: G.Ailments.Drag(F("effTime")); break; } }
         /// Throws another thing of the scene again and again.
         void Launch(float dt)

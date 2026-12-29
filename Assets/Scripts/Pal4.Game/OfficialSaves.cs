@@ -81,7 +81,7 @@ namespace Pal4.Game
                 ids[e.Sequence] = id; if (worn.TryGetValue(e.Sequence, out var at)) s.Set($"worn/{at.p}/{at.slot}", id); else s.Give(id, 1);
             }
             var things = new Dictionary<int, int>(); foreach (var (seq, count, id) in o.Items.SelectMany(g => g.Items).OrderBy(x => x.sequence)) { if (_t.Find("Property", id) == null) { Notes.Add("没有这种物品：" + id); continue; } if (count <= 0) continue; s.Give(id, count); things[seq] = id; }
-            void Last(List<int> l, Dictionary<int, int> d) { foreach (int seq in l) if (d.TryGetValue(seq, out int id)) { int k = s.Get("new/next", 0) + 1; s.Set("new/next", k); s.Set("new/" + id, k); } } Last(o.RecentPieces, ids); Last(o.RecentItems, things);
+            void Last(List<int> l, Dictionary<int, int> d) { foreach (int seq in l) if (d.TryGetValue(seq, out int id)) { int k = s.Get("new/next", 0) + 1; s.Set("new/next", k); s.Set("new/" + id, k); } } /* only what the original calls new */ s.Look(true); s.Look(false); Last(o.RecentPieces, ids); Last(o.RecentItems, things);
         }
         void Place(OfficialSave.Visit v, GameState s)
         {
@@ -129,12 +129,12 @@ namespace Pal4.Game
         string[,] Pieces(GameState s, OfficialSave o)
         {
             var worn = new string[4, 6]; var all = new List<(int id, int p, int slot)>(); foreach (Flag f in s.Items) if (f.Value > 0 && int.TryParse(f.Key, out int id) && _p.Forge.RowOf(id) != null) for (int i = 0; i < f.Value; i++) all.Add((id, -1, 0)); for (int p = 0; p < 4; p++) for (int i = 0; i < 6; i++) if (_p.Worn(p, i) is int id && id != 0 && _p.Forge.RowOf(id) != null) all.Add((id, p, i));
-            int seq = 0; foreach (var (id, p, slot) in all.OrderBy(a => s.Get("new/" + a.id, 0)).ThenBy(a => a.p)) { OfficialSave.Piece x = Record(id, ++seq); if (x.Type < 0 || x.Type >= OfficialSave.Slots) { seq--; continue; } o.Pieces[x.Type].Add(x); if (p >= 0) worn[p, slot] = seq + " " + x.Text[0]; else { o.RecentPieces.Add(seq); if (o.RecentPieces.Count > 6) o.RecentPieces.RemoveAt(0); } }
+            int seq = 0; foreach (var (id, p, slot) in all.OrderBy(a => s.Get("new/" + a.id, 0)).ThenBy(a => a.p)) { OfficialSave.Piece x = Record(id, ++seq); if (x.Type < 0 || x.Type >= OfficialSave.Slots) { seq--; continue; } o.Pieces[x.Type].Add(x); if (p >= 0) worn[p, slot] = seq + " " + x.Text[0]; else if (s.Fresh(id, true)) { o.RecentPieces.Add(seq); if (o.RecentPieces.Count > 6) o.RecentPieces.RemoveAt(0); } }
             o.NextPiece = seq + 1; return worn;
         }
         void Goods(GameState s, OfficialSave o)
         {
-            int seq = 0; foreach (Flag f in s.Items.Where(f => f.Value > 0).OrderBy(f => s.Get("new/" + f.Key, 0))) { if (!int.TryParse(f.Key, out int id) || id >= Forge.First) continue; Row r = _t.Find("Property", id); if (r == null || r.I("TYPE") < 0 || r.I("TYPE") >= OfficialSave.Bags) continue; o.Items[r.I("TYPE")].Items.Add((++seq, f.Value, id)); o.RecentItems.Add(seq); if (o.RecentItems.Count > 6) o.RecentItems.RemoveAt(0); } o.NextItem = seq + 1;
+            int seq = 0; foreach (Flag f in s.Items.Where(f => f.Value > 0).OrderBy(f => s.Get("new/" + f.Key, 0))) { if (!int.TryParse(f.Key, out int id) || id >= Forge.First) continue; Row r = _t.Find("Property", id); if (r == null || r.I("TYPE") < 0 || r.I("TYPE") >= OfficialSave.Bags) continue; o.Items[r.I("TYPE")].Items.Add((++seq, f.Value, id)); if (s.Fresh(id, false)) o.RecentItems.Add(seq); if (o.RecentItems.Count > 6) o.RecentItems.RemoveAt(0); } o.NextItem = seq + 1;
         }
         void Person(GameState s, OfficialSave.Member m, int p, int seat, string[,] worn)
         {

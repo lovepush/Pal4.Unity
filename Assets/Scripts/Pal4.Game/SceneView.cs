@@ -15,7 +15,29 @@ namespace Pal4.Game
     [Serializable] public sealed class Flag { public string Key; public int Value; }
 
     public sealed class SceneNpcView { public SceneNpc Data; public Actor Actor; public bool Visible, Talk; /* 0 in sight, 1 too far away to be seen */ public float Away; public bool Far => Away >= 1; public float Range; public Vector3 Position; public float Yaw; public string Name; public bool Extra; public NpcPatrolAgent Patrol; internal Renderer[] Renderers; internal Material[][] BaseMats; internal bool CastsShadow; }
-    public sealed class SceneObjectView { public SceneObject Data; public GameObject Object; public EffectView Effect; public bool Visible, Research; /* a save point */ public bool Saver; /* how often it can be used, below 0 without end */ public int Uses = -1, Made = -1; public bool Store, /* only for somebody on the same floor */ High; public Machine Machine; public float Away; public bool Far => Away >= 1; public bool /* in somebody's hand */ Lent; internal Vector3? Middle; public float Range; public Vector3 Position => Object != null ? Object.transform.position : Space.V(Data.Position); internal Renderer[] Renderers; internal Material[][] BaseMats; internal bool CastsShadow; internal float BoundRadius; }
+    public sealed class SceneObjectView { public SceneObject Data; public GameObject Object; public EffectView Effect; public bool Visible, Research; /* a save point */ public bool Saver; /* how often it can be used, below 0 without end */ public int Uses = -1, Made = -1; public bool Store, /* only for somebody on the same floor */ High; public Machine Machine; public float Away; public bool Far => Away >= 1; public bool /* in somebody's hand */ Lent; internal Vector3? Middle; public float Range; public Vector3 Position => Object != null ? Object.transform.position : Space.V(Data.Position); internal Renderer[] Renderers; internal Material[][] BaseMats; internal bool CastsShadow; internal float BoundRadius;
+        /* how the scene file wants it: it keeps the camera out, it is drawn however far away it is, it shows itself only to somebody who comes close, it keeps people out */ public bool Barrier, Always, Hidden, Solid; /* 1 not to be seen yet, 0 all there */ internal float Coming;
+        // ---- its body in its own measures, made when somebody first comes near
+        Collision _body; internal Vector3 BodyMiddle; internal float BodySize; Transform T => Object == null ? null : Object.transform;
+        internal Collision Shape()
+        {
+            if (_body != null) return _body; _body = new Collision(32); Vector3 lo = Vector3.one * float.MaxValue, hi = -lo; if (T != null) for (int i = 0; i < T.childCount; i++) { MeshFilter f = T.GetChild(i).GetComponent<MeshFilter>(); if (f == null || f.sharedMesh == null || !f.sharedMesh.isReadable) continue; Vector3[] v = f.sharedMesh.vertices; int[] t = f.sharedMesh.triangles; for (int k = 0; k + 2 < t.Length; k += 3) _body.Add(v[t[k]], v[t[k + 1]], v[t[k + 2]]); foreach (Vector3 x in v) { lo = Vector3.Min(lo, x); hi = Vector3.Max(hi, x); } }
+            BodyMiddle = (lo + hi) / 2; BodySize = (hi - lo).magnitude / 2; return _body;
+        }
+        internal bool Close(Vector3 p, float more) { if (!Visible || Lent || T == null || Shape().Count == 0) return false; float s = T.localScale.x; return (T.TransformPoint(BodyMiddle) - p).sqrMagnitude <= (BodySize * s + more) * (BodySize * s + more); }
+        internal bool Near(Vector3 c, float r, out Vector3 q) { q = default; if (!Close(c, r)) return false; float s = T.localScale.x; if (s < 0.01f || !_body.Near(T.InverseTransformPoint(c), r / s, out Vector3 l)) return false; q = T.TransformPoint(l); return true; }
+        /// How far a ray gets before it meets the thing; more than the limit when it does not.
+        internal float Ray(Vector3 o, Vector3 d, float far)
+        {
+            if (!Visible || Lent || T == null || Shape().Count == 0) return float.MaxValue; float s = T.localScale.x; if (s < 0.01f) return float.MaxValue; Vector3 m = T.TransformPoint(BodyMiddle) - o; float along = Vector3.Dot(m, d), round = BodySize * s; if (along < -round || along > far + round || m.sqrMagnitude - along * along > round * round) return float.MaxValue;
+            float most = far / s + 0.01f, hit = _body.Ray(T.InverseTransformPoint(o), Quaternion.Inverse(T.rotation) * d, most); return hit < most ? hit * s : float.MaxValue;
+        }
+        /// Keeps a figure out of it. Whoever is inside already may leave.
+        internal Vector3 PushOut(Vector3 from, Vector3 c, float r)
+        {
+            if (!Solid || !Close(c, r) || Near(from, r * 0.95f, out _)) return c; for (int i = 0; i < 4; i++) { if (!Near(c, r, out Vector3 q)) break; Vector3 d = c - q; float up = d.y; d.y = 0; float m = d.magnitude; if (m < 1e-4f) break; float need = Mathf.Sqrt(Mathf.Max(0, r * r - up * up)) - m; if (need <= 1e-3f) break; c += d / m * need; } return c;
+        }
+    }
     /// A monster walking about in the field; touching it starts a fight.
     public sealed class SceneMonsterView
     {
@@ -112,7 +134,7 @@ namespace Pal4.Game
             byte[] S(string n) => GameData.Read("scenedata.cpk", sd + n); byte[] V(string n) => GameData.Read("scenedata.cpk", own + n);
             r.Floor = Part("floor", S(Scene + "_floor.dff"), b => RenderWare.ReadClump(b), null); r.Wall = Part("wall", S(Scene + "_wall.dff"), b => RenderWare.ReadClump(b), null);
             r.Npcs = Part("npc", V("npcInfo.npc"), SceneData.Npcs, r.Npcs); r.Objects = Part("gob", V("GameObjs.gob"), SceneData.Objects, r.Objects); r.Events = Part("evf", V(Variant + ".evf"), SceneData.Events, r.Events); r.Monsters = Part("mst", V("mstInfo.mst"), SceneData.Monsters, r.Monsters); r.Paths = Part("pwy", V("pathway.pwy"), SceneData.Paths, r.Paths);
-            foreach (SceneObject o in r.Objects) { string fx = EffectOf(o); if (fx.Length > 0) EffectView.Collect(fx, tex); string key = ModelKey(o); if (r.Models.ContainsKey(key) || Marker(o)) continue; GameData.Split(o.Directory, out string ocpk, out string odir); RwClump c = Part("object " + key, GameData.Read(ocpk, odir + o.Model + ".dff"), b => RenderWare.ReadClump(b), null); Dictionary<string, RwUvAnim> uv = c == null ? null : Part("object uva " + key, GameData.Read(ocpk, odir + o.Model + ".uva"), RenderWare.ReadUvAnimDict, null); List<Batch> l = c == null ? new List<Batch>() : Batch.Clump(c, true, true); Batch.Collect(l, ocpk, odir, tex); if (o.Variant.Length > 0) tex.Add((ocpk, odir, o.Variant)); Gloss.Collect(ocpk, odir, o.Model, o.Variant, tex); r.Models[key] = (ocpk, odir, l, uv); }
+            foreach (SceneObject o in r.Objects) { string fx = EffectOf(o); if (fx.Length > 0) EffectView.Collect(fx, tex); string key = ModelKey(o); if (r.Models.ContainsKey(key) || Marker(o)) continue; GameData.Split(o.Directory, out string ocpk, out string odir); RwClump c = Part("object " + key, GameData.Read(ocpk, odir + o.Model + ".dff"), b => RenderWare.ReadClump(b), null); Dictionary<string, RwUvAnim> uv = c == null ? null : Part("object uva " + key, GameData.Read(ocpk, odir + o.Model + ".uva"), RenderWare.ReadUvAnimDict, null); List<Batch> l = c == null ? new List<Batch>() : Batch.Clump(c, true, true); if ((o.Type == 0 || o.Type == 5) && o.Config.Float("PAL4-GameObject-object-camera-collide") != 0) Batch.Backs(l); Batch.Collect(l, ocpk, odir, tex); if (o.Variant.Length > 0) tex.Add((ocpk, odir, o.Variant)); Gloss.Collect(ocpk, odir, o.Model, o.Variant, tex); r.Models[key] = (ocpk, odir, l, uv); }
             var people = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase); foreach (SceneNpc n in r.Npcs) if (n.Flags[0] != 0) { if (!people.TryGetValue(n.Resource, out HashSet<string> a)) people[n.Resource] = a = new HashSet<string> { "C01" }; if (n.DefaultAction.Length > 0) a.Add(n.DefaultAction); if (NpcBehaviorGroup.Parse(n.Behavior) != null) { a.Add("C02"); a.Add("C03"); a.Add("C13"); a.Add("Z01"); a.Add("Z02"); } }
             Parallel.Invoke(() => Textures.Prepare(tex), () => Parallel.ForEach(people, p => ActorModel.Prepare(p.Key, p.Value))); return r;
         }
@@ -177,7 +199,7 @@ namespace Pal4.Game
             foreach (SceneObject o in p.Objects)
             {
                 /* What the original keeps of a place that is left: things and monsters that are marked for it. People, areas and everything else are as in the files again, and the script of the place puts them right. The third flag says whether a thing can be used; the second is only for the walls. */
-                bool store = o.Config.Float("PAL4-GameObject-object-store", 1) != 0 || Goods(o) || Pays(o); var v = new SceneObjectView { Data = o, Visible = (store ? state.Get(Key("object", o.Name), (int)o.Flags[0]) : (int)o.Flags[0]) != 0, Research = o.Flags[2] != 0, High = o.Config.Float("PAL4_GameObject-object-height-limit", 1) != 0, Range = BitConverter.ToSingle(BitConverter.GetBytes(o.Flags[3]), 0), Saver = IsSaver(o), Made = (int)o.Config.Float("PAL4-GameObject-object-research-num", 1), Store = store }; v.Uses = v.Store ? state.Get(Key("uses", o.Name), v.Made) : v.Made; if (v.Uses > 0 && Pays(o) && Paid(o, state)) v.Uses = 0; Objects.Add(v); if (v.Visible) ShowEffect(v); if (Marker(o)) continue; string mk = ModelKey(o); var m = p.Models[mk]; if (m.batches.Count == 0) continue;
+                bool store = o.Config.Float("PAL4-GameObject-object-store", 1) != 0 || Goods(o) || Pays(o); var v = new SceneObjectView { Data = o, Visible = (store ? state.Get(Key("object", o.Name), (int)o.Flags[0]) : (int)o.Flags[0]) != 0, Research = o.Flags[2] != 0, High = o.Config.Float("PAL4_GameObject-object-height-limit", 1) != 0, Range = BitConverter.ToSingle(BitConverter.GetBytes(o.Flags[3]), 0), /* some candles have the mark of a save point too, but nobody can touch them */ Saver = IsSaver(o) && o.Flags[2] != 0, Made = (int)o.Config.Float("PAL4-GameObject-object-research-num", 1), Store = store }; /* the second flag: doors, barriers and tables stand in the way; a cage that somebody has to walk into does not */ v.Solid = (o.Type == 0 || o.Type == 5) && o.Flags[1] != 0; v.Barrier = o.Config.Float("PAL4-GameObject-object-camera-collide") != 0; v.Always = o.Config.Float("PAL4-GameObject-object-clip", 1) == 0; v.Hidden = o.Config.Float("PAL4-GameObject-object-hide") != 0; if (v.Barrier) _barriers.Add(v); v.Uses = v.Store ? state.Get(Key("uses", o.Name), v.Made) : v.Made; if (v.Uses > 0 && Pays(o) && Paid(o, state)) v.Uses = 0; Objects.Add(v); if (v.Visible) ShowEffect(v); if (Marker(o)) continue; string mk = ModelKey(o); var m = p.Models[mk]; if (m.batches.Count == 0) continue;
                 /* only the signs of light on the ground shine; flags, curtains and boats move as well and are solid things */ Render.Kind kind = o.Type == 6 && o.Model.StartsWith("OT0", StringComparison.OrdinalIgnoreCase) ? Render.Kind.Glow : Render.Kind.Object; string ck = mk + "|" + o.Variant.ToLowerInvariant() + "|" + (int)kind;
                 if (!builtModels.TryGetValue(ck, out List<Batch.Piece> pieces)) { LoadedTexture other = o.Variant.Length > 0 ? Textures.Get(m.cpk, m.dir, o.Variant) : null; pieces = Batch.Prepare(m.batches, m.cpk, m.dir, kind, Look, other); if (kind == Render.Kind.Object) Gloss.On(pieces, m.cpk, m.dir, o.Model, o.Variant); builtModels[ck] = pieces; }
                 v.Object = Batch.Instantiate(pieces, o.Name, _objectRoot, m.uv); v.Object.transform.SetPositionAndRotation(Space.V(o.Position), Space.Euler(o.Rotation)); v.Object.transform.localScale = Vector3.one * o.Scale; if (o.Type == 6) Sign(v); if (o.Type == 8) foreach (Renderer x in v.Object.GetComponentsInChildren<Renderer>(true)) x.forceRenderingOff = true; /* an effect has a body only for the pointer to lie on; the game never draws it */ v.Object.SetActive(v.Visible);
@@ -273,7 +295,7 @@ namespace Pal4.Game
             float Lost(Vector3 at) { if (Endless) return 0; float dSq = (at - eye).sqrMagnitude; if (dSq <= innerSq) return 0; if (dSq >= outerSq) return 1; return (Mathf.Sqrt(dSq) - inner) * (1f / Band); }
             foreach (SceneNpcView v in Npcs) if (v.Actor != null && v.Visible) { Veil(v.Actor.gameObject, ref v.Renderers, ref v.BaseMats, ref v.Away, Lost(v.Actor.transform.position + Vector3.up * v.Actor.Height * 0.5f)); v.Actor.Culled = v.Far; }
             foreach (SceneMonsterView v in Monsters) if (v.Actor != null && v.Visible) { Veil(v.Actor.gameObject, ref v.Renderers, ref v.BaseMats, ref v.Away, Lost(v.Actor.transform.position + Vector3.up * v.Actor.Height * 0.5f)); v.Actor.Culled = v.Far; }
-            foreach (SceneObjectView v in Objects) { if (v.Object != null && v.Visible && v.Data.Type != 8) Veil(v.Object, ref v.Renderers, ref v.BaseMats, ref v.Away, Lost(Center(v))); if (v.Effect != null) { bool on = v.Visible && Lost(v.Effect.transform.position) < 1; if (v.Effect.gameObject.activeSelf != on) v.Effect.gameObject.SetActive(on); } }
+            foreach (SceneObjectView v in Objects) { if (v.Coming > 0) v.Coming = Mathf.Max(0, v.Coming - Time.deltaTime / 1.5f); if (v.Object != null && v.Visible && v.Data.Type != 8) Veil(v.Object, ref v.Renderers, ref v.BaseMats, ref v.Away, Mathf.Max(v.Coming, v.Always ? 0 : Lost(Center(v)))); if (v.Effect != null) { bool on = v.Visible && (v.Always ? 0 : Lost(v.Effect.transform.position)) < 1; if (v.Effect.gameObject.activeSelf != on) v.Effect.gameObject.SetActive(on); } }
         }
         static MaterialPropertyBlock _veil; static readonly int AwayId = Shader.PropertyToID("_Away");
         internal static void CacheRenderers(GameObject o, out Renderer[] list, out Material[][] mats) { list = o.GetComponentsInChildren<Renderer>(true); mats = new Material[list.Length][]; for (int i = 0; i < list.Length; i++) mats[i] = list[i].sharedMaterials; }
@@ -457,6 +479,24 @@ namespace Pal4.Game
         static readonly Dictionary<uint, string> Grounds = new Dictionary<uint, string> { [0x99ccff] = "WF011", [0x003399] = "WF013", [0x0099ff] = "WF015", [0x969696] = "WF017", [0xcccc33] = "WF019", [0xffffff] = "WF021", [0x99ffff] = "WF023", [0x008080] = "WF037", [0xffcc99] = "WF039", [0xccffcc] = "WF041", [0xcc99ff] = "WF053", [0xff99cc] = "WF021", [0xff6633] = "WF039", [0xff00ff] = "WF021", [0x0000ff] = "WF017" };
         uint _tone; /// The sound of a step here, or null. A piece whose corners differ sounds like the one before.
         public string Step(Vector3 p) { uint t = Floor.Tone(p, 30, 200); if (t != 0) _tone = t & 0xffffff; return Grounds.TryGetValue(_tone, out string s) ? s : null; }
+        // ---- what the eye of the camera cannot pass: the walls that are drawn, doors and lifts, and areas made for it
+        readonly List<SceneObjectView> _barriers = new List<SceneObjectView>();
+        /// How far a look gets, at most the limit. What stops it may be a thing: that has a back, and nobody should see it from there.
+        public float Sees(Vector3 o, Vector3 d, float far, out bool thing)
+        {
+            float best = Solid.Ray(o, d, far); thing = false; foreach (SceneObjectView v in _barriers) { float k = v.Ray(o, d, best); if (k < best) { best = k; thing = true; } } foreach (SceneEventView e in Events) if (e.Active && e.Data.Type == 4) { float k = e.Shape.Ray(o, d, best); if (k < best) { best = k; thing = false; } } return best;
+        }
+        public bool Hides(Vector3 a, Vector3 b) { if (Solid.Blocks(a, b)) return true; Vector3 d = b - a; float m = d.magnitude; if (m > 0.01f) foreach (SceneObjectView v in _barriers) if (v.Ray(a, d / m, m) < m - 0.01f) return true; return false; }
+
+        /// Something that is hidden shows itself when the leader comes near: three times as far as the figure is round, on the same floor. It is there from then on.
+        public SceneObjectView Reveal(Vector3 at, float round)
+        {
+            foreach (SceneObjectView v in Objects)
+            {
+                if (!v.Hidden || v.Visible || !v.Research || v.Uses == 0) continue; Vector3 d = v.Position - at; float up = Mathf.Abs(d.y); d.y = 0; if (d.magnitude >= round * 3 || v.High && up >= round * 2) continue; SetObject(v.Data.Name, true); v.Coming = 1; Debug.Log($"[hidden] {v.Data.Name} shows itself"); return v;
+            }
+            return null;
+        }
         public bool Footing(Vector3 p, float above, float below, out float y) { bool any = Floor.Floor(p, above, below, out y); foreach (SceneObjectView v in Objects) if (v.Machine != null && v.Machine.Floor(p, above, below, out float h) && (!any || h > y)) { any = true; y = h; } return any; }
 
         /// Free movement on the floor mesh. Walls and blocking events push the player back.
@@ -466,9 +506,16 @@ namespace Pal4.Game
             for (int blind = 0; blind < 2; blind++) for (float r = 40; r <= 900; r += r < 200 ? 20 : 50) for (int a = 0; a < 24; a++)
             {
                 Vector3 q = from + Quaternion.Euler(0, a * 15, 0) * Vector3.forward * r; if (!Floor.Floor(q, 60, 200, out float y)) continue; q.y = y; Vector3 up = Vector3.up * radius * 1.8f; if (blind == 0 && Wall.Blocks(from + up, q + up) || Wall.Near(q + up, radius * 1.5f, out _)) continue;
-                int free = 0; for (int k = 0; k < 8; k++) { Vector3 d = Quaternion.Euler(0, k * 45, 0) * Vector3.forward, at = q; for (int n = 0; n < 4; n++) at = Move(at, d * 12, radius); at.y = q.y; if ((at - q).magnitude > 40) free++; } if (free >= 5) return q;
+                if (Roomy(q, radius)) return q;
             }
             return null;
+        }
+        bool Roomy(Vector3 q, float radius) { int free = 0; for (int k = 0; k < 8; k++) { Vector3 d = Quaternion.Euler(0, k * 45, 0) * Vector3.forward, at = q; for (int n = 0; n < 4; n++) at = Move(at, d * 12, radius); at.y = q.y; if ((at - q).magnitude > 40) free++; } return free >= 5; }
+        /// For somebody who has got under the place or beside it: the nearest way out or way in, else the nearest large piece of its floor.
+        public Vector3? Back(Vector3 from, float radius)
+        {
+            var l = new List<(float far, Vector3 at)>(); foreach (SceneObjectView v in Objects) if (v.Data.Type == 6 || v.Saver) l.Add(((v.Position - from).sqrMagnitude, v.Position)); l.Sort((a, b) => a.far.CompareTo(b.far)); foreach (var x in l) { Vector3? q = Escape(x.at, radius); if (q.HasValue) return q; }
+            l.Clear(); foreach (var (a, b, c) in Floor.Pieces()) if (Vector3.Cross(b - a, c - a).magnitude > radius * radius * 4) { Vector3 m = (a + b + c) / 3; l.Add(((m - from).sqrMagnitude, m)); } l.Sort((a, b) => a.far.CompareTo(b.far)); for (int i = 0; i < l.Count && i < 300; i++) if (!Wall.Near(l[i].at + Vector3.up * radius * 1.8f, radius * 1.5f, out _) && Roomy(l[i].at, radius)) return l[i].at; return null;
         }
         public Vector3 Move(Vector3 p, Vector3 step, float radius)
         {
@@ -482,7 +529,7 @@ namespace Pal4.Game
         public readonly HashSet<Actor> Bodies = new HashSet<Actor>();
         bool Try(Vector3 p, Vector3 step, float radius, out Vector3 n)
         {
-            n = p + step; if (step.sqrMagnitude < 1e-8f) return false; foreach (Actor a in Bodies) if (a != null && a.Visible && a != Main.Instance.Player) { Vector3 b = a.transform.position, was = p - b, now = n - b; if (Mathf.Abs(now.y) > 90) continue; was.y = now.y = 0; if (now.magnitude < radius * 2 && now.sqrMagnitude < was.sqrMagnitude) return false; } Vector3 center = n + Vector3.up * (radius * 1.8f); if (!Open(p, radius)) center = Wall.PushOut(center, radius); Vector3 from = p + Vector3.up * (radius * 1.8f); foreach (SceneObjectView v in Objects) if (v.Machine != null) center = v.Machine.PushOut(from, center, radius); foreach (SceneEventView e in Events) if (e.Active && e.Data.Type == 0) center = e.Shape.PushOut(center, radius);
+            n = p + step; if (step.sqrMagnitude < 1e-8f) return false; foreach (Actor a in Bodies) if (a != null && a.Visible && a != Main.Instance.Player) { Vector3 b = a.transform.position, was = p - b, now = n - b; if (Mathf.Abs(now.y) > 90) continue; was.y = now.y = 0; if (now.magnitude < radius * 2 && now.sqrMagnitude < was.sqrMagnitude) return false; } Vector3 center = n + Vector3.up * (radius * 1.8f); if (!Open(p, radius)) center = Wall.PushOut(center, radius); Vector3 from = p + Vector3.up * (radius * 1.8f); foreach (SceneObjectView v in Objects) if (v.Solid) center = v.PushOut(from, center, radius); foreach (SceneEventView e in Events) if (e.Active && e.Data.Type == 0) center = e.Shape.PushOut(center, radius);
             n.x = center.x; n.z = center.z; if (Floor.Count == 0) return true; if (!Footing(n, 25, 60, out float y)) return false; n.y = y; return true;
         }
     }
@@ -524,11 +571,17 @@ namespace Pal4.Game
             if (open && best < 0.75f) { Collide = false; Yaw = Modes[Mode, 0]; Kept = true; _hung = null; Debug.Log($"[camera] keeps the view of the room, {best:0.00}"); return; }
             if (at != Pitch) { Debug.Log($"[camera] behind at {Yaw:0}: {Pitch:0} -> {at:0}"); _level = Pitch; Pitch = _fitted = at; _fitAt = _look; } _hung = null;
         }
-        Collision _hung; /* leaves far from the leader are seen through, the shader does that */ bool Hides(Vector3 a, Vector3 b, float far) => Scene.Solid.Blocks(a, b) || far <= 150 && _hung.Blocks(a, b);
+        Collision _hung; /* leaves far from the leader are seen through, the shader does that */ bool Hides(Vector3 a, Vector3 b, float far) => Scene.Hides(a, b) || far <= 150 && _hung.Blocks(a, b);
+        /// How far away the camera may be in this direction. Most walls have no back and are looked through when the leader stands right before them; a door has one, and so have some gates that belong to the walls: the camera stays on this side of those.
+        float Room(Vector3 d)
+        {
+            float hit = Scene.Sees(_look, d, _zoom + 8, out bool thing); if (hit >= _zoom + 8) return _zoom; float near = Mathf.Min(60, _zoom); if (hit - 8 >= near) return Mathf.Min(hit - 8, _zoom);
+            if (!thing) { Vector3 eye = _look + d * near; thing = Scene.Solid.Covers(eye, _look) || Scene.Solid.Covers(eye, _look - Vector3.up * 40); } return thing ? Mathf.Clamp(hit - 8, Mathf.Min(12, _zoom), near) : near;
+        }
         /// How much can be seen from behind at this height, 0 to 1: the body of the leader counts more than the picture around it.
         float Clear(float pitch)
         {
-            Vector3 d = Offset(Yaw, pitch, 1); float hit = Collide ? Scene.Solid.Ray(_look, d, _zoom + 8) : float.MaxValue, far = hit < _zoom + 8 ? Mathf.Clamp(hit - 8, Mathf.Min(60, _zoom), _zoom) : _zoom; Vector3 eye = _look + d * far; Quaternion turn = Quaternion.LookRotation(-d, Vector3.up); Vector3 side = turn * Vector3.right * 14; int seen = 0, open = 0;
+            Vector3 d = Offset(Yaw, pitch, 1); float far = Collide ? Room(d) : _zoom; Vector3 eye = _look + d * far; Quaternion turn = Quaternion.LookRotation(-d, Vector3.up); Vector3 side = turn * Vector3.right * 14; int seen = 0, open = 0;
             foreach (Vector3 to in new[] { _look + Vector3.up * 10, _look + side, _look - side, _look - Vector3.up * 25, _look - Vector3.up * 50 }) if (!Hides(eye, Vector3.Lerp(eye, to, 0.95f), far)) seen++;
             for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++) { Vector3 way = turn * new Vector3(x * 0.32f, y * 0.18f, 1); if (!Hides(eye, eye + way * far * 0.7f, far)) open++; }
             return 0.6f * seen / 5 + 0.3f * open / 25 + 0.1f * Mathf.Min(1, far / 160);
@@ -546,17 +599,18 @@ namespace Pal4.Game
         /// How far the wheel goes. The setting for the range of sight counts here as well, in the measure that it has for everything else: 900 or 600.
         public static float Furthest => SceneView.Sight / 2;
         /// The original picture is 4:3. A wider one shows more at its sides, a narrower one more above and below.
-        static float Angle(float aspect) => 2 * Mathf.Atan(0.375f * Mathf.Max(1, 4f / 3f / Mathf.Max(0.1f, aspect))) * Mathf.Rad2Deg;
-        static readonly int SeeId = Shader.PropertyToID("_See");
+        internal static float Angle(float aspect) => 2 * Mathf.Atan(0.375f * Mathf.Max(1, 4f / 3f / Mathf.Max(0.1f, aspect))) * Mathf.Rad2Deg;
+        static readonly int SeeId = Shader.PropertyToID("_See"); Actor _who;
         void LateUpdate()
         {
             if (Following != null && (!Scripted || Following())) Following = null; float angle = Angle(Camera.aspect); if (Mathf.Abs(Camera.fieldOfView - angle) > 0.01f) Camera.fieldOfView = angle; if (Scripted) { if (Moves) { _t += Time.deltaTime; float k = Mathf.Clamp01(_t / _duration); _eye = Vector3.Lerp(_fromEye, _toEye, k); _look = Vector3.Lerp(_fromLook, _toLook, k); Roll = Mathf.Lerp(_fromRoll, _toRoll, k); } }
             else
             {
                 Vector3? t = Target?.Invoke(); if (t.HasValue) _look = t.Value; if (Distance > Furthest) Distance = Furthest; if (_fit) Fit(); /* a few steps away from the wall it is as usual again, unless the player has turned the view */ if (Fitted) { if (Pitch != _fitted) _fitted = float.NaN; else if ((_look - _fitAt).sqrMagnitude > 150 * 150) { Pitch = _fitted = Mathf.MoveTowards(Pitch, _level, 30 * Time.deltaTime); if (Pitch == _level) _fitted = float.NaN; } } if (!float.IsNaN(_swing)) { Yaw = Mathf.MoveTowardsAngle(Yaw, _swing, 360 * Time.unscaledDeltaTime); if (Mathf.Abs(Mathf.DeltaAngle(Yaw, _swing)) < 0.01f) _swing = float.NaN; } Vector3 d = Offset(Yaw, Pitch, 1); _zoom = Mathf.Abs(_zoom - Distance) < 0.05f ? Distance : Mathf.SmoothDamp(_zoom, Distance, ref _zoomSpeed, 0.14f); float want = _zoom;
-                if (Collide && Scene != null) { float hit = Scene.Solid.Ray(_look, d, _zoom + 8); if (hit < _zoom + 8) want = Mathf.Clamp(hit - 8, Mathf.Min(60, _zoom), _zoom); }
+                if (Collide && Scene != null) want = Room(d);
                 /* a wall pulls the view in at once, and lets it go again step by step */ _held |= want < _zoom; _shown = !_held ? _zoom : want < _shown ? want : Mathf.MoveTowards(_shown, want, 600 * Time.deltaTime); if (_shown >= _zoom) _held = false; _eye = _look + d * _shown;
             }
+            Actor who = Main.Instance == null ? null : Main.Instance.Player; if (_who != who && _who != null) _who.Close = false; _who = who; if (who != null) who.Close = !Scripted && _shown < (who.Close ? 48 : 40);
             bool seen = EffectView.Seen(out Vector3 at, out Quaternion turn, Closer); if (seen) { Shader.SetGlobalVector(SeeId, new Vector4(0, Camera.aspect)); transform.SetPositionAndRotation(at + Shake, turn); return; }
             Shader.SetGlobalVector(SeeId, new Vector4(Scripted ? 0 : _shown, Camera.aspect)); Vector3 f = _look - _eye; if (f.sqrMagnitude > 1e-4f) transform.SetPositionAndRotation(_eye, Quaternion.LookRotation(f, Vector3.up) * Quaternion.AngleAxis(-Roll, Vector3.forward));
         }

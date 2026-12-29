@@ -210,7 +210,7 @@ namespace Pal4.Game
             b.Actor.Idle = want;
             if (!b.Actor.Playing && !_returning.ContainsKey(b) && !b.Actor.Moving && !string.Equals(b.Actor.Action, want, StringComparison.OrdinalIgnoreCase)) b.Actor.Play(want);
         }
-        void Sync() { foreach (Body b in _bodies.Values) { b.Held = Bound(b.F); b.Hp = b.F.Hp; b.Mp = b.F.Mp; b.Rage = b.F.Rage; RefreshIdle(b); } Panels(); }
+        void Sync() { foreach (Body b in _bodies.Values) { b.Held = Bound(b.F); b.Hp = b.F.Hp; b.Mp = b.F.Mp; b.Rage = b.F.Rage; RefreshIdle(b); if (_acting == 0 && b.F.IsPlayer && b.Actor != null) b.Actor.Armed(true); } Panels(); }
 
         // ---- camera
         /* who acts and whom it is meant for, everybody in the picture: for the depth of field */ Body _doing, _meant; public Actor Doer => _doing?.Actor; public Actor MeantFor => _meant?.Actor; public IEnumerable<Actor> Standing { get { foreach (Body b in _bodies.Values) if (!b.Gone && b.Actor != null) yield return b.Actor; } }
@@ -230,12 +230,12 @@ namespace Pal4.Game
             if (_watch != null || b == null) return; string name = "CA" + (15 + b.F.Id - 1001); if (EffectView.Document(name) == null) return; Transform t = b.Actor.transform; _watch = EffectView.Create(name, _stage.transform, t.position, t.rotation * Quaternion.AngleAxis(180, Vector3.up), 1, 1); _watch?.Target("T1", () => t == null ? Vector3.zero : t.position);
         }
         void Unwatch() { if (_watch == null) return; _watch.Cut(); Destroy(_watch.gameObject); _watch = null; }
-        bool _liveLoop;
-        /// Original engine keeps advancing gauges during single-action animations whenever no other actor is already ready at full gauge.
+        /* a spell, an art or a joint attack is under way, of either side: the bars stand still until it is over */ bool _casting; public bool Casting => _casting && _liveLoop; bool _liveLoop;
+        /// Original engine keeps advancing gauges during the animations of blows whenever no other actor is already ready at full gauge.
         void TickGauges()
         {
             if (!_liveLoop || !Ready || Quick || Opening || Rules == null || Rules.Over) return;
-            if (Waiting.Length > 0) return;
+            if (Waiting.Length > 0) return; if (_casting) { Icons(); return; }
             foreach (Fighter f in Rules.All) if (f.Active && f.Gauge >= CombatFormulas.FullGauge) { Icons(); return; }
             Rules.Advance(Mathf.Min(0.05f, Time.deltaTime) * 1000f);
             Icons();
@@ -277,7 +277,7 @@ namespace Pal4.Game
         static bool FollowsAction(BattleEventKind k) => k == BattleEventKind.Damage || k == BattleEventKind.Heal || k == BattleEventKind.Mana || k == BattleEventKind.Miss || k == BattleEventKind.FendOff || k == BattleEventKind.Immune || k == BattleEventKind.StatusOn || k == BattleEventKind.StatusOff || k == BattleEventKind.Effect || k == BattleEventKind.Blow || k == BattleEventKind.Death || k == BattleEventKind.Revive || k == BattleEventKind.StealItem || k == BattleEventKind.StealMoney || k == BattleEventKind.StealFailed || k == BattleEventKind.Purse;
         IEnumerator Play()
         {
-            Body mover = null, protector = null;
+            Body mover = null, protector = null; _casting = false;
             IEnumerator ReleaseMover(bool waitAttackClip)
             {
                 if (waitAttackClip && mover != null && mover.Actor != null && mover.Actor.Playing)
@@ -292,7 +292,7 @@ namespace Pal4.Game
             var news = new Queue<BattleEvent>(); while (Rules.Events.Count > 0 || news.Count > 0)
             {
                 BattleEvent e; if (news.Count > 0 && !Counts()) e = news.Dequeue(); else { e = Rules.Events.Dequeue(); _score.See(e); if (IsNews(e.Kind) && Counts()) { news.Enqueue(e); continue; } } if (e.Target != null && !_bodies.ContainsKey(e.Target)) { yield return Cleared(e.Target); Seat(e.Target); } Body a = e.Actor == null ? null : _bodies[e.Actor], t = e.Target == null ? null : _bodies[e.Target];
-                switch (e.Kind)
+                if (e.Kind == BattleEventKind.Cast || e.Kind == BattleEventKind.Joint) _casting = true; switch (e.Kind)
                 {
                     case BattleEventKind.Attack:
                         StopReturn(a);
@@ -449,19 +449,19 @@ namespace Pal4.Game
         /// Follows an action and does what its marks say. A blow falls at every ATK of the action and, for skills, of an effect it has started.
         IEnumerator Marks(Actor who, Body b, Action blow, bool effects = true, int want = 1)
         {
-            ActionClip c = who.Model?.Clip(who.Action); int struck = 0; void Blow() { struck++; Saw("blow"); blow(); } who.Armed(true); Saw("does " + who.Action); float touch = c != null && Touch.TryGetValue(who.Model.Id + "\\" + c.Name, out float when) ? when : -1; if (touch >= 0) effects = false; if (c == null || !who.Playing) { yield return new WaitForSeconds(0.3f); Blow(); yield break; } _acting++; var on = new EffectView[5]; bool hidden = false; float t = 0, end = c.Animation.Duration; int next = 0;
+            ActionClip c = who.Model?.Clip(who.Action); int struck = 0; void Blow() { struck++; Saw("blow"); blow(); } who.Armed(true); Saw("does " + who.Action); float touch = c != null && Touch.TryGetValue(who.Model.Id + "\\" + c.Name, out float when) ? when : -1; if (touch >= 0) effects = false; if (c == null || !who.Playing) { yield return new WaitForSeconds(0.3f); Blow(); yield break; } _acting++; var on = new EffectView[5]; bool hidden = false; float t = 0, end = c.Animation.Duration; int next = 0; /* an action that hides the weapon does so only as long as it lasts: whoever stands or is struck meanwhile has it in the hand again, however long the effects still take */ bool Left() => who == b.Actor && (t >= end || !string.Equals(who.Action, c.Name, StringComparison.OrdinalIgnoreCase)); void Back() { if (!hidden || who == null || !Left()) return; hidden = false; who.Armed(true); }
             /* some marks lie at the very end of the action or behind it (the second clothes are quicker than the first): they count when it is over, else what they should end would stay for ever */
             for (bool over = false; !over && who != null;)
             {
                 over = t >= end; if (touch >= 0 && (t >= touch || over)) { touch = -1; Blow(); } for (; next < c.Events.Count && (over || c.Events[next].Time <= t); next++)
                 {
-                    string n = c.Events[next].Name; if (n.StartsWith("atk")) Blow(); else if (n == "wphide" || n == "wpshow") { hidden = n == "wphide"; who.Armed(!hidden); }
+                    string n = c.Events[next].Name; if (n.StartsWith("atk")) Blow(); else if (n == "wphide" || n == "wpshow") { hidden = n == "wphide" && !Left(); who.Armed(!hidden); }
                     else if (n.StartsWith("efs") && int.TryParse(n.Substring(3), out int k) && k >= 0 && k < 5) { if (on[k] != null) Destroy(on[k].gameObject); on[k] = null; }
                     else if (n.StartsWith("ef") && int.TryParse(n.Substring(2), out k) && k >= 0 && k < 5) { if (on[k] != null) Destroy(on[k].gameObject); EffectView v = on[k] = Fx(c.Detail(n, "ef"), b, c.Detail(n, "bind"), 1, who); if (v != null) { v.Released = false; _films.Add(v); if (effects) v.Message = m => { if (m.Equals("ATK", StringComparison.OrdinalIgnoreCase)) Blow(); }; } }
                 }
-                if (!over) { yield return null; t += Time.deltaTime; }
+                Back(); if (!over) { yield return null; t += Time.deltaTime; }
             }
-            float wait = 0; while (struck < want && wait < 8 && on.Any(v => v != null && !v.Finished && !v.Idle)) { yield return null; wait += Time.deltaTime; } foreach (EffectView v in on) if (v != null) v.Released = true; if (hidden && who != null) who.Armed(true); if (struck == 0) Blow(); Saw("done"); _acting--;
+            Back(); float wait = 0; while (struck < want && wait < 8 && on.Any(v => v != null && !v.Finished && !v.Idle)) { yield return null; wait += Time.deltaTime; } foreach (EffectView v in on) if (v != null) v.Released = true; if (hidden && who != null) who.Armed(true); if (struck == 0) Blow(); Saw("done"); _acting--;
         }
         IEnumerator Until(Func<bool> done, float seconds) { float end = Time.time + seconds; while (!done() && Time.time < end) yield return null; }
         IEnumerator Strike(Body a, Body t)

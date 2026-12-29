@@ -33,7 +33,7 @@ namespace Pal4.Game
         public bool Usable(int p, Row item) => item.I(Who[p] + "_CAN_USE") != 0;
         public int Worn(int p, int slot) => S.Get($"worn/{p}/{slot}", 0); public Row WornRow(int p, int slot) { int id = Worn(p, slot); return id == 0 ? null : Forge.RowOf(id); }
         /// Puts an item from the bag on, or takes the worn one off with id 0. The old piece goes back into the bag.
-        public void Wear(int p, int slot, int id, bool fromBag) { int old = Worn(p, slot); if (id != 0 && fromBag) { if (S.Count(id) <= 0) return; S.Give(id, -1); } if (old != 0) S.Give(old, 1); S.Set($"worn/{p}/{slot}", id); Trim(p); }
+        public void Wear(int p, int slot, int id, bool fromBag) { int old = Worn(p, slot); if (id != 0 && fromBag) { if (S.Count(id) <= 0) return; S.Give(id, -1); S.Set("new/" + id, 0); } if (old != 0) S.Return(old); S.Set($"worn/{p}/{slot}", id); Trim(p); }
         /// Nobody keeps more health than the new equipment allows.
         void Trim(int p) { int hp = Hp(p), mp = Mp(p); CombatStats s = Stats(p); S.Set("hp/" + p, Mathf.Clamp(hp, 1, (int)s[Stat.MaxHp])); S.Set("mp/" + p, Mathf.Clamp(mp, 0, (int)s[Stat.MaxMp])); }
         /// The slot a piece goes to: a second ornament into the free one of the two places.

@@ -19,13 +19,18 @@ namespace Pal4.Game
         protected Main G; protected Ui Ui; protected RectTransform Stage; protected Party P => G.Party; public Action Closed;
         public static T Open<T>(Main g, Action<T> setup = null, Action closed = null) where T : GameWindow
         {
-            RectTransform layer = g.Ui.Layer(typeof(T).Name, out RectTransform stage); var back = layer.gameObject.AddComponent<UnityEngine.UI.Image>(); back.raycastTarget = true; T w = layer.gameObject.AddComponent<T>(); w.G = g; w.Ui = g.Ui; w.Stage = stage; w.Closed = closed; back.color = new Color(0, 0, 0, w.Dim); if (g.Ui.Dims || g.Windows.Exists(x => g.Ui.Lifted(x.transform))) g.Ui.Lift(layer); g.Windows.Add(w); g.Ui.ToastAway(); setup?.Invoke(w); w.Build(); return w;
+            RectTransform layer = g.Ui.Layer(typeof(T).Name, out RectTransform stage); var back = layer.gameObject.AddComponent<UnityEngine.UI.Image>(); back.raycastTarget = true; T w = layer.gameObject.AddComponent<T>(); w.G = g; w.Ui = g.Ui; w.Stage = stage; w.Closed = closed; back.color = new Color(0, 0, 0, w.Dim); if (g.Ui.Dims || g.Windows.Exists(x => g.Ui.Lifted(x.transform))) g.Ui.Lift(layer); g.Windows.Add(w); g.Ui.ToastAway(); setup?.Invoke(w); if (w.Placed && Backdrop.Behind(layer)) back.color = Color.black; w.Build(); return w;
         }
-        protected virtual float Dim => 0.45f; protected abstract void Build(); public abstract void Tick(Controls c); /* the keys mean a game here, not a choice */ public virtual bool Quiet => false;
+        protected virtual float Dim => 0.45f; /* has the place of the system pages behind it instead of the darkened scene */ protected virtual bool Placed => false; protected abstract void Build(); public abstract void Tick(Controls c); /* the keys mean a game here, not a choice */ public virtual bool Quiet => false;
         public virtual void Close() { if (!G.Windows.Remove(this)) return; Destroy(gameObject); Closed?.Invoke(); }
         protected void Say(string s) => Ui.Toast(s, 2); protected void Say(int id, string fallback, params object[] a) { /* what cannot be done: 目前无法使用, “神”不足 */ if (id == 111 || id == 107) Ui.Heard("wa05"); Ui.Toast(G.Say(id, fallback, a), 1.5f); }
         /// Builds the window again after the pictures have changed.
-        public virtual void Redraw() { } protected void Wipe() { for (int i = Stage.childCount - 1; i >= 0; i--) { Stage.GetChild(i).gameObject.SetActive(false); Destroy(Stage.GetChild(i).gameObject); } }
+        public virtual void Redraw() { } Showpiece _piece; public Showpiece Piece => _piece;
+        /// The model of a chosen thing turns at the left, as in the original; none for null. A recipe is a scroll.
+        internal void Display(Row r) { if (r == null) Display(false, null, null); else if (r.Has("EA_MODEL")) Display(Party.Slot(r) == 0, r.S("EA_MODEL"), r.S("EA_TEXTURE")); else if (r.Has("PA_MODEL")) Display(false, r.S("PA_MODEL"), r.S("PA_TEXTURE")); else Scroll(r.I("TYPE")); }
+        internal void Scroll(int kind) => Display(false, "zza", "ZZA" + (kind + 1));
+        void Display(bool weapon, string model, string texture) { if (_piece == null) { if (string.IsNullOrEmpty(model)) return; _piece = Showpiece.Create(Stage); } _piece.Show(weapon, model, texture); }
+        protected void Wipe() { _piece = null; for (int i = Stage.childCount - 1; i >= 0; i--) { Stage.GetChild(i).gameObject.SetActive(false); Destroy(Stage.GetChild(i).gameObject); } }
         // ---- texts shared by the windows
         static readonly string[] Names = { "精", "气", "神", "武", "防", "速", "运", "灵" }, Elements = { "水", "火", "雷", "风", "土" }, Rates = { "暴击", "格挡", "命中", "反击" }; protected static readonly string[] Attack = { "物理", "水系", "火系", "雷系", "风系", "土系" };
         public static string Describe(CombatStats s)
@@ -71,14 +76,14 @@ namespace Pal4.Game
     public sealed class GameInfo
     {
         readonly LayoutView _v; readonly Main G; float _next; public Transform Root => _v != null ? _v.transform : null; static string Clock(int s) => $"{s / 3600}: {s % 3600 / 60:00}: {s % 60:00}";
-        public GameInfo(GameWindow w, Main g, Transform stage, Func<int> topic) { G = g; _v = LayoutView.Open(g.Ui, stage, "gameInfo"); _v?.Click("btnHelp", () => GameWindow.Open<HelpWindow>(g, h => h.Topic = topic())); Tick(); }
+        public GameInfo(GameWindow w, Main g, Transform stage, Func<int> topic) { G = g; _v = LayoutView.Open(g.Ui, stage, "gameInfo"); /* both times stand below the middle of their captions */ foreach (string n in new[] { "staticTimeInfo", "staticGameTimeInfo" }) { Text t = _v?.Label(n); if (t == null) continue; t.alignment = TextAnchor.MiddleCenter; t.rectTransform.anchoredPosition += new Vector2(-3, 0); } _v?.Click("btnHelp", () => GameWindow.Open<HelpWindow>(g, h => h.Topic = topic())); Tick(); }
         public void Tick() { if (_v == null || Time.unscaledTime < _next) return; _next = Time.unscaledTime + 0.25f; _v.Write("staticMoney", G.State.Money.ToString()); _v.Write("staticTimeInfo", Clock((int)G.State.Seconds)); _v.Write("staticGameTimeInfo", Clock((int)(G.State.Seconds - G.Began))); }
     }
 
     /// The seven system pages with the original tool bar.
     public sealed class SystemWindow : GameWindow
     {
-        public const int Data = 6; public static readonly string[] Tabs = { "Role", "Property", "Equipment", "Magic", "Forging", "Task", "System" }; public int Start; public int Page { get; private set; } = -1; LayoutView _bar, _frame; SystemPage _page; GameInfo _info; public LayoutView View => _page?.V; internal int Tab; /* a thing has been used that lets the player save in a maze too */ internal bool Anywhere; bool _again; public override void Redraw() { int p = Page; Wipe(); _bar = _frame = null; _info = null; _page = null; Page = -1; Start = p; _again = true; Build(); _again = false; }
+        public const int Data = 6; public static readonly string[] Tabs = { "Role", "Property", "Equipment", "Magic", "Forging", "Task", "System" }; public int Start; public int Page { get; private set; } = -1; LayoutView _bar, _frame; SystemPage _page; GameInfo _info; public LayoutView View => _page?.V; internal int Tab; /* a thing has been used that lets the player save in a maze too */ internal bool Anywhere; bool _again; protected override bool Placed => true; public override void Redraw() { int p = Page; Wipe(); _bar = _frame = null; _info = null; _page = null; Page = -1; Start = p; _again = true; Build(); _again = false; }
         protected override void Build()
         {
             _frame = LayoutView.Open(Ui, Stage, "frameToolbar"); _frame?.Click("btnClose", Close); LayoutView.Open(Ui, Stage, "decorator"); _bar = LayoutView.Open(Ui, Stage, "sysToolBar"); for (int i = 0; i < Tabs.Length; i++) { int n = i; _bar?.Click(Tabs[i], () => Show(n)); _bar?.Enable(Tabs[i], G.Opens(i)); } _info = new GameInfo(this, G, Stage, () => Topics[Mathf.Max(0, Page)]); Show(Start);
@@ -87,7 +92,7 @@ namespace Pal4.Game
         void Update() => _info?.Tick();
         public void Show(int n)
         {
-            int way = n < Page ? -1 : 1; n = (n + Tabs.Length) % Tabs.Length; for (int i = 0; i < Tabs.Length && !G.Opens(n); i++) n = (n + way + Tabs.Length) % Tabs.Length; if (n == Page) return; if (!_again) Tab = 0; _page?.V?.Close(); if (Page >= 0) _bar?.Glow(Tabs[Page], false); if (n != Data) Anywhere = false; Page = n; _bar?.Glow(Tabs[n], true); SystemPage[] all = { new RolePage(), new ItemPage(), new EquipmentPage(), new MagicPage(), new ForgePage(), new TaskPage(), new DataPage() }; _page = all[n]; _page.Open(this, G); _info?.Root?.SetAsLastSibling(); if (_bar != null) _bar.transform.SetAsLastSibling();
+            int way = n < Page ? -1 : 1; n = (n + Tabs.Length) % Tabs.Length; for (int i = 0; i < Tabs.Length && !G.Opens(n); i++) n = (n + way + Tabs.Length) % Tabs.Length; if (n == Page) return; if (!_again) Tab = 0; _page?.V?.Close(); Display(null); if (Page >= 0) _bar?.Glow(Tabs[Page], false); if (n != Data) Anywhere = false; Page = n; _bar?.Glow(Tabs[n], true); SystemPage[] all = { new RolePage(), new ItemPage(), new EquipmentPage(), new MagicPage(), new ForgePage(), new TaskPage(), new DataPage() }; _page = all[n]; _page.Open(this, G); _info?.Root?.SetAsLastSibling(); if (_bar != null) _bar.transform.SetAsLastSibling();
         }
         public override void Tick(Controls c) { if (c.Cancel || c.Menu) { if (!_page.Back()) Close(); return; } if (c.Page > 0) { if (G.Opens(c.Page - 1)) Show(c.Page - 1); } else if (c.Prev) Show(Page - 1); else if (c.Next) Show(Page + 1); else _page.Tick(c); }
         internal abstract class SystemPage
@@ -116,8 +121,9 @@ namespace Pal4.Game
             static readonly string[] Art = { "tianhe1", "hanlinsha1", "liumenli1", "ziying1" };
             protected override void Fill()
             {
-                /* the sharper pictures come without their letters */ for (int p = 0; p < 4; p++) { RectTransform r = V.At("RolePanel" + Panel[p]); if (r == null || !Atlas.Sharper(Atlas.Get("kuang0", Art[p]))) continue; for (int i = 0; i < 3; i++) Ui.Words(r, "精气神".Substring(i, 1), 19, 234 + 26 * i, 20, 20, 16, TextAnchor.MiddleCenter); Ui.Words(r, "级", 119, 75, 22, 22, 20, TextAnchor.MiddleCenter, Color.white); }
+                /* the sharper pictures come without their letters */ for (int p = 0; p < 4; p++) { RectTransform r = V.At("RolePanel" + Panel[p]); if (r == null || !Atlas.Sharper(Atlas.Get("kuang0", Art[p]))) continue; for (int i = 0; i < 3; i++) Ui.Words(r, "精气神".Substring(i, 1), 18.5f, 231.3f + 25 * i, 20, 20, 16, TextAnchor.MiddleCenter); Ui.Words(r, "级", 119, 75, 22, 22, 20, TextAnchor.MiddleCenter, Color.white); }
                 for (int p = 0; p < 4; p++) { int who = p; foreach (string s in new[] { "RolePanel", "xiakuang" }) { RectTransform r = V.At(s + Panel[p]); if (r == null) continue; var hit = Ui.Picture(r, null, 0, 0, r.sizeDelta.x, r.sizeDelta.y); hit.color = Color.clear; hit.raycastTarget = true; hit.gameObject.AddComponent<PressArea>().Down = e => { Ui.Heard(); Pick(P.Order().IndexOf(who)); }; } } Arrange();
+                /* the five numbers stand on the signs of the ring, with a bright edge so that they can be read there */ (string name, float x, float y)[] ring = { ("Water", 79, 18.5f), ("Fire", 117.3f, 44.5f), ("Thunder", 103, 88), ("Wind", 57, 88), ("Dust", 45, 42.5f) }; for (int n = 1; n <= 4; n++) foreach (var e in ring) { V.Centre("Role" + e.name + n, e.x, e.y); Text t = V.Label("Role" + e.name + n); if (t == null || t.GetComponent<Outline>() != null) continue; var edge = t.gameObject.AddComponent<Outline>(); edge.effectColor = new Color(1, 0.98f, 0.88f, 0.95f); edge.effectDistance = new Vector2(1.2f, -1.2f); }
                 for (int p = 0; p < 4; p++)
                 {
                     int n = Panel[p]; bool on = G.State.Team[p]; V.On("RolePanel" + n, on); V.On("xiakuang" + n, on); V.On("ImgCurtain" + n, on); if (!on) continue; CombatStats s = P.Stats(p); V.Level("RoleLevel" + n, P.Level(p), new Color(1, 0.95f, 0.8f)); int hp = P.Hp(p), mp = P.Mp(p), max = P.MaxHp(p), most = P.MaxMp(p), rage = P.Rage(p);
@@ -129,16 +135,16 @@ namespace Pal4.Game
 
         sealed class ItemPage : SystemPage
         {
-            static readonly string[] Class = { "PropCure", "Attack", "Auxiliary", "PropMaterial", "PropScenario", "NewProp" }, Caption = { "huifu", "gongjiwupin", "fuzhuwuping", "cailiao", "juqing", "xinzenga" }, Side = { "zi", "zi1", "zi2", "zi3", "zi4", "xinzeng" }; int _class; ListView _list; protected override string File => "PropertyWindow";
+            static readonly string[] Class = { "PropCure", "Attack", "Auxiliary", "PropMaterial", "PropScenario", "NewProp" }, Caption = { "huifu", "gongjiwupin", "fuzhuwuping", "cailiao", "juqing", "xinzenga" }, Side = { "zi", "zi1", "zi2", "zi3", "zi4", "xinzeng" }; int _class; List<Flag> _new; ListView _list; protected override string File => "PropertyWindow";
             protected override void Fill()
             {
                 for (int i = 0; i < 6; i++) { int n = i; V.Click(Class[i], () => Turn(n)); } V.Click("PropertyLeftArrowButton", () => Turn(_class - 1)); V.Click("PropertyRightArrowButton", () => Turn(_class + 1)); V.Lists.TryGetValue("PropertyList", out _list); if (_list == null) return; _list.Long = n => { _list.Select(n); Drop(_list.Rows[n].Tag as Row); }; _list.Header = new[] { "mingcheng|名称", "shuliang|数量" }; _list.Widths = new[] { 0.5f, 0.4f };
-                _list.Change = i => { Row r = _list.Current?.Tag as Row; V.Write("PropertyDescription", r == null ? "" : Ui.Rich(r.S("PA_DESCRIPTION"))); V.Write("PropertyProp", r == null ? "" : Ui.Rich(r.S("PA_PROPERTY"))); }; _list.Pick = i => Use(_list.Current?.Tag as Row); Turn(0);
+                _list.Change = i => { Row r = _list.Current?.Tag as Row; V.Write("PropertyDescription", r == null ? "" : Ui.Rich(r.S("PA_DESCRIPTION"))); V.Write("PropertyProp", r == null ? "" : Ui.Rich(r.S("PA_PROPERTY"))); W.Display(r); }; _list.Pick = i => Use(_list.Current?.Tag as Row); Turn(0);
             }
-            void Turn(int n) { V.Glow(Class[_class], false); _class = (n + 6) % 6; V.Glow(Class[_class], true); V.Image("PropertyText", Atlas.Get("zi0", Caption[_class])); V.Image("PropertyClassImage", Atlas.Get("zi0", Side[_class])); List(0); }
+            /* what is new stays in the list as long as it is looked at, and is not new any more after that */ void Turn(int n) { V.Glow(Class[_class], false); n = (n + 6) % 6; if (n == 5 && _class != 5) { _new = G.State.Recent(false, id => P.Tables.Find("Property", id) != null); G.State.Look(false); } _class = n; V.Glow(Class[_class], true); V.Image("PropertyText", Atlas.Get("zi0", Caption[_class])); V.Image("PropertyClassImage", Atlas.Get("zi0", Side[_class])); List(0); }
             void List(int at)
             {
-                var l = new List<ListView.Row>(); foreach (Flag f in _class == 5 ? G.State.Recent() : G.State.Items) { if (f.Value <= 0) continue; Row r = P.Tables.Find("Property", int.Parse(f.Key)); if (r == null || _class != 5 && r.I("TYPE") != _class) continue; l.Add(new ListView.Row { Cells = new[] { Ui.Rich(r.S("PA_NAME")), f.Value.ToString() }, Tag = r, Usable = r.I("ID") == EarthBall || P.Mends(r, "PA_ATTACHED_SKILL", true) }); } if (_class != 5) l.Sort((a, b) => ((Row)a.Tag).I("ID").CompareTo(((Row)b.Tag).I("ID"))); _list.Fill(l, at); if (l.Count == 0) { V.Write("PropertyDescription", "这一类还没有东西。"); V.Write("PropertyProp", ""); }
+                var l = new List<ListView.Row>(); foreach (Flag f in _class == 5 ? _new : G.State.Items) { if (f.Value <= 0) continue; Row r = P.Tables.Find("Property", int.Parse(f.Key)); if (r == null || _class != 5 && r.I("TYPE") != _class) continue; l.Add(new ListView.Row { Cells = new[] { Ui.Rich(r.S("PA_NAME")), f.Value.ToString() }, Tag = r, Usable = r.I("ID") == EarthBall || P.Mends(r, "PA_ATTACHED_SKILL", true) }); } if (_class != 5) l.Sort((a, b) => ((Row)a.Tag).I("ID").CompareTo(((Row)b.Tag).I("ID"))); _list.Fill(l, at); if (l.Count == 0) { V.Write("PropertyDescription", _class == 5 ? "没有新得到的物品。" : "这一类还没有东西。"); V.Write("PropertyProp", ""); }
             }
             /* leads back to the entrance of a maze; allows to save anywhere */ const int EarthBall = 3067, StarrySky = 3182;
             void Use(Row r)
@@ -158,16 +164,16 @@ namespace Pal4.Game
 
         sealed class EquipmentPage : SystemPage
         {
-            static readonly int[] Order = { 0, 2, 3, 1, 4, 5 }; static readonly string[] Side = { "wuqi", "toubu", "shenti", "zhubu", "peidai", "xinzeng" }, Heading = { "yuntianheheng", "hanlingshaheng", "liumengliheng", "murongziyinheng" }; int _class, _p, _seen = -1; ListView _list; protected override string File => "EquipmentWindow";
+            static readonly int[] Order = { 0, 2, 3, 1, 4, 5 }; static readonly string[] Side = { "wuqi", "toubu", "shenti", "zhubu", "peidai", "xinzeng" }, Heading = { "yuntianheheng", "hanlingshaheng", "liumengliheng", "murongziyinheng" }; int _class, _p, _seen = -1; List<Flag> _new; ListView _list; protected override string File => "EquipmentWindow";
             protected override void Fill()
             {
                 _p = G.State.Leader; for (int i = 0; i < 6; i++) { int n = i; V.Click("BtnEquipmentClass" + i, () => Class(n)); int slot = Order[i]; V.Click("ImageRoleEquip" + (i + 1), () => { if (P.Worn(_p, slot) != 0) { P.Wear(_p, slot, 0, true); G.Sound.Effect("wa13", 1); Class(_class); } }); }
                 V.Click("BtnLeftArrow", () => Who(-1)); V.Click("BtnRightArrow", () => Who(1)); V.Lists.TryGetValue("List", out _list); if (_list == null) return; _list.Long = n => { _list.Select(n); if (_list.Rows[n].Tag is int id) Drop(id, true, () => Class(_class), true); }; _list.Header = new[] { "mingcheng|名称", "dengji|等级" }; _list.Widths = new[] { 0.5f, 0.4f }; _list.Change = i => Preview(); _list.Pick = i => Wear(); Who(0);
             }
-            void Who(int d) { List<int> l = P.Members().ToList(); if (l.Count == 0) return; _p = Turn(l, _p, d); for (int i = 0; i < 4; i++) V.On("ImgRole" + i, i == _p); V.Image("StaticRoleName", Atlas.Get("zi0", Heading[_p])); V.Note("StaticRoleName", P.Level(_p).ToString(), 48, 0, 30, 18, 14, Color.black); V.Level("StaticLevel", P.Level(_p), Color.black); Class(_class); }
+            void Who(int d) { List<int> l = P.Members().ToList(); if (l.Count == 0) return; _p = Turn(l, _p, d); for (int i = 0; i < 4; i++) V.On("ImgRole" + i, i == _p); V.Image("StaticRoleName", Atlas.Get("zi0", Heading[_p])); V.Note("StaticRoleName", P.Level(_p).ToString(), 48, 1.3f, 30, 18, 14, Color.black); V.Level("StaticLevel", P.Level(_p), Color.black); Class(_class); }
             void Class(int n)
             {
-                /* after something was put on, taken off or thrown away the place in the list stays */ V.Glow("BtnEquipmentClass" + _class, false); _class = (n + 6) % 6; int here = _seen == _class * 4 + _p ? _list.Selected : 0; _seen = _class * 4 + _p; V.Glow("BtnEquipmentClass" + _class, true); V.Image("PropertyClassImage", Atlas.Get("zi0", Side[_class])); var l = new List<ListView.Row>(); foreach (Flag f in _class == 5 ? G.State.Recent() : G.State.Items)
+                /* after something was put on, taken off or thrown away the place in the list stays */ V.Glow("BtnEquipmentClass" + _class, false); n = (n + 6) % 6; if (n == 5 && _class != 5) { _new = G.State.Recent(true, x => P.Forge.RowOf(x) != null); G.State.Look(true); } _class = n; int here = _seen == _class * 4 + _p ? _list.Selected : 0; _seen = _class * 4 + _p; V.Glow("BtnEquipmentClass" + _class, true); V.Image("PropertyClassImage", Atlas.Get("zi0", Side[_class])); var l = new List<ListView.Row>(); foreach (Flag f in _class == 5 ? _new : G.State.Items)
                 { if (f.Value <= 0) continue; int id = int.Parse(f.Key); Row r = P.Forge.RowOf(id); if (r == null || _class != 5 && Party.Slot(r) != _class) continue; l.Add(new ListView.Row { Cells = new[] { G.ItemName(id) + Count(f.Value), Need(r) }, Tag = id, Usable = P.Fits(_p, r) }); }
                 for (int i = 0; i < 6; i++) { int w = P.Worn(_p, Order[i]); V.Write("ImageRoleEquip" + (i + 1), w == 0 ? "" : G.ItemName(w), Color.black); } _list.Fill(l, here); Preview();
             }
@@ -175,7 +181,7 @@ namespace Pal4.Game
             int Into(Row r) => P.Into(_p, r);
             void Preview()
             {
-                float[] now = Ten(P.Stats(_p)), then = now; int id = _list.Current?.Tag is int i ? i : 0; W.EquipText(id, out string about, out string numbers); V.Write("StaticDescription", about.Length > 0 ? about : "这一类没有装备。"); V.Write("StaticProperty", numbers); Row r = id == 0 ? null : P.Forge.RowOf(id); if (r != null && P.Fits(_p, r)) then = Ten(P.StatsWith(_p, Into(r), id));
+                float[] now = Ten(P.Stats(_p)), then = now; int id = _list.Current?.Tag is int i ? i : 0; W.EquipText(id, out string about, out string numbers); V.Write("StaticDescription", about.Length > 0 ? about : _class == 5 && id == 0 ? "没有新得到的装备。" : "这一类没有装备。"); V.Write("StaticProperty", numbers); Row r = id == 0 ? null : P.Forge.RowOf(id); W.Display(r); /* also what the level does not allow yet */ if (r != null && P.NeedLevel(_p, r) > 0) then = Ten(P.StatsWith(_p, Into(r), id));
                 for (int k = 0; k < 10; k++) V.Write("StaticAttr" + (k + 1), then[k] == now[k] ? now[k].ToString("0") : $"{now[k]:0}→{then[k]:0}", then[k] > now[k] ? new Color(0, 0.45f, 0.1f) : then[k] < now[k] ? new Color(0.75f, 0.05f, 0) : Color.black);
             }
             void Wear() { if (!(_list.Current?.Tag is int id)) return; Row r = P.Forge.RowOf(id); if (!P.Fits(_p, r)) { Say(111, "目前无法使用"); return; } P.Wear(_p, Into(r), id, true); G.Sound.Effect("wa13", 1); Class(_class); }
@@ -191,7 +197,7 @@ namespace Pal4.Game
                 _p = G.State.Leader; for (int i = 0; i < 6; i++) { int n = i; V.Click(Tab[i], () => Page(n)); V.Enable(Tab[i], May(i)); V.Click("StaticMagicName" + i, () => { if (_row == n) Use(); else Select(n); }); V.Click("BtnMagicPoint" + i, () => { Select(n); if (Heals(n)) Use(); else Learn(); }); } for (int i = 0; i < 7; i++) { int n = i; V.Click("BtnStunt" + i, () => Select(n)); }
                 V.Click("BtnLeft", () => Who(-1)); V.Click("BtnRight", () => Who(1)); Who(0);
             }
-            void Who(int d) { List<int> l = P.Members().ToList(); if (l.Count == 0) return; _p = Turn(l, _p, d); V.Image("StaticRoleName", Atlas.Get("zi0", Heading[_p])); V.Note("StaticRoleName", P.Level(_p).ToString(), 48, 0, 30, 18, 14, Color.black); Page(_tab); }
+            void Who(int d) { List<int> l = P.Members().ToList(); if (l.Count == 0) return; _p = Turn(l, _p, d); V.Image("StaticRoleName", Atlas.Get("zi0", Heading[_p])); V.Note("StaticRoleName", P.Level(_p).ToString(), 48, 1.3f, 30, 18, 14, Color.black); Page(_tab); }
             /// The story opens the stunts and the spells one after the other.
             bool May(int tab) => G.Granted(tab == 0 ? 19 : 20);
             /// A spell that does something here: its button uses it, once it is known.
@@ -243,22 +249,27 @@ namespace Pal4.Game
             void Details()
             {
                 if (!(_list.Current?.Tag is Row r)) return; if (!_story) { V.Write("EditDescription", Ui.Rich(r.S("DESCRIPTION"))); V.Image("ImgMission", Atlas.File("quest\\" + r.S("PICTURE") + ".png")); return; }
-                if (_tale == null) return; _tale.Widths = new[] { 1f }; _tale.RowHeight = 20; _tale.Plain = true; _tale.Fill(Wrap(Ui.Rich(r.S("MEMO")), 20).Select(t => new ListView.Row { Cells = new[] { t } })); _tale.Top = 0;
+                if (_tale == null) return; _tale.Widths = new[] { 1f }; _tale.RowHeight = 20; _tale.Plain = true; _tale.Fill(Wrap(Ui.Rich(r.S("MEMO")), 21).Select(t => new ListView.Row { Cells = new[] { t } })); _tale.Top = 0;
             }
-            static IEnumerable<string> Wrap(string s, int n) { foreach (string line in s.Replace("\r", "").Split('\n')) for (int i = 0; i < line.Length; i += n) yield return line.Substring(i, Mathf.Min(n, line.Length - i)); }
+            static IEnumerable<string> Wrap(string s, int n) { foreach (string line in s.Replace("\r", "").Split('\n')) for (int i = 0, k; i < line.Length; i += k) { k = Mathf.Min(n, line.Length - i); /* no line begins with the end of a sentence */ if (i + k < line.Length && "，。、；：？！”’）》」』…".IndexOf(line[i + k]) >= 0) k--; yield return line.Substring(i, k); } }
             public override void Tick(Controls c) { if (c.Left || c.Right || c.Extra) Page(!_story); else if (_story && c.Confirm) { _tale?.Shift(5); } else Steer(_list, new Controls { Up = c.Up, Down = c.Down }); }
         }
 
         sealed class DataPage : SystemPage
         {
-            int _mode = -1; SaveList _saves; protected override string File => "SystemSetting"; static readonly string[] Tab = { "BtnSaveData", "BtnLoadData", "BtnSystemSetting", "BtnExit" }; Slide _music, _sound; float _sfxPreviewAt = -10, _sfxPreviewVal = -1;
+            const float HelpLeft = 69, HelpRight = 345, HelpStep = 82; int _mode = -1; SaveList _saves; protected override string File => "SystemSetting"; static readonly string[] Tab = { "BtnSaveData", "BtnLoadData", "BtnSystemSetting", "BtnExit" }; Slide _music, _sound; float _sfxPreviewAt = -10, _sfxPreviewVal = -1;
             protected override void Fill()
             {
                 V.Click("BtnSaveData", () => Page(0)); V.Click("BtnLoadData", () => Page(1)); V.Click("BtnSystemSetting", () => Page(2)); V.Click("BtnExit", Leave); V.Lists.TryGetValue("List", out ListView l); _saves = new SaveList(V, l, "BtnData", "ImgDataMask", "StaticDataMask");
                 _music = new Slide(Ui, V.At("ScroolAudio1"), Options.Music, (v, final) => Options.SetMusic(v, final));
                 _sound = new Slide(Ui, V.At("ScroolAudio2"), Options.Sound, (v, final) => { Options.SetSound(v, final); float now = Time.unscaledTime; bool moved = Mathf.Abs(v - _sfxPreviewVal) > 0.01f; if ((final && now - _sfxPreviewAt >= 0.08f) || (!final && moved && now - _sfxPreviewAt >= 0.15f)) { _sfxPreviewAt = now; _sfxPreviewVal = v; G.Sound.Effect("wa01", 1); } });
                 for (int i = 1; i <= 3; i++) { int n = i; V.Click("BtnSeq" + i, () => { Options.Bars = n; Marks(); }); V.Click("BtnAuto" + i, () => { Options.Auto = n; Marks(); }); if (i > 2) continue; V.Click("BtnClip" + i, () => { Options.Near = n == 2; Marks(); }); V.Click("BtnIntro" + i, () => { Options.Hints = n == 1; Marks(); }); }
-                string K(Deed d) => Keys.Name(d); string[] help = { $"移动：{Keys.Walks} / 方向键 / 按住左键", $"走、跑、快跑：{K(Deed.Again)}；慢走：按住{K(Deed.Walk)}", $"确认、交谈：{K(Deed.Confirm)} / 回车 / {K(Deed.Use)}", $"取消：{K(Deed.Menu)} / 右键 / 手柄 B", $"菜单：{K(Deed.Menu)} / {K(Deed.Page1)}–{K(Deed.Page7)} / 点右上头像", $"转动镜头：按住右键 / {K(Deed.TurnLeft)}、{K(Deed.TurnRight)}", $"拉近拉远：滚轮；自动行走：{K(Deed.March)}", $"换领队、菜单换页：{K(Deed.Next)} / LB、RB", "换人物、队列、分类：左右方向", $"换列表：{K(Deed.Extra)} / 手柄 X", $"丢弃物品：在物品上按右键 / {K(Deed.Extra)} / 手柄 X", $"场景技能：{K(Deed.Skill)}；放路标：{K(Deed.Mark)}", $"小地图：{K(Deed.Map)}", "" }; if (G.Touching) help = new[] { "移动：在画面左半边按住并推动", "快慢：点头像下的按钮；轻推慢走", "转动镜头：在画面右半边拖动", "拉近拉远：两指张开或合拢", "交谈、调查：点对象，或走近后点画面", "跳跃：按住右下“跳跃”，松开起跳", "菜单：点右上头像，或用返回键", "取消：返回键，或点 ×", "换领队、场景技能、路标：右下按钮", "选中物品：点一下；使用：再点一下", "丢弃物品：按住物品不放", "战斗：点怪物或空白处直接攻击", "小地图：点左上角的指北针", "剧情：点画面看下一句，按住 3 秒跳过" }; for (int i = 0; i < help.Length; i++) { V.Write("StaticInfo" + (i + 1), help[i], Color.black); V.Front("StaticInfo" + (i + 1)); } V.Enable("BtnSaveData", May); if (!May && W.Tab == 0) W.Tab = 1; RectTransform top = V.At("SettingWindow0"); if (top != null) { top.SetAsLastSibling(); /* the band at the top is drawn after it */ Ui.Plate(top, "更多设置", 540, 8, 92, 27, 14, More); } Page(W.Tab);
+                string K(Deed d) => Keys.Name(d); (string, string)[] help = { ("移动", $"{Keys.Walks} / 方向键 / 按住左键"), ("走跑切换", $"{K(Deed.Again)}；按住{K(Deed.Walk)}慢走"), ("确认交谈", $"{K(Deed.Confirm)} / 回车 / {K(Deed.Use)}"), ("跳跃", $"按住{K(Deed.Confirm)}蓄力，松开起跳"), ("菜单返回", $"{K(Deed.Menu)} / 右键；各页 {K(Deed.Page1)}–{K(Deed.Page7)}"), ("转动镜头", $"按住右键 / {K(Deed.TurnLeft)}、{K(Deed.TurnRight)}；滚轮远近"), ("自动行走", $"{K(Deed.March)}；小地图 {K(Deed.Map)}"), ("换领队", $"{K(Deed.Next)} / 手柄 LB、RB；菜单里换页"), ("菜单换类", $"左右方向；换列表 {K(Deed.Extra)}"), ("丢弃物品", $"在物品上按右键 / {K(Deed.Extra)}"), ("场景技能", $"{K(Deed.Skill)}；放路标 {K(Deed.Mark)}（迷宫中）"), ("战斗", $"方向选指令；换人 {K(Deed.Extra)}；重复上次 {K(Deed.Again)}"), ("剧情", Options.HoldSkip ? $"按住{K(Deed.Confirm)}或左键约 3 秒跳过" : $"{K(Deed.Confirm)}或左键看下一句"), ("手柄", "A 确认、B 返回、X 技能、Start 菜单") };
+                if (G.Touching) help = new[] { ("移动", "在画面左半边按住并推动"), ("快慢", "点头像下的按钮；轻推慢走"), ("转动镜头", "在画面右半边拖动"), ("拉近拉远", "两指张开或合拢"), ("交谈调查", "点对象，或走近后点画面"), ("跳跃", "按住右下“跳跃”，松开起跳"), ("菜单", "点右上头像，或用返回键"), ("取消", "返回键，或点 ×"), ("右下按钮", "换领队、场景技能、放路标"), ("使用物品", "点一下选中，再点一下使用"), ("丢弃物品", "按住物品不放"), ("战斗", "点怪物或空白处直接攻击"), ("小地图", "点左上角的指北针"), ("剧情", "点画面看下一句，按住 3 秒跳过") };
+                /* two tables, each with what is done and, under one another too, how: both begin where the captions above them do */ for (int i = 0; i < help.Length; i++)
+                {
+                    string line = "StaticInfo" + (i + 1); V.Write(line, help[i].Item1, Color.black); V.Front(line); Text t = V.Label(line); RectTransform box = V.At(line); if (t == null || box == null) continue; bool left = i < 7; box.anchoredPosition = new Vector2(left ? HelpLeft : HelpRight, box.anchoredPosition.y); Text how = UnityEngine.Object.Instantiate(t, t.transform.parent); how.name = "how"; how.text = help[i].Item2; how.rectTransform.anchoredPosition += new Vector2(HelpStep, 0); /* a key may have a long name */ ListView.Squeeze(t, HelpStep - 4); ListView.Squeeze(how, left ? 180 : 190);
+                } V.Enable("BtnSaveData", May); if (!May && W.Tab == 0) W.Tab = 1; RectTransform top = V.At("SettingWindow0"); if (top != null) { top.SetAsLastSibling(); /* the band at the top is drawn after it */ Ui.Plate(top, "更多设置", 540, 8, 92, 27, 14, More); } Page(W.Tab);
             }
             /// In a maze the page saves only after the thing for it has been used.
             bool May => G.MaySaveHere || W.Anywhere;
@@ -282,7 +293,7 @@ namespace Pal4.Game
         }
         Row Recipe => _recipe.Current?.Tag as Row; Forge.Spot Piece => _piece.Current?.Tag is Forge.Spot s ? s : default; /* a new piece that is made out of another one asks for that one too */ bool Left => _type > 0 || Recipe != null && P.Forge.Consumes(Recipe) != 0; static readonly string[] Names = { "天河", "菱纱", "梦璃", "紫英" }; string Called(Forge.Spot s) => G.ItemName(s.Id) + (s.Worn ? "（" + Names[s.Who] + "）" : "");
         void Page(int n) { V.Glow(Tab[_type], false); int way = n < _type ? 2 : 1; n = (n + 3) % 3; for (int i = 0; i < 3 && !G.Granted(16 + n); i++) n = (n + way) % 3; _type = n; V.Glow(Tab[_type], true); V.Image("StaticPrescriptionCaption", Atlas.Get("zi0", Caption[_type])); V.Image("StaticEquipmentCaption", Atlas.Get("zi0", Caption[_type])); V.Image("zuozi", Atlas.Get("zi0", Side[_type])); _right = true; Recipes(0); }
-        void Beside() { bool on = Left; foreach (string w in new[] { "WindowEquipment", "WindowEquipmentInfo", "WindowEquipmentAttr" }) V.On(w, on); if (!on) _right = true; }
+        /* the piece that is worked on lies where the scroll would be */ void Beside() { bool on = Left; if (on) _w.Display(null); else _w.Scroll(_type); foreach (string w in new[] { "WindowEquipment", "WindowEquipmentInfo", "WindowEquipmentAttr" }) V.On(w, on); if (!on) _right = true; }
         static readonly string[] Sorts = { "剑", "双剑", "琴", "头部防具", "身体防具", "足部防具", "佩戴" };
         /// Kind and level of the piece that a recipe makes, as the table shows them.
         public static string Sort(Party p, Row r) { Row e = p.Forge.RowOf(r.I("PRA_PRODUCT_ID")); int t = e == null ? -1 : e.I("TYPE"); return t >= 0 && t < Sorts.Length ? Sorts[t] : ""; }
@@ -321,7 +332,7 @@ namespace Pal4.Game
     /// The smith in a town: same panel, but it costs a fee.
     public sealed class SmithWindow : GameWindow
     {
-        /* the original puts the bar on the right, the leaves on the left and the board with the money and the time around it, as around its system pages */ ForgePanel _f; GameInfo _info; protected override void Build() { LayoutView f = LayoutView.Open(Ui, Stage, "frameToolbar"); f?.Click("btnClose", Close); LayoutView.Open(Ui, Stage, "decorator"); LayoutView v = LayoutView.Open(Ui, Stage, "SmithWindow"); if (v == null) { Close(); return; } _info = new GameInfo(this, G, Stage, () => 9); _f = new ForgePanel(this, G, v, true); } void Update() => _info?.Tick(); public override void Tick(Controls c) { if (c.Cancel || c.Menu) { if (_f == null || !_f.Back()) Close(); } else _f?.Tick(c); }
+        /* the original puts the bar on the right, the leaves on the left and the board with the money and the time around it, as around its system pages */ ForgePanel _f; GameInfo _info; protected override bool Placed => true; protected override void Build() { LayoutView f = LayoutView.Open(Ui, Stage, "frameToolbar"); f?.Click("btnClose", Close); LayoutView.Open(Ui, Stage, "decorator"); LayoutView v = LayoutView.Open(Ui, Stage, "SmithWindow"); if (v == null) { Close(); return; } _info = new GameInfo(this, G, Stage, () => 9); _f = new ForgePanel(this, G, v, true); } void Update() => _info?.Tick(); public override void Tick(Controls c) { if (c.Cancel || c.Menu) { if (_f == null || !_f.Back()) Close(); } else _f?.Tick(c); }
     }
 
     /// A handle on a bar; the layouts name the place, the drawing is done here.

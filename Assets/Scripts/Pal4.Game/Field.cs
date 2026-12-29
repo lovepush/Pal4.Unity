@@ -14,10 +14,10 @@ namespace Pal4.Game
     {
         const float Gravity = 588, Deep = 600, Fill = 0.4f; readonly Main _g; public Leap(Main g) { _g = g; }
         float _power, _range, _high, _top; bool _charging, _landing, _lost, _walls, _suppress; Vector3 _from, _v; Actor _mark; LayoutView _bar; RectTransform _layer; Picture _dark, _arrow; readonly Sprite[] _hints = new Sprite[3]; public Vector3 Highest { get; private set; } public Vector3 Start => _from;
-        public bool Flying { get; private set; } public bool Charging => _charging; public bool Inside { get; private set; }
+        public bool Flying { get; private set; } public bool Charging => _charging; public bool Inside { get; private set; } /* a script allows it everywhere in this place, not only in the marked areas */ public bool Always;
         /// Weak, middle and strong leaps: how far and how high.
         static void Strength(float p, out float range, out float high) { if (p > 0.8f && p < 1) { range = 240; high = 20; } else if (p > 0.5f && p < 0.8f) { range = 160; high = 15; } else { range = 100; high = 15; } }
-        public void Clear() { _charging = Flying = _landing = _lost = Inside = false; _power = 0; if (_mark != null) UnityEngine.Object.Destroy(_mark.gameObject); _mark = null; Show(false); }
+        public void Clear() { _charging = Flying = _landing = _lost = Inside = Always = false; _power = 0; if (_mark != null) UnityEngine.Object.Destroy(_mark.gameObject); _mark = null; Show(false); }
         void Show(bool bar)
         {
             if (_layer == null) { if (!bar && !Inside) return; _layer = _g.Ui.Layer("leap", out RectTransform s); _layer.SetSiblingIndex(1); _bar = LayoutView.Open(_g.Ui, s, "JumpHintWindow"); RectTransform d = _bar?.At("ImgProgess"); if (d != null) { _dark = d.GetComponent<Picture>(); if (_dark != null) { _dark.type = Picture.Type.Filled; _dark.fillMethod = Picture.FillMethod.Horizontal; _dark.fillOrigin = (int)Picture.OriginHorizontal.Right; } } for (int i = 0; i < 3; i++) _hints[i] = Atlas.Get("gy0", "tiaoyuetishi" + (i + 1)); bool own = _hints[0] == null; _arrow = _g.Ui.Picture(_layer, own ? Marker() : _hints[0], 0, 0, own ? 26 : 56, own ? 22 : 42); _arrow.rectTransform.anchorMin = _arrow.rectTransform.anchorMax = Vector2.zero; _arrow.rectTransform.pivot = new Vector2(0.5f, 0); if (own) _arrow.color = new Color(1, 0.85f, 0.2f); }
@@ -34,8 +34,8 @@ namespace Pal4.Game
         public bool Tick(Actor p, Controls c, float radius, bool other)
         {
             float dt = Time.deltaTime; if (Flying) { Arrow(false); Fly(p, dt, radius); return true; } if (_landing) { if (p.Playing) return true; _landing = false; }
-            Inside = false; foreach (SceneEventView e in _g.Scene.Events) if (e.Active && e.Data.Type == 2 && e.Shape.Holds(p.transform.position, radius)) { Inside = true; break; }
-            if (!c.Hold) _suppress = false; if (!Inside || other) { if (c.Hold) _suppress = true; Rest(); return false; } Arrow(!_charging);
+            bool marked = false; foreach (SceneEventView e in _g.Scene.Events) if (e.Active && e.Data.Type == 2 && e.Shape.Holds(p.transform.position, radius)) { marked = true; break; } Inside = marked || Always;
+            if (!c.Hold) _suppress = false; if (!Inside || other) { if (c.Hold) _suppress = true; Rest(); return false; } Arrow(marked && !_charging);
             if (c.Hold && !_suppress)
             {
                 if (!_charging) { _charging = true; _power = 0; p.CancelMove(); p.Play(p.Idle); } else { _power += dt * Fill; if (_power > 1) _power = 0; } Strength(_power, out _range, out _high); Show(true); Aim(p); return true;

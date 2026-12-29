@@ -19,7 +19,7 @@ namespace Pal4.Game
         readonly Dictionary<string, RectTransform> _at = new Dictionary<string, RectTransform>(StringComparer.OrdinalIgnoreCase); readonly Dictionary<string, Text> _texts = new Dictionary<string, Text>(StringComparer.OrdinalIgnoreCase); public readonly Dictionary<string, Button> Buttons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase); public readonly Dictionary<string, ListView> Lists = new Dictionary<string, ListView>(StringComparer.OrdinalIgnoreCase); readonly Dictionary<string, float> _full = new Dictionary<string, float>(); readonly Dictionary<string, (RectTransform box, string h, string v, Vector2 size)> _aligned = new Dictionary<string, (RectTransform, string, string, Vector2)>(StringComparer.OrdinalIgnoreCase); Ui _ui;
         public static LayoutView Open(Ui ui, Transform stage, string file)
         {
-            Atlas.Window w = Atlas.Layout(file); if (w == null) { Debug.LogWarning("layout missing: " + file); return null; } RectTransform r = Ui.Box("window " + file, stage); Ui.Place(r, 0, 0, 800, 600); var v = r.gameObject.AddComponent<LayoutView>(); v._ui = ui; v.Build(w, r); Edges.Spread(v, file, w, v._made); v._made.Clear(); return v;
+            Atlas.Window w = Atlas.Layout(file); if (w == null) { Debug.LogWarning("layout missing: " + file); return null; } RectTransform r = Ui.Box("window " + file, stage); Ui.Place(r, 0, 0, 800, 600); var v = r.gameObject.AddComponent<LayoutView>(); v._ui = ui; v.Build(w, r); v.Settle(file); Edges.Spread(v, file, w, v._made); v._made.Clear(); return v;
         }
         /// The same window with its frame and its text drawn wider or narrower.
         public static LayoutView Open(Ui ui, Transform stage, string file, float wider)
@@ -30,6 +30,18 @@ namespace Pal4.Game
         static bool Top(Atlas.Window w) => w.P.TryGetValue("AlwaysOnTop", out string v) && v.Equals("True", StringComparison.OrdinalIgnoreCase);
         static readonly Regex Hex = new Regex("[0-9A-Fa-f]{8}");
         static Color Tint(Atlas.Window w, string k, Color d) { if (!w.P.TryGetValue(k, out string v)) return d; Match m = Hex.Match(v); if (!m.Success) return d; uint c = uint.Parse(m.Value, NumberStyles.HexNumber); return new Color32((byte)(c >> 16), (byte)(c >> 8), (byte)c, (byte)(c >> 24)); }
+        /// The boxes of the layouts were made for the letters of the original font. Ours stand a little higher or lower in them, so the texts below are moved into the middle of what is drawn behind them: between two lines, on a band, in a ring. In points of the layout, measured on the pages.
+        static readonly (string file, Regex names, float x, float y)[] Nudges =
+        {
+            ("gameInfo", new Regex("^staticTimeInfo$"), 0, 1.8f), ("gameInfo", new Regex("^staticGameTimeInfo$"), 0, 0.8f), ("gameInfo", new Regex("^staticMoney$"), 0, 0.6f), ("RoleStateWindow", new Regex("^(jing|qi|shen)[1-4]$"), 0, -2), ("RoleStateWindow", new Regex("^RoleInfo[1-4]_[1-4]$"), 0, -2.7f),
+            ("PropertyWindow", new Regex("^PropertyDescription$"), 0, 1.9f), ("PropertyWindow", new Regex("^PropertyProp$"), 0, 1.2f), ("magicWindow", new Regex("^EditInfo$"), 0, 1.5f), ("magicWindow", new Regex("^EditProp$"), 0, 1.1f), ("magicWindow", new Regex("^StaticMagicName[0-5]$"), 0, -1.4f), ("SmithWindow", new Regex("^Edit(Equipment|Prescription)Info$"), 0, 1.4f), ("SmithWindow", new Regex("^Edit(Equipment|Prescription)Attr$"), 0, 1.9f),
+            ("MissionWindow", new Regex("^EditDescription$"), 0, 2.1f), ("TradeWindow", new Regex("^EditDescription$"), 0, 2.1f), ("TradeWindow", new Regex("^EditProp$"), 0, 1.9f), ("SystemSetting", new Regex("^StaticInfo[0-9]+$"), 0, -2.3f),
+            ("EquipmentWindow", new Regex("^StaticDescription$"), 0, 0.4f), ("EquipmentWindow", new Regex("^StaticProperty$"), 0, 2.2f), ("EquipmentWindow", new Regex("^StaticAttr([1-8])$"), 0, 2.7f), ("EquipmentWindow", new Regex("^StaticAttr(9|10)$"), 0, 1.4f)
+        };
+        void Settle(string file) { foreach (var n in Nudges) if (n.file.Equals(file, StringComparison.OrdinalIgnoreCase)) foreach (var t in _texts) if (n.names.IsMatch(t.Key)) Shift(t.Value, n.x, n.y); }
+        static void Shift(Text t, float x, float y) { Ruled r = t.GetComponent<Ruled>(); if (r != null) r.Top += y; else y = -y; t.rectTransform.anchoredPosition += new Vector2(x, r != null ? 0 : y); }
+        /// Puts a text into the middle of a place in the box around its control.
+        public void Centre(string n, float x, float y) { Text t = Label(n); RectTransform a = At(n); if (t == null || a == null) return; t.alignment = TextAnchor.MiddleCenter; RectTransform r = t.rectTransform; r.anchoredPosition = new Vector2(x - a.anchoredPosition.x - r.sizeDelta.x / 2, r.sizeDelta.y / 2 - y - a.anchoredPosition.y); }
         readonly Dictionary<Atlas.Window, RectTransform> _made = new Dictionary<Atlas.Window, RectTransform>();
         void Build(Atlas.Window w, Transform parent)
         {

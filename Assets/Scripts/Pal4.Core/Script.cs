@@ -89,6 +89,18 @@ namespace Pal4.Core
             catch (Exception e) when (!(e is ScriptException)) { throw new ScriptException($"{Where} op {_f.Code[Math.Max(0, _pc - 1)].Op}: {e.Message}"); }
             return Finished;
         }
+        /// Looks ahead without running anything: which service has to do with somebody of the place, or with one of the party, next; empty when none has. Leaves tells that it takes them away or puts them elsewhere.
+        public string Next(string npc, int player, out bool leaves)
+        {
+            leaves = false; if (_f == null) return ""; CsbInstruction[] c = _f.Code; bool Zero(int i) => i >= 0 && (c[i].Op == 63 || c[i].Op == 2 && (uint)c[i].Operand == 0); int named = -1;
+            for (int i = _pc; i < c.Length; i++)
+            {
+                if (c[i].Op == 90 && npc != null && npc.Equals(_m.Module.Strings[(int)((uint)c[i].Operand & 65535)], StringComparison.OrdinalIgnoreCase)) named = i; if (c[i].Op != 97 || !GameFunctions.All.TryGetValue(-(int)(uint)c[i].Operand, out GameFunction g)) continue; string n = g.Name; int was = named; named = -1;
+                if (npc != null ? was < 0 : !n.StartsWith("giPlayer", StringComparison.Ordinal) || n.Contains("Current") || n.Contains("Team") || i == 0 || !(player == 0 && Zero(i - 1) || c[i - 1].Op == 2 && (int)(uint)c[i - 1].Operand == player)) continue;
+                leaves = n == "giSetNpcVisible" ? Zero(was - 1) : n == "giPlayerSetVisible" ? Zero(i - 2) : n.StartsWith("giNpcSetPos", StringComparison.Ordinal) || n.StartsWith("giPlayerSetPos", StringComparison.Ordinal); return n;
+            }
+            return "";
+        }
         void Push(Cell c) { if (_sp == 0) throw new ScriptException("stack overflow"); _st[--_sp] = c; }
         Cell Pop() { if (_sp >= StackSize) throw new ScriptException("stack underflow"); Cell c = _st[_sp]; _st[_sp++] = default; return c; }
         static uint Num(Cell c) => c.K == Kind.Num ? c.N : throw new ScriptException("number expected, got " + c.K);
@@ -116,9 +128,11 @@ namespace Pal4.Core
             }
             if (!GameFunctions.All.TryGetValue(id, out GameFunction g)) throw new ScriptException("unknown service " + id);
             var a2 = new object[g.Args.Length]; for (int i = 0; i < a2.Length; i++) switch (g.Args[i]) { case ArgType.Int: a2[i] = PopI(); break; case ArgType.Bool: a2[i] = (PopN() & 255) != 0; break; case ArgType.Float: a2[i] = PopF(); break; case ArgType.Double: a2[i] = PopD(); break; default: a2[i] = Text(Pop()).V; break; }
-            object r = _host.Invoke(new ScriptArgs { Id = id, Values = a2 }, out _wait);
+            Service = g.Name; object r = _host.Invoke(new ScriptArgs { Id = id, Values = a2 }, out _wait);
             switch (g.Result) { case 'i': _ret = (uint)Convert.ToInt32(r ?? 0); break; case 'b': _ret = r is bool x && x ? 1u : 0u; break; case 'f': _ret = Bits(Convert.ToSingle(r ?? 0f)); break; case 's': _obj = new Str { V = r as string ?? "" }; break; }
         }
+        /// What was asked of the game last.
+        public string Service = "";
         /// For the tests: the conditions before this instruction are passed over, whatever they say.
         public int From;
         void Step(CsbInstruction i)

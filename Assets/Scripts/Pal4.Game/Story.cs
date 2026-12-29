@@ -29,7 +29,7 @@ namespace Pal4.Game
             if (_held >= Need + Grace) { _held = 0; _armed = false; Skip(); }
             _g.Ui.Hold(_held > Grace ? Mathf.Clamp01((_held - Grace) / Need) : 0, Film ? "过场动画" : "剧情"); if (Skipping) Hurry(); else Pace(); if (!Skipping) Auto(dt);
         }
-        void Skip() { Skips++; Debug.Log("[story] skip"); if (Film && !_g.Scripts.Busy) { Films++; _g.Movie.Close(); return; } Skipping = true; _end = Time.realtimeSinceStartup + 90; _g.Sound.Hush = true; _g.Sound.StopVoice(); _g.Sound.StopEffects(); _g.Ui.CloseTalk(); _g.Ui.Cover(true); Hurry(); }
+        internal void Skip() { Skips++; Debug.Log("[story] skip"); if (Film && !_g.Scripts.Busy) { Films++; _g.Movie.Close(); return; } Skipping = true; _end = Time.realtimeSinceStartup + 90; _g.Sound.Hush = true; _g.Sound.StopVoice(); _g.Sound.StopEffects(); _g.Ui.CloseTalk(); _g.Ui.Cover(true); Hurry(); }
         /// The scripts run on as they always do, only much faster and behind a dark picture, so that everything they change is changed.
         void Hurry()
         {
