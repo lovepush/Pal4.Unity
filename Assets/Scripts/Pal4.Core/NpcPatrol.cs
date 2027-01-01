@@ -122,47 +122,48 @@ namespace Pal4.Core
         public string PathWayId = "NOPathWay";
         public readonly List<NpcBehaviorChoice> Choices = new List<NpcBehaviorChoice>();
 
-        public static NpcBehaviorGroup Parse(XmlNode behaviorRoot)
+        /// Monsters have the same groups under names of their own: MSTINFO in place of NPCINFO, MST in place of NPC, and no way on which they only seek (type 4).
+        public static NpcBehaviorGroup Parse(XmlNode behaviorRoot, string info = "NPCINFO", string who = "NPC")
         {
             if (behaviorRoot == null || behaviorRoot.Children.Count == 0) return null;
             XmlNode g = behaviorRoot.Children[0];
-            int mode = (int)g.Float("NPCINFO_Behavior_GroupMode", 3);
+            int mode = (int)g.Float(info + "_Behavior_GroupMode", 3);
             if (mode == 3) return null;
-            var result = new NpcBehaviorGroup { Mode = mode, PathWayId = g.Text("NPCINFO_Behavior_GroupPathWayID", "NOPathWay") };
+            var result = new NpcBehaviorGroup { Mode = mode, PathWayId = g.Text(info + "_Behavior_GroupPathWayID", "NOPathWay") };
             foreach (XmlNode child in g.Children)
             {
-                int type = (int)child.Float("NPCINFO_Behavior_ObjectType", -1);
-                int prop = (int)child.Float("NPCINFO_Behavior_ObjectProportion", -1);
-                int waitMode = (int)child.Float("NPCINFO_Behavior_ObjectWaitMode", 0);
-                float waitTime = child.Float("NPCINFO_Behavior_ObjectWaitTime", -1f);
-                float expectTime = child.Float("NPCINFO_Behavior_ObjectExpectTime", -1f);
+                int type = (int)child.Float(info + "_Behavior_ObjectType", -1);
+                int prop = (int)child.Float(info + "_Behavior_ObjectProportion", -1);
+                int waitMode = (int)child.Float(info + "_Behavior_ObjectWaitMode", 0);
+                float waitTime = child.Float(info + "_Behavior_ObjectWaitTime", -1f);
+                float expectTime = child.Float(info + "_Behavior_ObjectExpectTime", -1f);
                 if (type < 0 || prop < 0 || waitMode <= 0) return null;
-                int classId = type >= 0 && type <= 4 ? type : -1;
+                int classId = type >= 0 && type <= (who == "NPC" ? 4 : 3) ? type : -1;
                 var choice = new NpcBehaviorChoice { ClassId = classId, Proportion = prop, WaitMode = waitMode, WaitTime = waitTime, ExpectTime = expectTime };
-                XmlNode p = child.Child("AAB_NPC_parameters");
+                XmlNode p = child.Child("AAB_" + who + "_parameters");
                 if (p != null)
                 {
                     if (classId == 0)
                     {
-                        choice.MaxSpeed = p.Float("AABPedestrian_NPC_walk_max_speed", 0f);
-                        choice.MaxForce = p.Float("AABPedestrian_NPC_walk_max_force", 0f);
-                        choice.PathFollow = (int)p.Float("AABPedestrian_NPC_walk_pathfollow", 0) > 0;
+                        choice.MaxSpeed = p.Float("AABPedestrian_" + who + "_walk_max_speed", 0f);
+                        choice.MaxForce = p.Float("AABPedestrian_" + who + "_walk_max_force", 0f);
+                        choice.PathFollow = (int)p.Float("AABPedestrian_" + who + "_walk_pathfollow", 0) > 0;
                     }
                     else if (classId == 1)
                     {
-                        choice.MaxSpeed = p.Float("AABPedestrian_NPC_run_max_speed", 0f);
-                        choice.MaxForce = p.Float("AABPedestrian_NPC_run_max_force", 0f);
-                        choice.PathFollow = (int)p.Float("AABPedestrian_NPC_walk_pathfollow", 0) > 0;
+                        choice.MaxSpeed = p.Float("AABPedestrian_" + who + "_run_max_speed", 0f);
+                        choice.MaxForce = p.Float("AABPedestrian_" + who + "_run_max_force", 0f);
+                        choice.PathFollow = (int)p.Float("AABPedestrian_" + who + "_walk_pathfollow", 0) > 0;
                     }
                     else if (classId == 3)
                     {
-                        choice.MaxSpeed = p.Float("AABWander_NPC_max_speed", 0f);
-                        choice.MaxForce = p.Float("AABWander_NPC_max_force", 0f);
-                        choice.MaxRange = p.Float("AABWander_NPC_max_range", 0f);
+                        choice.MaxSpeed = p.Float("AABWander_" + who + "_max_speed", 0f);
+                        choice.MaxForce = p.Float("AABWander_" + who + "_max_force", 0f);
+                        choice.MaxRange = p.Float("AABWander_" + who + "_max_range", 0f);
                     }
                     else if (classId == 4)
                     {
-                        choice.MaxSpeed = p.Float("AABSeekOnPath_NPC_walk_max_speed", 0f);
+                        choice.MaxSpeed = p.Float("AABSeekOnPath_" + who + "_walk_max_speed", 0f);
                     }
                 }
                 result.Choices.Add(choice);
@@ -236,6 +237,8 @@ namespace Pal4.Core
         readonly Func<int> _rand15;
 
         public bool PrimeColdStartSpeed = true;
+        /// Monsters take more room than people when they walk.
+        public bool Beasts;
 
         public NpcPatrolWorld(IReadOnlyList<ScenePath> paths, Func<int> rand15 = null)
         {
@@ -837,7 +840,7 @@ namespace Pal4.Core
                 h.Path = _world.FindPath(_group.PathWayId);
                 h.MaxSpeed = paramChoice.MaxSpeed;
                 h.MaxForce = paramChoice.MaxForce;
-                h.Radius = actorRadius * (kind == 1 ? 1.5f : 1.0f);
+                h.Radius = actorRadius * (kind == 1 || _world.Beasts ? 1.5f : 1.0f);
                 h.Speed = Memory.Speed;
                 // OpenPAL4 SceneNpcBehavior::Action::Enter: prime cold-start C02 speed when patrol begins.
                 if (_world.PrimeColdStartSpeed && kind == 0 && h.Path != null && h.Speed == 0f && h.MaxSpeed > 0f)

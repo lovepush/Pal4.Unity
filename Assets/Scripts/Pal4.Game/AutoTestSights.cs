@@ -13,6 +13,7 @@ namespace Pal4.Game
 {
     public sealed partial class AutoTest
     {
+        /// (the name ! stands for everything that has no picture at all)
         /// -sights Q03/Q03S [-names tiezeju,qizi] [-look x,y,z,x,y,z;...] [-progress 21900] [-far 260]: looks at whatever wears such a texture from four sides, and from the given points; tells how it is drawn.
         IEnumerator SightsTest()
         {
@@ -30,10 +31,10 @@ namespace Pal4.Game
                 {
                     int seen = 0; foreach (Renderer r in s.GetComponentsInChildren<Renderer>(true))
                     {
-                        Material[] all = r.sharedMaterials; int k = Array.FindIndex(all, m => m != null && m.HasProperty("_MainTex") && m.mainTexture != null && m.mainTexture.name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0); if (k < 0) continue; Material mat = all[k]; Mesh mesh = r is SkinnedMeshRenderer q ? q.sharedMesh : r.GetComponent<MeshFilter>()?.sharedMesh; Bounds box = r.bounds;
+                        Material[] all = r.sharedMaterials; int k = Array.FindIndex(all, m => m != null && m.HasProperty("_MainTex") && (name == "!" ? m.mainTexture == null && r.enabled && r.gameObject.activeInHierarchy : m.mainTexture != null && m.mainTexture.name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)); if (k < 0) continue; Material mat = all[k]; Mesh mesh = r is SkinnedMeshRenderer q ? q.sharedMesh : r.GetComponent<MeshFilter>()?.sharedMesh; Bounds box = r.bounds;
                         if (mesh != null && mesh.isReadable && k < mesh.subMeshCount) { Vector3[] vs = mesh.vertices; bool first = true; foreach (int i in mesh.GetIndices(k)) { Vector3 w = r.transform.TransformPoint(vs[i]); if (first) { box = new Bounds(w, Vector3.zero); first = false; } else box.Encapsulate(w); } }
-                        Note(FormattableString.Invariant($"  {name}: {r.transform.parent?.name}/{r.name} on {r.enabled && r.gameObject.activeInHierarchy} shader {mat.shader.name} queue {mat.renderQueue} texture {mat.mainTexture.name} {mat.mainTexture.width}x{mat.mainTexture.height} color {(mat.HasProperty("_Color") ? mat.color.ToString() : "-")} normals {mesh?.normals?.Length} colors {mesh?.colors32?.Length} first {(mesh != null && mesh.isReadable && mesh.colors32.Length > 0 ? mesh.colors32[mesh.GetIndices(k)[0]].ToString() : "-")} keys {string.Join(" ", mat.shaderKeywords)} box {box.min:0} {box.max:0}"));
-                        if (seen++ >= 3) continue; float far = float.Parse(Arg("-far") ?? "0", CultureInfo.InvariantCulture); if (far <= 0) far = Mathf.Clamp(box.extents.magnitude * 2.6f, 90, 900); for (int a = 0; a < 4; a++) { Vector3 d = Quaternion.Euler(0, a * 90 + 20, 0) * Vector3.forward; _g.Rig.Fix(box.center + d * far + Vector3.up * far * 0.15f, box.center); yield return Wait(4); yield return Shot($"{tag}_{name}_{seen}_{a}"); }
+                        Note(FormattableString.Invariant($"  {name}: {r.transform.parent?.name}/{r.name} on {r.enabled && r.gameObject.activeInHierarchy} shader {mat.shader.name} queue {mat.renderQueue} texture {mat.mainTexture?.name ?? "none"} {mat.mainTexture?.width}x{mat.mainTexture?.height} color {(mat.HasProperty("_Color") ? mat.color.ToString() : "-")} normals {mesh?.normals?.Length} colors {mesh?.colors32?.Length} first {(mesh != null && mesh.isReadable && mesh.colors32.Length > 0 ? mesh.colors32[mesh.GetIndices(k)[0]].ToString() : "-")} keys {string.Join(" ", mat.shaderKeywords)} box {box.min:0} {box.max:0}"));
+                        if (seen++ >= 3) continue; float far = float.Parse(Arg("-far") ?? "0", CultureInfo.InvariantCulture); if (far <= 0) far = Mathf.Clamp(box.extents.magnitude * 2.6f, 90, 900); for (int a = 0; a < 4; a++) { Vector3 d = Quaternion.Euler(0, a * 90 + 20, 0) * Vector3.forward; _g.Rig.Fix(box.center + d * far + Vector3.up * far * 0.15f, box.center); yield return Wait(4); yield return Shot($"{tag}_{(name == "!" ? "bare" : name)}_{seen}_{a}"); }
                     }
                     if (seen == 0) Note($"  nothing wears {name} in {place}");
                 }

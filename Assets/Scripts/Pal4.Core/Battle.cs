@@ -8,9 +8,9 @@ using Row = Pal4.Core.CombatTables.Row;
 namespace Pal4.Core
 {
     public enum BattleCommand { Attack, Defend, Stunt, Magic, Item, Flee }
-    public enum BattleEventKind { Turn, Attack, Cast, Item, Damage, Heal, Mana, Miss, FendOff, Immune, StatusOn, StatusOff, Defend, Flee, FleeFailed, Death, Revive, Protect, /* the next blow of the same action */ Blow, /* a skill shows the effect of its row on the target */ Effect, Joint, JointOffer, Counter, StealItem, StealMoney, StealFailed, /* the purse of the party became fuller or emptier; the value has the sign */ Purse, Summon, /* one of the monsters that waited comes in for one that is gone */ Enter, Transform, Pass }
+    public enum BattleEventKind { Turn, Attack, Cast, Item, Damage, Heal, Mana, Miss, FendOff, Immune, StatusOn, StatusOff, Defend, Flee, FleeFailed, Death, Revive, Protect, /* the next blow of the same action */ Blow, /* a skill shows the effect of its row on the target */ Effect, Joint, JointOffer, Counter, StealItem, StealMoney, StealFailed, /* the purse of the party became fuller or emptier; the value has the sign */ Purse, Summon, /* one of the monsters that waited comes in for one that is gone */ Enter, Transform, Pass, /* a skill or a thing filled or emptied it */ Rage }
     /// <summary>One visible step of a battle; the view plays them in order.</summary>
-    public sealed class BattleEvent { public BattleEventKind Kind; public Fighter Actor, Target; public int Value, Id; public bool Critical; public Row Row; }
+    public sealed class BattleEvent { public BattleEventKind Kind; public Fighter Actor, Target; public int Value, Id; public bool Critical; public Row Row; /* what the same moment gives or takes besides: a blow fills the rage of both, a skill has its price */ public List<(Fighter who, int rage, int mp)> Also; public void Adds(Fighter who, int rage, int mp) { if (rage != 0 || mp != 0) (Also ??= new List<(Fighter, int, int)>()).Add((who, rage, mp)); } }
     /// <summary>What a battle needs from the party's bag.</summary>
     public interface IBattleBag { int Count(int id); void Add(int id, int count); int Money { get; set; } }
 
@@ -117,12 +117,19 @@ namespace Pal4.Core
             /* one of a kind: the old one goes, and that is told, or its picture would stay for ever. What somebody wears or is born with only steps back. */ int mutex = s.I("MUTEX_ID"); foreach (Fighter.Effect e in target.Effects.FindAll(e => e.Skill.I("ID") == skill || mutex != 0 && e.Skill.I("MUTEX_ID") == mutex && !target.Passive.Contains(e.Skill.I("ID")))) { target.Effects.Remove(e); _b.Emit(BattleEventKind.StatusOff, target, target, 0, e.Skill.I("ID"), e.Skill); } target.Effects.Add(new Fighter.Effect { Skill = s, Source = source }); target.Rebuild(); _b.Emit(BattleEventKind.StatusOn, source, target, 0, skill, s);
         }
         public void Remove(Fighter f, Predicate<Fighter.Effect> which) { foreach (Fighter.Effect e in f.Effects.FindAll(which)) { f.Effects.Remove(e); _b.Emit(BattleEventKind.StatusOff, f, f, 0, e.Skill.I("ID"), e.Skill); } f.Rebuild(); }
-        public void Trigger(Fighter owner, int trigger, Fighter target) { foreach (Fighter.Effect e in owner.Effects.ToArray()) if (e.Skill.I("TRIGER") == trigger && owner.Effects.Contains(e)) Run(e.Skill.I("ID"), owner, target); }
+        /// <summary>Whether a skill fills the rage, by itself or by one it leads to.</summary>
+        bool Fills(int skill, int depth = 0)
+        {
+            Row s = skill == 0 || depth > 8 ? null : _b.Tables.Find("Skill", skill); if (s == null) return false; int f = s.I("FUNCTION"); if (f == 9100 || f == 9111 || f == 9118) for (int k = 4; k <= 7; k += 3) if (N(s, k) == 3 && P(s, k + 1) > 0) return true;
+            if (f == 9000 || f == 9119 || f == 9133) for (int i = 2; i <= 9; i++) if (Fills(N(s, i), depth + 1)) return true; return Fills(s.I("ATTACHED_SKILL"), depth + 1);
+        }
+        /// <param name="vain">The blow has done nothing: what would fill the rage stays away.</param>
+        public void Trigger(Fighter owner, int trigger, Fighter target, bool vain = false) { foreach (Fighter.Effect e in owner.Effects.ToArray()) if (e.Skill.I("TRIGER") == trigger && owner.Effects.Contains(e) && !(vain && Fills(e.Skill.I("ID")))) Run(e.Skill.I("ID"), owner, target); }
         static bool Sets(Row s, int group, int value) { if (s.I("FUNCTION") != 9100) return false; for (int k = 4; k <= 7; k += 3) if (N(s, k) == group && (value == 0 || N(s, k + 1) == value)) return true; return false; }
         internal void Cure(Fighter f, int group, int value = 0) => Remove(f, e => Sets(e.Skill, group, value) || group == 39 && (value == 0 ? e.Skill.I("MUTEX_ID") == 39 : e.Skill.I("ID") == 17005 + value));
         void Outcome(Fighter t, int id, float scale, int mode, Fighter source)
         {
-            if (id == 0) return; float v = Amount(t, id, scale, mode); if (id == 2) { if (v > 0) v *= t.Param[2]; if (mode == 2) v -= t.Hp; _b.ChangeHp(source, t, (int)v, false, false); } else if (id == 6) { if (v > 0) v *= t.Param[3]; _b.ChangeMp(source, t, (int)v); }
+            if (id == 0) return; float v = Amount(t, id, scale, mode); if (id == 2) { if (v > 0) v *= t.Param[2]; if (mode == 2) v -= t.Hp; _b.ChangeHp(source, t, (int)v, false, false); } else if (id == 6) { if (v > 0) v *= t.Param[3]; _b.ChangeMp(source, t, (int)v); } else if (id == 3) { int had = t.Rage; t.SetProperty(id, mode == 2 ? v : had + v); if (t.Rage != had) _b.Emit(BattleEventKind.Rage, source, t, t.Rage - had); }
             else if (id == 43 && mode == 2 && (int)scale != 3) _b.Revive(source, t); else t.SetProperty(id, mode == 2 ? v : t.Property(id) + v);
         }
         bool Passes(Row s) => _b.Formulas.Roll() <= P(s, 1);
@@ -198,7 +205,7 @@ namespace Pal4.Core
         public Battle(CombatTables t, Func<int> random, IBattleBag bag) { Tables = t; Formulas = new CombatFormulas(t, random); Bag = bag; Skills = new BattleSkills(this); _config.AddRange(t.All("AiConfig")); _property.AddRange(t.All("AiProperty")); }
         public IEnumerable<Fighter> All => Party.Concat(Enemies); public List<Fighter> Side(Fighter f) => f.IsPlayer ? Party : Enemies; public List<Fighter> Other(Fighter f) => f.IsPlayer ? Enemies : Party;
         public bool Won => _ruled == 1 || _ruled == null && _waiting.Count == 0 && !Enemies.Any(f => f.Active); public bool Lost => _ruled == 0 || _ruled == null && !Party.Any(f => f.Active) && !Fled; public bool Over => Won || Fled || Lost;
-        internal void Emit(BattleEventKind k, Fighter a, Fighter t, int value = 0, int id = 0, Row row = null, bool critical = false) => Events.Enqueue(new BattleEvent { Kind = k, Actor = a, Target = t, Value = value, Id = id, Row = row, Critical = critical });
+        /* the first one since it was emptied */ BattleEvent _first; internal BattleEvent Emit(BattleEventKind k, Fighter a, Fighter t, int value = 0, int id = 0, Row row = null, bool critical = false) { var e = new BattleEvent { Kind = k, Actor = a, Target = t, Value = value, Id = id, Row = row, Critical = critical }; Events.Enqueue(e); _first ??= e; return e; }
         public void Join(Fighter f) { f.Tables = Tables; f.Slot = _slot++; if (!f.IsPlayer && f.Place < 0) f.Place = Room(-1); Side(f).Add(f); bool full = f.Hp >= f.MaxHp; Settle(f); if (full && !f.IsPlayer) f.Hp = f.MaxHp; }
         /// <summary>As many monsters stand on the ground at once. All others of a fight wait and come in one by one, in their order, for those who have fallen or fled.</summary>
         public const int MaxEnemies = 6; readonly List<Fighter> _waiting = new List<Fighter>(); public IReadOnlyList<Fighter> Waiting => _waiting; /* the living, also those who still wait */ public int Foes => Enemies.Count(f => f.Active) + _waiting.Count;
@@ -290,10 +297,11 @@ namespace Pal4.Core
             if (!StatusRules.CanBeHit(t) || StatusRules.Blocks(t, false)) { Emit(BattleEventKind.Immune, a, t); return; } bool critical = Formulas.Roll() < Formulas.CriticalRate(a, t), asleep = t.Status[1] == 4;
             if (!critical) { if (!asleep && Formulas.Roll() < Formulas.FendOffRate(t)) { Emit(BattleEventKind.FendOff, a, t); ChangeHp(a, t, -1, false, true, false, false); return; } if (!sure && !asleep && Formulas.Roll() >= Formulas.HitRate(a, t)) { Emit(BattleEventKind.Miss, a, t); return; } }
             CombatDamage d = Formulas.Normal(a, t, critical, sure); bool mirrored = StatusRules.ReflectsPhysical(t);
-            ChangeHp(a, t, -(int)d.Main, critical, true); if (!mirrored && t.Active && !a.Ranged && (int)d.Reflected > 0) ChangeHp(t, a, -(int)d.Reflected, false, false);
-            if (a.IsPlayer != t.IsPlayer) { AddRage(a, (int)(a.Stats[Stat.RageGain] * rage)); AddRage(t, (int)(a.AddedRage * rage)); } if (!mirrored && asleep && t.Active) Skills.Cure(t, 40, 4); Skills.Trigger(a, 4, t); Skills.Trigger(a, 13, a); if (!mirrored && t.Active) { Skills.Trigger(t, 3, t); Skills.Trigger(t, 12, a); }
+            _first = null; ChangeHp(a, t, -(int)d.Main, critical, true); BattleEvent blow = _first; if (!mirrored && t.Active && !a.Ranged && (int)d.Reflected > 0) ChangeHp(t, a, -(int)d.Reflected, false, false);
+            /* wished by the user, the original gives it all the same: no rage for the party from a blow a monster is immune to, also none from what a weapon gives for a hit */ bool vain = a.IsPlayer && !t.IsPlayer && blow != null && blow.Kind == BattleEventKind.Immune;
+            if (a.IsPlayer != t.IsPlayer) { /* told together with the blow, as in the original */ if (!vain) AddRage(a, (int)(a.Stats[Stat.RageGain] * rage), blow); AddRage(t, (int)(a.AddedRage * rage), blow); } if (!mirrored && asleep && t.Active) Skills.Cure(t, 40, 4); Skills.Trigger(a, 4, t); Skills.Trigger(a, 13, a, vain); if (!mirrored && t.Active) { Skills.Trigger(t, 3, t); Skills.Trigger(t, 12, a); }
         }
-        internal void GiveRage(Fighter f, int n) => AddRage(f, n); static void AddRage(Fighter f, int n) { if (f.Active) f.Rage = Math.Max(0, Math.Min(BattleSkills.MaxRage, f.Rage + n)); }
+        void AddRage(Fighter f, int n, BattleEvent with) { if (!f.Active) return; int had = f.Rage; f.Rage = Math.Max(0, Math.Min(BattleSkills.MaxRage, had + n)); if (with != null) with.Adds(f, f.Rage - had, 0); else if (f.Rage != had) Emit(BattleEventKind.Rage, f, f, f.Rage - had); }
         /// <summary>A companion may take the blow for a badly hurt party member.</summary>
         Fighter Protect(Fighter a, Fighter t)
         {
@@ -313,8 +321,8 @@ namespace Pal4.Core
         public void Cast(Fighter a, Row r, bool magic, Fighter chosen)
         {
             if (!CanUseSkill(a, r, magic)) { EndTurn(a); return; } bool dead = ForDead(r, "ATTACHED_SKILL"); List<Fighter> targets = Reach(a, r.I("TARGET"), chosen, dead);
-            bool free = CombatAids.Free && a.IsPlayer; if (magic) { if (!free) a.Mp -= r.I("CONSUMED_MP"); } else { if (!free) a.Rage -= r.I("CONSUMED_RAGE"); if (a.IsPlayer) { Bag.Money -= r.I("CONSUMED_MONEY"); for (int i = 1; i <= 5; i++) { int id = r.I("SCP_ID_" + i); if (id != 0) Bag.Add(id, -r.I("SCP_ID_" + i + "_NUMBER")); } } }
-            Emit(BattleEventKind.Cast, a, targets.FirstOrDefault(), magic ? 1 : 0, r.I("ID"), r); int n = BlowsOf(a, r, magic), elem = magic ? r.I("FELEMENTS") : -1; bool offensive = r.I("AI_CMD_TYPE") == 0;
+            bool free = CombatAids.Free && a.IsPlayer; int mp = a.Mp, rage = a.Rage; if (magic) { if (!free) a.Mp -= r.I("CONSUMED_MP"); } else { if (!free) a.Rage -= r.I("CONSUMED_RAGE"); if (a.IsPlayer) { Bag.Money -= r.I("CONSUMED_MONEY"); for (int i = 1; i <= 5; i++) { int id = r.I("SCP_ID_" + i); if (id != 0) Bag.Add(id, -r.I("SCP_ID_" + i + "_NUMBER")); } } }
+            Emit(BattleEventKind.Cast, a, targets.FirstOrDefault(), magic ? 1 : 0, r.I("ID"), r).Adds(a, a.Rage - rage, a.Mp - mp); int n = BlowsOf(a, r, magic), elem = magic ? r.I("FELEMENTS") : -1;
             for (int i = 0; i < n && a.Active; i++)
             {
                 if (i > 0) { if (Over || !dead && !targets.Any(x => x.Active)) break; Emit(BattleEventKind.Blow, a, targets.FirstOrDefault(), i); }
@@ -325,7 +333,7 @@ namespace Pal4.Core
                     if (magic && t.IsPlayer != a.IsPlayer && StatusRules.Blocks(t, true)) { Emit(BattleEventKind.Immune, a, t); continue; }
                     if (t.IsPlayer != a.IsPlayer && Formulas.Roll() >= Formulas.HitRate(a, t) + r.F("HIT_EXTRA")) { Emit(BattleEventKind.Miss, a, t); continue; }
                     Wake(a, t); Skills.Run(r.I("ATTACHED_SKILL"), a, t);
-                    if (t.Active && t.IsPlayer != a.IsPlayer) { if (magic && elem >= 0 && elem < 5) Skills.Trigger(t, 7 + elem, t); if (offensive && t.Active) Skills.Trigger(t, 12, a); }
+                    if (t.Active && magic && elem >= 0 && elem < 5) Skills.Trigger(t, 7 + elem, t); if (t.Active && (r.I("TARGET") == 2 || r.I("TARGET") == 4)) Skills.Trigger(t, 12, a);
                 }
             }
             EndTurn(a);
@@ -343,7 +351,7 @@ namespace Pal4.Core
         {
             var o = Other(a).Where(f => f.Active).ToList(); float luck = o.Count == 0 ? 0 : o.Sum(f => f.Stats[Stat.Luck]) / o.Count; bool ok = CanFlee && !(a.IsPlayer && o.Any(f => f.Boss)) && Formulas.Roll() < Formulas.FleeRate(a.Stats[Stat.Luck], luck); if (!ok) { a.Status[7] = 2; Emit(BattleEventKind.FleeFailed, a, a); } else if (a.IsPlayer) Escape(a); else { a.Gone = true; Emit(BattleEventKind.Flee, a, a); } EndTurn(a);
         }
-        internal void Escape(Fighter a) { /* nobody runs from a boss */ if (!CanFlee || a.IsPlayer && Enemies.Any(f => f.Boss)) { Emit(BattleEventKind.FleeFailed, a, a); return; } if (a.IsPlayer) Fled = true; else a.Gone = true; Emit(BattleEventKind.Flee, a, a); }
+        public void Escape(Fighter a) { /* nobody runs from a boss */ if (!CanFlee || a.IsPlayer && Enemies.Any(f => f.Boss)) { Emit(BattleEventKind.FleeFailed, a, a); return; } if (a.IsPlayer) Fled = true; else a.Gone = true; Emit(BattleEventKind.Flee, a, a); }
 
         internal void ChangeHp(Fighter a, Fighter t, int delta, bool critical, bool attack, bool elemental = false, bool wounded = true)
         {
@@ -417,10 +425,15 @@ namespace Pal4.Core
             if (kind == 2) l = l.Where(x => x.Hp < x.MaxHp).ToList(); if (l.Count == 0) return null; if (p == null) return l[Formulas.Pick(l.Count)]; float roll = Formulas.Roll(), sum = p.F("APA_FOR_ASSIGN_TARGET"); if (roll < sum) { int id = (int)p.F("APA_ASSIGN_TARGET"); Fighter named = l.FirstOrDefault(x => x.Id == id); if (named != null) return named; } else if (roll < sum + p.F("APA_FOR_THE_DANGEROUS")) return l.OrderBy(x => x.Hp).First(); return l[Formulas.Pick(l.Count)];
         }
 
+        /// <summary>What a beaten monster leaves is written in its row. A boss that changes its shape when it is badly hurt does so only when its turn comes; whoever fells it before that gets what the last shape would have left. The original gives nothing then, and the quest that needs it could never be finished.</summary>
+        Row Leaves(Fighter m)
+        {
+            foreach (int p in m.Passive) { Row s = Tables.Find("Skill", p); for (int i = 0; s != null && i < 16; i++) { if (s.I("FUNCTION") == 9125 && s.F("SKILL_PARAM_1") == 0) { Row last = Tables.Find("Monster", s.I("SKILL_PARAM_3")); if (last != null) return last; } int next = s.I("ATTACHED_SKILL"); s = next == 0 ? null : Tables.Find("Skill", next); } } return m.Row;
+        }
         /// <summary>Rolls drops and money of the beaten monsters; returns their experience.</summary>
         public int CollectLoot()
         {
-            int exp = 0; foreach (Fighter m in Enemies) { if (!m.Dead || m.Row == null) continue; exp += m.Row.I("CA_EXPERIENCE"); LootMoney += (int)Formulas.Range(m.Row.I("MA_MIN_DROP_MONEY"), m.Row.I("MA_MAX_DROP_MONEY")); for (int i = 1; i <= 4; i++) { int id = m.Row.I("MDT_" + i + "_ID"); if (id != 0 && Formulas.Roll() <= m.Row.F("MDT_" + i + "_RATE")) AddLoot(id); } } return exp;
+            int exp = 0; foreach (Fighter m in Enemies) { if (!m.Dead || m.Row == null) continue; Row r = Leaves(m); exp += r.I("CA_EXPERIENCE"); LootMoney += (int)Formulas.Range(r.I("MA_MIN_DROP_MONEY"), r.I("MA_MAX_DROP_MONEY")); for (int i = 1; i <= 4; i++) { int id = r.I("MDT_" + i + "_ID"); if (id != 0 && Formulas.Roll() <= r.F("MDT_" + i + "_RATE")) AddLoot(id); } } return exp;
         }
         /// <summary>The share of one member: the reserve and a quick fight bring a little less, the last blow a little more, the dead nothing.</summary>
         public int Share(int exp, Fighter f, bool quick) { if (f != null && f.Dead) return 0; double e = exp; if (f == null) e *= Tables.Formula(30); if (quick) e *= Tables.Formula(31); if (f != null && f == LastBlow) e *= 1.0 + Tables.Formula(29); return (int)e; }

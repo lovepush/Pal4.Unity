@@ -1,0 +1,28 @@
+{
+  "strength": 1,
+  "hair": [
+    { "models": ["101"], "texture": "101_3", "area": [0, 0, 1, 1] },
+    { "models": ["101"], "texture": "101_1", "area": [0.79, 0, 1, 0.63], "scalp": true },
+    { "models": ["102"], "texture": "102_3", "area": [0, 0, 1, 1] },
+    { "models": ["102"], "texture": "102_1", "area": [0.79, 0, 1, 0.63], "scalp": true },
+    { "models": ["103"], "texture": "103_3", "area": [0, 0, 1, 0.464] },
+    { "models": ["103"], "texture": "103_4", "area": [0, 0, 1, 0.463] },
+    { "models": ["103"], "texture": "103_1", "area": [0.79, 0, 1, 0.59], "scalp": true },
+    { "models": ["104"], "texture": "104_3", "area": [0, 0, 1, 0.464] },
+    { "models": ["104"], "texture": "104_1", "area": [0.79, 0, 1, 0.59], "scalp": true },
+    { "models": ["105"], "texture": "105_3", "area": [0, 0, 1, 1] },
+    { "models": ["105"], "texture": "105_1", "area": [0.78, 0, 1, 0.63], "scalp": true },
+    { "models": ["106"], "texture": "106_4", "area": [0, 0, 1, 0.694] },
+    { "models": ["106"], "texture": "106_1", "area": [0.78, 0.13, 1, 1], "scalp": true },
+    { "models": ["106"], "texture": "106_1", "area": [0.34, 0, 1, 0.075], "scalp": true },
+    { "models": ["107"], "texture": "107_4", "area": [0, 0, 1, 0.694] },
+    { "models": ["107"], "texture": "107_1", "area": [0.78, 0.13, 1, 1], "scalp": true },
+    { "models": ["107"], "texture": "107_1", "area": [0.34, 0, 1, 0.075], "scalp": true }
+  ],
+  "fur": [
+    { "models": ["101"], "texture": "101_5", "area": [0.04, 0, 0.93, 0.7], "width": 1.0, "length": 1.45 },
+    { "models": ["101"], "texture": "101_2", "area": [0.19, 0, 1, 0.388], "width": 1.0, "length": 1.45, "density": 1.8, "scalp": false },
+    { "models": ["101"], "texture": "101_2", "area": [0, 0.388, 0.815, 1], "width": 1.0, "length": 1.45, "density": 1.8, "scalp": false },
+    { "models": ["101"], "texture": "101_2", "area": [0.815, 0.76, 1, 1], "width": 1.0, "length": 1.45, "density": 1.8, "scalp": false }
+  ]
+}

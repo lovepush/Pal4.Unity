@@ -28,7 +28,7 @@ namespace Pal4.Core
 
     public static class PackFiles
     {
-        public const string Manifest = "manifest.json", List = "sprites.txt", Sprites = "ui/sprites", Wind = "scene/wind", Wildlife = "scene/wildlife", Plants = "scene/plants", Surfaces = "scene/textures", Lights = "scene/surfaceart", Understory = "scene/understory", Litter = "scene/litter", Stones = "scene/stones", Borders = "scene/borders", Landform = "scene/landform", Outlines = "scene/geometry", Trees = "scene/trees", Clouds = "scene/clouds", Suffix = ".pal4pack", Game = "PAL4"; const string Early = "gamedatas/ui"; const int Format = 1, Longest = 1 << 20;
+        public const string Manifest = "manifest.json", List = "sprites.txt", Sprites = "ui/sprites", Wind = "scene/wind", Wildlife = "scene/wildlife", Plants = "scene/plants", Surfaces = "scene/textures", Lights = "scene/surfaceart", Understory = "scene/understory", Litter = "scene/litter", Stones = "scene/stones", Borders = "scene/borders", Landform = "scene/landform", Outlines = "scene/geometry", Trees = "scene/trees", Clouds = "scene/clouds", Hair = "actor/hair", Attire = "actor/attire", Hero = "actor/hero", Skins = "actor/skins", Suffix = ".pal4pack", Game = "PAL4"; const string Early = "gamedatas/ui"; const int Format = 1, Longest = 1 << 20;
         /// The sharper interface is a pack of its own. Until 0.9.0 it was a part of the program and had another name.
         public const string Hd = "Pal4.Unity.HD", Older = "openpal4"; public static bool Sharp(string id) => Hd.Equals(id, StringComparison.OrdinalIgnoreCase);
 
@@ -49,7 +49,11 @@ namespace Pal4.Core
             { Landform, new Target { Name = "山川重塑", Ready = true, Check = t => ShapeFile.Parse(t, true) } },
             { Outlines, new Target { Name = "山崖与建筑轮廓", Ready = true, Check = t => ShapeFile.Parse(t, false) } },
             { Trees, new Target { Name = "树木重制", Ready = true, Check = t => TreesFile.Parse(t) } },
-            { Clouds, new Target { Name = "体积云雾", Ready = true, Check = t => CloudsFile.Parse(t) } }
+            { Clouds, new Target { Name = "体积云雾", Ready = true, Check = t => CloudsFile.Parse(t) } },
+            { Hair, new Target { Name = "真实毛发", Ready = true, Check = t => HairFile.Parse(t) } },
+            { Attire, new Target { Name = "服装与饰物质感", Ready = true, Check = t => AttireFile.Parse(t) } },
+            { Hero, new Target { Name = "主角的皮肤、眼睛和动态", Ready = true, Check = t => HeroFile.Parse(t) } },
+            { Skins, new Target { Name = "主角的高清贴图", Ready = true, Check = t => HeroPictures.Parse(t) } }
         };
         /// What a part of the program is called, for the player.
         public static string NameOf(string target) => Targets.TryGetValue(target, out Target t) ? t.Name : target;
@@ -111,14 +115,14 @@ namespace Pal4.Core
         }
 
         // ---- which packs there are and which of them work
-        /// All packs in the order in which they are asked: the first one that has something wins. A pack that the order does not name comes after those it names; own packs come before those of the program.
-        public static List<Pack> Look(string builtIn, IEnumerable<string> homes, IList<string> order, Func<string, bool> wanted)
+        /// All packs in the order in which they are asked: the first one that has something wins. Own packs come before those of the program, whatever the order says; one that it does not name comes after those it names.
+        public static List<Pack> Look(string builtIn, IEnumerable<string> homes, IList<string> order, Func<Pack, bool> wanted)
         {
             var all = new List<Pack>(); var own = new List<Pack>(); if (builtIn != null) Gather(builtIn, own, new List<Pack>(), true);
             foreach (string home in homes) if (home != null) Gather(home, all, own, false);
             if (all.Any(p => Sharp(p.Id))) all.RemoveAll(p => p.Is(Older)); /* the same pack under its old name */ all.AddRange(own);
             int Rank(Pack p) { for (int i = 0; order != null && i < order.Count; i++) if (p.Is(order[i])) return i; return int.MaxValue; }
-            all = all.OrderBy(Rank).ToList(); foreach (Pack p in all) p.On = wanted(p.Id); Judge(all); return all;
+            all = all.OrderBy(p => p.BuiltIn).ThenBy(Rank).ToList(); foreach (Pack p in all) p.On = wanted(p); Judge(all); return all;
         }
         static void Gather(string home, List<Pack> into, List<Pack> reserved, bool builtIn)
         {
@@ -140,7 +144,7 @@ namespace Pal4.Core
             {
                 more = false; foreach (Pack p in all) if (p.On && p.Problem == null) foreach (string need in p.Requires)
                         {
-                            Pack q = all.Find(x => !x.Broken && x.Is(need)) ?? all.Find(x => x.Is(need)); if (q != null && q.Works) continue; p.Problem = q == null ? $"缺少需要的插件：{need}" : q.Problem != null ? $"需要的插件“{q.Title}”有问题" : $"需要先启用“{q.Title}”"; more = true; break;
+                            Pack q = all.Find(x => !x.Broken && x.Is(need)) ?? all.Find(x => x.Is(need)); if (q != null && q.Works) continue; p.Problem = q == null ? $"缺少需要的插件：{need}" : q.Problem != null ? $"需要的插件“{q.Title}”有问题" : q.BuiltIn ? $"需要先在画面设置里打开“{q.Title}”" : $"需要先启用“{q.Title}”"; more = true; break;
                         }
             }
         }

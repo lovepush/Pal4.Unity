@@ -28,6 +28,7 @@ Shader "Pal4/Wind"
     {
         Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Opaque" "AlwaysRenderMotionVectors" = "true" }
         UsePass "Pal4/Scene/FORWARD"
+        UsePass "Pal4/Scene/SOFT"
         UsePass "Pal4/Scene/DEPTHONLY"
         UsePass "Pal4/Scene/DEPTHNORMALS"
         UsePass "Pal4/Scene/SHADOWCASTER"

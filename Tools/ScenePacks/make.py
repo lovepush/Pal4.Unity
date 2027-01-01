@@ -74,6 +74,13 @@ def pack(id, title, about, target, files):
         if n.endswith('.json') and n not in names: os.remove(os.path.join(folder, n))
     print(id, len(entries), 'files for', sum(len(m) for m in same.values()), 'maps')
 
+def prints(maps):
+    """What takes the prints of feet, for the program itself: first what pictures.txt says, then the lines of treads.txt, which count more."""
+    first = '# The pictures of the ground that feet sink into: place, kind, pictures. Written by Tools/ScenePacks/make.py from pictures.txt and treads.txt; the last line that names a picture counts.\n'; soft = {k: k for k in ('turf', 'soil', 'sand', 'gravel', 'snow')}
+    lines = [f'{m}\t{k}\t' + '|'.join(l) + '\n' for m, p in maps.items() for k, l in kinds(p, soft).items()]; more = [l for l in open(os.path.join(HERE, 'treads.txt'), encoding='utf-8') if l.strip() and not l.startswith('#')]
+    with open(os.path.join(HERE, '..', '..', 'Assets', 'Resources', 'Footprints.txt'), 'w', encoding='utf-8', newline='\n') as f: f.write(first + ''.join(lines + more))
+    print('Footprints.txt', len(lines), 'and', len(more), 'lines')
+
 # walls of earth and roots: no layers of stone in them
 EARTHEN = {'M12/1'}
 
@@ -90,4 +97,5 @@ if __name__ == '__main__':
     pack('base-landform', '山川重塑', '把棱角分明的山坡、土丘和岩壁变得圆润自然；能走的地方保持原样。', 'scene/landform', {m: scatter(dict(rock=of(p, 'rock'), slope=of(p, 'turf', 'soil', 'sand', 'snow')), ['rock|slope']) for m, p in maps.items()})
     pack('base-cliffs', '山崖与建筑轮廓', '岩石的边缘不再是一条直线，房屋和台阶的棱角有磨损的窄边。', 'scene/geometry', {m: scatter(dict(rock=of(p, 'rock'), building=of(p, 'build', 'masonry', 'paving', 'wood')), ['rock|building']) for m, p in maps.items()})
     pack('base-trees', '树木重制', '枝叶弯曲交错、有前后层次和明暗，树干变圆并带有树皮纹理；树形和颜色不变。', 'scene/trees', forest())
+    prints(maps)
     import intro; intro.put()

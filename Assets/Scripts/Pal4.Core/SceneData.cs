@@ -44,6 +44,21 @@ namespace Pal4.Core
         public Vec3 ExtendEye => V("SCLD_Extend_eye"); public Vec3 ExtendLookAt => V("SCLD_Extend_lookat");
     }
 
+    /// The fog of a place, 21 bytes: whether there is any, its colour, how it grows, where it begins and ends, how dense it is.
+    public sealed class SceneFog
+    {
+        /* 1 with e, 2 with e and the square of the depth, 3 evenly from the start to the end */ public int Kind; public byte R, G, B; public float Start, End, Density;
+        /// How much of a thing is left at this depth.
+        public float Left(float z) { double l = Kind == 3 ? 1 - (z - (double)Start) / Math.Max(End - Start, 0.01) : Math.Exp(-(Kind == 2 ? (double)Density * z * (Density * z) : (double)Density * z)); return (float)Math.Min(1, Math.Max(0, l)); }
+        /// Nothing where the original has no fog: there is no record, or it is switched off.
+        public static SceneFog Read(byte[] b)
+        {
+            if (b == null) return null; if (b.Length < 21) throw new InvalidDataException($"fog: {b.Length} bytes"); if (b[0] == 0) return null; var r = new ByteReader(b) { Pos = 5 }; uint kind = r.U32(); var f = new SceneFog { Kind = (int)kind, B = b[1], G = b[2], R = b[3], Start = r.F32(), End = r.F32(), Density = r.F32() };
+            if (kind < 1 || kind > 3 || float.IsNaN(f.Start + f.End + f.Density) || float.IsInfinity(f.Start + f.End + f.Density)) throw new InvalidDataException($"fog of kind {kind}, {f.Start} to {f.End}, {f.Density}"); return f;
+        }
+        public override string ToString() => FormattableString.Invariant($"fog of kind {Kind}, colour {R},{G},{B}, from {Start:0} to {End:0}, {Density:0.######}");
+    }
+
     public static class SceneData
     {
         static void End(ByteReader r, string what) { if (r.Remaining != 0) throw new InvalidDataException($"{what}: {r.Remaining} trailing bytes"); }

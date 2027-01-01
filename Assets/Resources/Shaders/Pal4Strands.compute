@@ -1,0 +1,53 @@
+// Pal4.Unity - Copyright (C) 2026. GPL-3.0-or-later.
+// Hair and fur in motion: every point of a strand hangs on a spring at the place where the body of the original has it, so the hair style and its own movements stay.
+// It lags behind when somebody starts, stops or turns, sways in the wind (long hair further and slower than short hair), keeps its length and never sinks into the surface it grows on.
+#pragma kernel Step
+#define POINTS 16
+struct Rest { float3 p; uint bones; float3 n; uint weights; uint open; };
+StructuredBuffer<Rest> _Rest; StructuredBuffer<float4> _Bones; // three rows for each bone, from the resting body to the world
+StructuredBuffer<float4> _Kind; // of each strand: stiffness in hundredths (4096 more: it comes out of the skin) and an eighth of its width, a number of its own (below 0: which strand it goes along with and beside which part of that), 2 for fur or 4 for the skull and a number of its lock, length
+RWStructuredBuffer<float4> _Now, _Past, _Speed, _Aim; // place and packed normal; place one picture ago and packed side of the light; speed against the body; where the body wants it
+int _Count, _Turn; /* first those that move by themselves, then those that go along */ float4 _Step; // seconds, begin anew, clock, how much of the wind gets here
+float4 _Breeze; // where it blows to, how strongly, size of the body
+float4 _Ride, _Stream; // how far the whole body has gone since the last picture; where the air goes that it runs through, and how strongly
+
+float2 Fold(float3 n) { n /= abs(n.x) + abs(n.y) + abs(n.z); float2 o = n.xy; if (n.z < 0.0) o = (1.0 - abs(n.yx)) * float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0); return o; }
+float Pack(float3 n) { float2 e = saturate(Fold(n) * 0.5 + 0.5); return asfloat((uint(e.x * 32767.0) << 15 | uint(e.y * 32767.0)) + 0x01000000u); }
+float Side(float3 d) { uint3 q = uint3(round(saturate(d / 3.0 + 0.5) * 1023.0)); return asfloat((q.x | q.y << 10 | q.z << 20) + 0x01000000u); }
+void Skin(Rest r, out float3 p, out float3 n, out float3 d)
+{
+    p = 0; n = 0; d = 0; float3 way = (float3(r.open & 1023u, r.open >> 10 & 1023u, r.open >> 20 & 1023u) / 1023.0 - 0.5) * 3.0;
+    for (uint i = 0; i < 4; i++) { float w = float(r.weights >> (i * 8) & 255u) / 255.0; if (w <= 0.0) continue; uint b = (r.bones >> (i * 8) & 255u) * 3; float4 x = _Bones[b], y = _Bones[b + 1], z = _Bones[b + 2]; p += w * float3(dot(x, float4(r.p, 1)), dot(y, float4(r.p, 1)), dot(z, float4(r.p, 1))); n += w * float3(dot(x.xyz, r.n), dot(y.xyz, r.n), dot(z.xyz, r.n)); d += w * float3(dot(x.xyz, way), dot(y.xyz, way), dot(z.xyz, way)); }
+    n = normalize(n + float3(0, 1e-5, 0));
+}
+
+[numthreads(64, 1, 1)] void Step(uint3 id : SV_DispatchThreadID)
+{
+    int s = (int)id.x; if (s >= _Count) return; float4 kind = _Kind[s]; bool led = kind.y < 0.0; if (led != (_Turn == 1)) return; float dt = _Step.x, own = kind.y < 0.0 ? frac(s * 0.618) : kind.y, fur = kind.z >= 2.0 ? 1.0 : 0.0, hard = kind.x >= 4096.0 ? floor(kind.x) - 4096.0 : floor(kind.x), unit = _Breeze.w, far_ = kind.w / unit, lock_ = frac(kind.z); bool anew = _Step.y > 0.5, bone = kind.z >= 4.0; float3 before = 0, wanted = 0;
+    if (led)
+    {
+        /* the end of a lock: it is as far from its place as the strand beside it */ uint code = (uint)(-kind.y) - 1u; float from = float(code >> 5 & 31u) / 31.0, to = float(code & 31u) / 31.0; int host = (int)(code >> 10) * POINTS;
+        for (int j = 0; j < POINTS; j++)
+        {
+            int k = s * POINTS + j; float3 aim, n, d; Skin(_Rest[k], aim, n, d); float3 go = aim - _Aim[k].xyz; bool fresh = anew || dot(go, go) > 3600.0; float at = lerp(from, to, j / (POINTS - 1.0)) * (POINTS - 1.0); int a = host + min((int)at, POINTS - 2); float3 off = fresh ? 0.0 : lerp(_Now[a].xyz - _Aim[a].xyz, _Now[a + 1].xyz - _Aim[a + 1].xyz, at - min((int)at, POINTS - 2)); float in_ = dot(off, n), deep = -0.10 * unit; if (in_ < deep) off += n * (deep - in_);
+            _Past[k] = float4(fresh ? aim : _Now[k].xyz, Side(d)); _Now[k] = float4(aim + off, Pack(n)); _Speed[k] = 0; _Aim[k] = float4(aim, 0);
+        }
+        return;
+    }
+    /* long hair swings like a long pendulum */ float tip = lerp(clamp(34.0 / sqrt(far_ + 2.0), 6.0, 16.0), 9.0, fur), follow = lerp(lerp(0.86, 0.72, saturate(far_ / 30.0)), 0.80, fur), reach = lerp(min(0.32 * kind.w, 8.0 * unit), 0.46 * kind.w, fur), beat = _Step.z * 13.3 + dot(_Rest[s * POINTS].p, float3(0.37, 0.21, 0.31)) / unit + lock_ * 1.6 + own * 0.5, sway = lerp(0.35 * min(kind.w, 26.0 * unit), 0.7 * min(kind.w, 4.0 * unit), fur);
+    for (int i = 0; i < POINTS; i++)
+    {
+        int k = s * POINTS + i; float3 aim, n, d; Skin(_Rest[k], aim, n, d); float t = i / (POINTS - 1.0), side = Side(d); float4 was = _Now[k]; float3 x = was.xyz, v = _Speed[k].xyz, old = _Aim[k].xyz; float3 go = aim - old;
+        if (anew || bone || dot(go, go) > 3600.0) { _Now[k] = float4(aim, Pack(n)); _Past[k] = float4(bone && !anew ? x : aim, side); _Speed[k] = 0; _Aim[k] = float4(aim, 0); before = aim; wanted = aim; continue; }
+        _Past[k] = float4(x, side); _Aim[k] = float4(aim, 0); if (dt <= 0.0) { _Now[k] = float4(x + go, Pack(n)); before = x + go; wanted = aim; continue; }
+        /* most of the way of the body is gone along with; the rest is what the hair lags behind */ float slack = pow(t, 1.3) * (1.0 - 0.25 * fur), om = 70.0 * pow(tip / 70.0, slack) * hard * 0.01; x += _Ride.xyz + (go - _Ride.xyz) * lerp(1.0, follow, slack); /* only a change of speed is lagged behind: at an even run the hair would lie at the end of its reach and never stir */
+        float2 way = _Breeze.xy; float along = dot(aim.xz, way) * 0.055 / unit, gust = 0.55 + 0.45 * sin(_Step.z * 0.83 + along * 0.4), own_ = own * 0.4 + lock_ * 1.3, wave = sin(_Step.z * 2.1 - along + own_) + 0.45 * sin(_Step.z * 4.7 - along * 2.3 + own_ * 2.3); /* fur ripples: small waves run over the pelt, wherever its wearer goes */ if (fur > 0.5) { float over = dot(_Rest[k].p, float3(0.46, 0.27, 0.38)) / unit; wave = sin(_Step.z * 2.7 - over + own_) + 0.5 * sin(_Step.z * 5.9 - over * 2.2 + own_ * 2.0); }
+        float3 push = float3(way.x, 0.12, way.y) * (0.35 + 0.65 * wave) + float3(-way.y, 0.2, way.x) * (0.5 * sin(_Step.z * 3.1 + own_ * 1.7)); v += push * (gust * _Breeze.z * _Step.w * slack * sway * om * om * dt);
+        /* the air that somebody runs through lays the hair back and makes it flutter, in waves that go down to the tips. Many locks have no movement of their own in the run of the original */
+        if (_Stream.w > 0.0) { float3 to = _Stream.xyz, run = i == 0 ? float3(0, -1, 0) : normalize(aim - wanted + float3(0, -1e-4, 0)), across = normalize(cross(to, run) + 0.5 * cross(to, float3(0, -1, 0)) + 1e-4); v += (to * (0.55 + 0.24 * sin(beat - 1.8 * t)) + across * (0.16 * sin(beat * 0.69 - 2.6 * t + 1.1)) + n * 0.08 + float3(0, 0.14 + 0.14 * sin(beat * 1.31 - 2.2 * t + 2.3), 0)) * (_Stream.w * slack * reach * om * om * dt); }
+        /* a spring that stays calm however long a picture takes */ float f = 1.0 + 2.0 * dt * 0.5 * om, h = dt * om * om, e_ = 1.0 / (f + dt * h); float3 y = (f * x + dt * v + dt * h * aim) * e_; v = (v + h * (aim - x)) * e_;
+        float3 off = y - aim; float most = 0.05 * unit + reach * slack, far = length(off); if (far > most) { off *= most / far; v *= 0.6; } float in_ = dot(off, n), deep = -0.10 * unit * t; if (in_ < deep) { off += n * (deep - in_); v -= n * min(0.0, dot(v, n)); } y = aim + off;
+        if (i == 0) y = aim; else { float3 e = y - before; y = before + e * (length(aim - wanted) / max(length(e), 1e-4)); }
+        _Now[k] = float4(y, Pack(n)); _Speed[k] = float4(v, 0); before = y; wanted = aim;
+    }
+}

@@ -25,6 +25,21 @@ Shader "Pal4/Lens"
     // the opening: x, y, how far out as a part of the way to the rim, the area the point stands for
     float4 _PalLensShape[128];
     float _PalLensSum;
+    // the effects, drawn by themselves: what is sharp of them, and the light that is spread behind the sharp part and before it, for a smaller and a wider circle each
+    TEXTURE2D_X(_PalLensOwn);
+    TEXTURE2D_X(_PalHazeA);
+    TEXTURE2D_X(_PalHazeB);
+    TEXTURE2D_X(_PalHazeC);
+    TEXTURE2D_X(_PalHazeD);
+    TEXTURE2D_X(_PalHazeTell);
+    TEXTURE2D_X(_PalHazeFar);
+    TEXTURE2D_X(_PalHazeNear);
+    // one point of what is read, and how many there are; how wide the four circles are, in such points
+    float4 _PalHazeSize;
+    float4 _PalHazeReach;
+    float _PalLensApart;
+    // where light behind the sharp part begins, as in _PalLens
+    float4 _PalHazeFrom;
 
     #define BRIGHT .88
 
@@ -124,6 +139,46 @@ Shader "Pal4/Lens"
         return c * .25;
     }
 
+    // ---- the light of effects: every circle has one width all over the picture, so a point of light becomes a clean picture of the opening
+    struct Four { float4 a : SV_Target0; float4 b : SV_Target1; float4 c : SV_Target2; float4 d : SV_Target3; };
+    struct Two { float4 far : SV_Target0; float4 near : SV_Target1; };
+    // Effects are full of white: taken for as bright as the sky they would cover the picture with white discs.
+    #define SPELL .4
+    float4 Lit(float4 c) { c = saturate(c); float3 d = c.rgb * c.rgb; return float4(d / (1.0 - SPELL * max(d.r, max(d.g, d.b))), c.a); }
+    Four Shrink(Varyings i)
+    {
+        Four o; o.a = o.b = o.c = o.d = 0; float2 d = _PalHazeSize.xy * .75;
+        [unroll] for (int k = 0; k < 4; k++)
+        {
+            float2 u = i.texcoord + d * float2(k & 1 ? 1 : -1, k & 2 ? 1 : -1);
+            o.a += Lit(SAMPLE_TEXTURE2D_X_LOD(_PalHazeA, sampler_LinearClamp, u, 0)) * .25; o.b += Lit(SAMPLE_TEXTURE2D_X_LOD(_PalHazeB, sampler_LinearClamp, u, 0)) * .25;
+            o.c += Lit(SAMPLE_TEXTURE2D_X_LOD(_PalHazeC, sampler_LinearClamp, u, 0)) * .25; o.d += Lit(SAMPLE_TEXTURE2D_X_LOD(_PalHazeD, sampler_LinearClamp, u, 0)) * .25;
+        }
+        return o;
+    }
+    // Most of the picture has no such light within reach: whether there is any of the four in a square of eight points.
+    float4 Tell(Varyings i) : SV_Target
+    {
+        float4 any = 0; [unroll] for (int y = 0; y < 4; y++) [unroll] for (int x = 0; x < 4; x++)
+        {
+            float2 u = i.texcoord + (float2(x, y) - 1.5) * 2.0 * _PalHazeSize.xy; any += float4(dot(SAMPLE_TEXTURE2D_X_LOD(_PalHazeA, sampler_LinearClamp, u, 0), 1.0), dot(SAMPLE_TEXTURE2D_X_LOD(_PalHazeB, sampler_LinearClamp, u, 0), 1.0), dot(SAMPLE_TEXTURE2D_X_LOD(_PalHazeC, sampler_LinearClamp, u, 0), 1.0), dot(SAMPLE_TEXTURE2D_X_LOD(_PalHazeD, sampler_LinearClamp, u, 0), 1.0));
+        }
+        return step(1e-4, any);
+    }
+    float4 Disc(TEXTURE2D_X_PARAM(from, how), float2 uv, float r, float2x2 turn, float any)
+    {
+        if (any < .5) return 0; float4 sum = SAMPLE_TEXTURE2D_X_LOD(from, how, uv, 0); int n = (int)_PalLensLook.z;
+        [loop] for (int j = 0; j < n; j++) { float4 k = _PalLensShape[j]; sum += SAMPLE_TEXTURE2D_X_LOD(from, how, uv + mul(turn, k.xy) * r * _PalHazeSize.xy, 0) * k.w; }
+        return sum / _PalLensSum;
+    }
+    Two Discs(Varyings i)
+    {
+        Two o; float2 uv = i.texcoord; float2x2 turn = Turn(uv); float4 any = 0; [unroll] for (int y = -2; y <= 2; y++) [unroll] for (int x = -2; x <= 2; x++) any = max(any, SAMPLE_TEXTURE2D_X_LOD(_PalHazeTell, sampler_PointClamp, uv + float2(x, y) * 8.0 * _PalHazeSize.xy, 0));
+        o.far = Disc(TEXTURE2D_X_ARGS(_PalHazeA, sampler_LinearClamp), uv, _PalHazeReach.x, turn, any.x) + Disc(TEXTURE2D_X_ARGS(_PalHazeB, sampler_LinearClamp), uv, _PalHazeReach.y, turn, any.y);
+        o.near = Disc(TEXTURE2D_X_ARGS(_PalHazeC, sampler_LinearClamp), uv, _PalHazeReach.z, turn, any.z) + Disc(TEXTURE2D_X_ARGS(_PalHazeD, sampler_LinearClamp), uv, _PalHazeReach.w, turn, any.w); return o;
+    }
+    float3 Over(float3 c, float4 light) { float3 d = max(light.rgb, 0); return c * (1.0 - saturate(light.a)) + sqrt(d / (1.0 + SPELL * max(d.r, max(d.g, d.b)))); }
+
     float4 Whole(Varyings i) : SV_Target
     {
         float2 uv = i.texcoord; float4 picture = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_PointClamp, uv); float r = Radius(uv);
@@ -131,6 +186,12 @@ Shader "Pal4/Lens"
         if (k > 0 || front.a > .002)
         {
             float3 c = Light(picture.rgb); c = lerp(c, back.rgb / max(back.a, 1e-4), k); c = c * (1.0 - front.a) + front.rgb; picture.rgb = Paint(c);
+        }
+        UNITY_BRANCH if (_PalLensApart > .5)
+        {
+            // what is spread behind the sharp part never runs over somebody who stands before it
+            float open = saturate((_PalHazeFrom.x - (_ZBufferParams.z * SampleSceneDepth(uv) + _ZBufferParams.w)) * _PalHazeFrom.y * 2.0); picture.rgb = lerp(picture.rgb, Over(picture.rgb, SAMPLE_TEXTURE2D_X_LOD(_PalHazeFar, sampler_LinearClamp, uv, 0)), open);
+            float4 own = SAMPLE_TEXTURE2D_X_LOD(_PalLensOwn, sampler_PointClamp, uv, 0); picture.rgb = picture.rgb * (1.0 - own.a) + own.rgb; picture.rgb = Over(picture.rgb, SAMPLE_TEXTURE2D_X_LOD(_PalHazeNear, sampler_LinearClamp, uv, 0));
         }
         if (_PalLensLook.y > 0) { float2 p = (uv - .5) * float2(_PalLensLook.w, 1); float e = dot(p, p) / (.25 * (1.0 + _PalLensLook.w * _PalLensLook.w)); picture.rgb /= 1.0 + _PalLensLook.y * e * (.45 + .55 * e); }
         return picture;
@@ -204,6 +265,30 @@ Shader "Pal4/Lens"
             #pragma target 3.5
             #pragma vertex Vert
             #pragma fragment Whole
+            ENDHLSL
+        }
+        Pass
+        {
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Vert
+            #pragma fragment Shrink
+            ENDHLSL
+        }
+        Pass
+        {
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Vert
+            #pragma fragment Tell
+            ENDHLSL
+        }
+        Pass
+        {
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Vert
+            #pragma fragment Discs
             ENDHLSL
         }
     }

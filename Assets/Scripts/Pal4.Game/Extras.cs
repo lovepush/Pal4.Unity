@@ -65,7 +65,7 @@ namespace Pal4.Game
         }
         void Item(string button, int text, bool on, Action a) { _v.Write(button, Ui.Rich(G.Text("GameString", text) ?? ""), on ? new Color(0.03f, 0.1f, 0.2f) : new Color(1, 1, 1, 0.35f)); _v.Enable(button, on); _v.Click(button, a); }
         void Back() { if (this != null) gameObject.SetActive(true); }
-        public TradeWindow Trade(int kind, bool buying) { gameObject.SetActive(false); return Open<TradeWindow>(G, w => { w.Stock = Stock; w.Kind = kind; w.Buying = buying; }, Back); }
+        public TradeWindow Trade(int kind, bool buying) { G.Tune.Special("p37"); gameObject.SetActive(false); return Open<TradeWindow>(G, w => { w.Stock = Stock; w.Kind = kind; w.Buying = buying; }, Back); }
         public override void Tick(Controls c) { if (c.Cancel || c.Menu) Close(); else _v.Steer(c); }
     }
 
@@ -79,7 +79,7 @@ namespace Pal4.Game
             _v = LayoutView.Open(Ui, Stage, "TradeWindow"); if (_v == null || !_v.Lists.TryGetValue("List", out ListView l)) { Close(); return; } List = l; Edges.Of(_v).Keep(_v.At("ImgType"), "l"); _v.On("daoju", Kind != 0); _v.On("WindowRoleState", Kind == 0); _v.On("StaticSell", !Buying); _v.On("StaticBuy", Buying); _v.On("ImgGoodsType", false);
             _v.Click("BtnClose", Close); _v.Click("BtnCancel", Close); _v.Click("BtnOk", Deal); _v.Click("BtnLeftArrow", () => Turn(-1)); _v.Click("BtnRightArrow", () => Turn(1)); _v.Click("BtnHelp", () => Open<HelpWindow>(G, w => w.Topic = Kind == 2 ? 9 : 8));
              l.Change = i => Info(); l.Pick = i => { if (Kind != 1) Deal(); else if (Total() > 0 && Count(l.Current) > 0) Deal(); else Spin(1); };
-            for (int p = 0; p < 4; p++) { bool on = G.State.Team[p]; _v.On("ImageRole" + Panel[p], on); _v.On("Icon" + Panel[p], on); } _all = Buying ? Stock.Buy(Kind) : Stock.Sell(Kind); _page = Mathf.Max(0, Enumerable.Range(0, Stock.Pages[Kind]).FirstOrDefault(n => _all.Any(w => w.Page == n))); Fill(0);
+            for (int p = 0; p < 4; p++) { bool on = G.State.Team[p]; _v.On("ImageRole" + Panel[p], on); if (on) _v.Image("ImageRole" + Panel[p], G.Look(p, BattleView.Heads[p] + "bb")); _v.On("Icon" + Panel[p], on); } _all = Buying ? Stock.Buy(Kind) : Stock.Sell(Kind); _page = Mathf.Max(0, Enumerable.Range(0, Stock.Pages[Kind]).FirstOrDefault(n => _all.Any(w => w.Page == n))); Fill(0);
         }
         void Turn(int d) { if (_all.Count == 0) return; int n = Stock.Pages[Kind]; for (int i = 0; i < n; i++) { _page = (_page + d + n) % n; if (_all.Any(w => w.Page == _page)) break; } _basket.Clear(); Fill(0); }
         int Count(ListView.Row r) => r != null && _basket.TryGetValue(((Stock.Ware)r.Tag).Id, out int n) ? n : 0;
@@ -119,6 +119,8 @@ namespace Pal4.Game
     {
         public static readonly string[] Codes = { "M05", "Q05", "M15", "M03", "Q13", "M17", "M13", "Q09", "Q08", "Q01", "Q06", "M14", "Q03", "Q02", "M09", "Q07", "M11", "M02", "Q04", "M19", "Q10" }; LayoutView _v; RectTransform _role; Vector2 _at, _to; int _target = -1; float _clock; public Action<string> Arrived; protected override float Dim => 1;
         int State(int i) => G.State.Get("map/" + Codes[i], G.State.Get("map/" + Codes[i].ToLowerInvariant(), 0));
+        /// Every place is shut until the script has said again which ones are open now. It never names one that has gone: 琼华派, once it has risen.
+        public static void Shut(GameState s) { foreach (string c in Codes) foreach (string k in new[] { "map/" + c, "map/" + c.ToLowerInvariant() }) if (s.Get(k, 0) != 0) s.Set(k, 0); }
         Vector2 Middle(int i) { RectTransform r = _v.At("Btn" + (i + 1)); return new Vector2(r.anchoredPosition.x + r.sizeDelta.x / 2, -r.anchoredPosition.y + r.sizeDelta.y / 2); }
         protected override void Build()
         {
@@ -132,7 +134,7 @@ namespace Pal4.Game
             UnityEngine.UI.Image map = _v.GetComponentsInChildren<UnityEngine.UI.Image>().FirstOrDefault(i => i.sprite != null && i.rectTransform.sizeDelta.x >= 790); if (map == null) return; var i2 = Ui.Picture(Stage, map.sprite, 0, 0, 800, 600); i2.color = new Color(0.3f, 0.3f, 0.3f); RectTransform r = i2.rectTransform; r.SetAsFirstSibling(); r.pivot = r.anchorMin = r.anchorMax = new Vector2(0.5f, 0.5f); r.anchoredPosition = Vector2.zero; Edges.Of(_v).Then(s => { float k = Mathf.Max((800 + 2 * s.x) / 800, (600 + 2 * s.y) / 600); r.sizeDelta = new Vector2(800, 600) * k; i2.enabled = k > 1.001f; });
         }
         void Show(string picture) { _v.Image("ImgRole", Atlas.Get("8000", picture)); Ui.Place(_role, _at.x - 32, _at.y - 40, 64, 64); }
-        void Choose(int i) { if (_target >= 0) return; if (State(i) != 1) { Say(246, "现在不可进入该场景"); return; } Ask(G.Text("GameString", 287 + i) ?? "去这里？", () => { _target = i; _to = Middle(i); _role.gameObject.SetActive(true); }); }
+        internal void Choose(int i) { if (_target >= 0) return; if (State(i) != 1) { Say(246, "现在不可进入该场景"); return; } Ask(G.Text("GameString", 287 + i) ?? "去这里？", () => { _target = i; _to = Middle(i); _role.gameObject.SetActive(true); }); }
         public override void Tick(Controls c) { if (_v == null || _target >= 0) return; if ((c.Cancel || c.Menu) && Enumerable.Range(0, Codes.Length).All(i => State(i) != 1)) { Close(); return; } _v.Steer(c); }
         void Update()
         {
@@ -189,17 +191,35 @@ namespace Pal4.Game
 
     // ==== the title's side rooms
 
-    /// Three rounds of questions. A round without a mistake is remembered on this device.
+    /// Three rounds of questions. A round without a mistake is remembered on this device, and a new game gives a present for it. While a round is open the keys belong to its answers; Escape leads back to the choice of the round, and from there out of the window.
     public sealed class QuizWindow : GameWindow
     {
-        static readonly string[] Tab = { "BtnHistory", "BtnStory", "BtnWorld" }; LayoutView _v; int _round, _at, _answer = 1, _right; List<Row> _all = new List<Row>(); public static bool Passed(int round) => PlayerPrefs.GetInt(Options.Root + "quiz." + round, 0) != 0; public int Right => _right; public int Left => _all.Count - _at;
-        protected override void Build() { _v = LayoutView.Open(Ui, Stage, "PalTestWindow"); if (_v == null) { Close(); return; } for (int i = 0; i < 3; i++) { int n = i; _v.Click(Tab[i], () => Round(n)); _v.Click("StaticAnswer" + (i + 1), () => { if (_answer == n + 1) Answer(); else Mark(n + 1); }); } _v.Click("BtnOk", Answer); _v.Click("BtnClose", Close); Round(0); }
-        void Round(int n) { for (int i = 0; i < 3; i++) _v.Glow(Tab[i], i == n); _round = n; _at = _right = 0; _all = P.Tables.All("GameQuestion").Where(r => r.I("WINDOW") == n + 1).ToList(); Show(); }
+        static readonly string[] Tab = { "BtnHistory", "BtnStory", "BtnWorld" }; LayoutView _v; int _round, _at, _answer = 1, _right; bool _asks; List<Row> _all = new List<Row>(); public static bool Passed(int round) => PlayerPrefs.GetInt(Options.Root + "quiz." + round, 0) != 0; public int Right => _right; public int Left => _all.Count - _at; /* for the tests */ public int Now => _round; public int At => _at; public int Chosen => _answer; public bool Asks => _asks; internal LayoutView View => _v;
+        /// The page that explains the rounds comes once on each device.
+        internal static bool Told { get => PlayerPrefs.GetInt(Options.Root + "quiz.told", 0) != 0; set { PlayerPrefs.SetInt(Options.Root + "quiz.told", value ? 1 : 0); PlayerPrefs.Save(); } }
+        protected override void Build()
+        {
+            _v = LayoutView.Open(Ui, Stage, "PalTestWindow"); if (_v == null) { Close(); return; } for (int i = 0; i < 3; i++) { int n = i; /* the round that is open does not begin again */ _v.Click(Tab[i], () => { if (!_asks || n != _round) Begin(n); }); /* a press only chooses; the first answer is chosen already, so that a second press must not mean yes */ _v.Click("StaticAnswer" + (i + 1), () => Mark(n + 1)); } _v.Click("BtnOk", Answer); _v.Click("BtnClose", Close); Begin(0);
+            string t = Options.Hints && !Told ? G.Text("Tutorial", 11) : null; if (string.IsNullOrEmpty(t)) return; Told = true; GameWindow.Open<TutorialWindow>(G, w => w.Words = t);
+        }
+        void Begin(int n) { _v.Focus = ""; for (int i = 0; i < 3; i++) _v.Glow(Tab[i], i == n); _round = n; _at = _right = 0; _asks = true; _all = P.Tables.All("GameQuestion").Where(r => r.I("WINDOW") == n + 1).ToList(); _v.On("PanelQuestion", true); Show(); }
+        /// The choice of the round.
+        void Back() { _asks = false; _v.On("PanelQuestion", false); for (int i = 0; i < 3; i++) _v.Glow(Tab[i], false); _v.Focus = Tab[_round]; }
         void Show() { Row q = _at < _all.Count ? _all[_at] : null; _v.Write("EditQuestion", q == null ? "" : Ui.Rich(q.S("QUESTION")) + $"\n\n（{_at + 1}/{_all.Count}）", Color.black); Mark(1); }
-        void Mark(int n) { _answer = n; Row q = _at < _all.Count ? _all[_at] : null; for (int i = 1; i <= 3; i++) { Text t = _v.Label("StaticAnswer" + i); if (t == null) continue; t.alignment = TextAnchor.MiddleLeft; t.text = q == null ? "" : (i == n ? "▶ " : "　 ") + Ui.Rich(q.S("ANSWER_" + i)); t.color = i == n ? new Color(0.65f, 0.1f, 0.02f) : Color.black; } }
-        public void Answer() { if (_at >= _all.Count) return; bool ok = _answer == _all[_at].I("RIGHT_ANSWER"); if (ok) _right++; G.Sound.Effect(ok ? "wa26" : "wa27", 1); if (++_at < _all.Count) { Show(); return; } bool all = _right == _all.Count; if (all) { PlayerPrefs.SetInt(Options.Root + "quiz." + _round, 1); PlayerPrefs.Save(); } Ui.Choose((G.Text("GameString", all ? 215 : 216) ?? "") + $"\n{_right}/{_all.Count}", new[] { "好" }, 0); int next = _round; G.MenuDone(i => { if (this != null) Round(next); }); }
+        void Mark(int n) { _answer = n; Row q = _at < _all.Count ? _all[_at] : null; for (int i = 1; i <= 3; i++) { string a = "StaticAnswer" + i; _v.Glow(a, i == n); Text t = _v.Label(a); if (t == null) continue; t.text = q == null ? "" : Ui.Rich(q.S("ANSWER_" + i)); t.color = Color.black; } }
+        /// Takes the chosen answer. Nothing tells whether it was right before the round is over, as in the original; then one without a mistake is heard.
+        public void Answer()
+        {
+            if (!_asks || _at >= _all.Count) return; if (_answer == _all[_at].I("RIGHT_ANSWER")) _right++; if (++_at < _all.Count) { Show(); return; } bool all = _right == _all.Count; if (all) { PlayerPrefs.SetInt(Options.Root + "quiz." + _round, 1); PlayerPrefs.Save(); G.Sound.Effect("WA23", 1); }
+            Back(); Ui.Choose((G.Text("GameString", all ? 215 : 216) ?? "") + $"\n{_right}/{_all.Count}", new[] { "好" }, 0); Ui.Escape = 0; G.MenuDone(i => { });
+        }
         public void Pick(int n) => Mark(Mathf.Clamp(n, 1, 3)); public int Solution => _at < _all.Count ? _all[_at].I("RIGHT_ANSWER") : 0;
-        public override void Tick(Controls c) { if (c.Cancel || c.Menu) { Close(); return; } if (c.Left || c.Prev) Round((_round + 2) % 3); else if (c.Right || c.Next) Round((_round + 1) % 3); if (c.Up) Mark(_answer == 1 ? 3 : _answer - 1); if (c.Down) Mark(_answer % 3 + 1); if (c.Confirm) Answer(); }
+        public override void Tick(Controls c)
+        {
+            int side = (c.Right || c.Next ? 1 : 0) - (c.Left || c.Prev ? 1 : 0), to = (_round + side + 3) % 3;
+            if (!_asks) { if (c.Cancel || c.Menu) { Close(); return; } if (to != _round) { _round = to; _v.Focus = Tab[to]; } if (c.Confirm) Begin(_round); return; }
+            /* no answer is lost by a touch of the stick: another round only while nothing is answered */ if (c.Cancel || c.Menu) { Back(); return; } if (_at == 0 && to != _round) { Begin(to); return; } if (c.Up) Mark(Mathf.Max(1, _answer - 1)); if (c.Down) Mark(Mathf.Min(3, _answer + 1)); if (c.Confirm) Answer();
+        }
     }
 
     /// Films that the story has already shown, or the ten pictures.

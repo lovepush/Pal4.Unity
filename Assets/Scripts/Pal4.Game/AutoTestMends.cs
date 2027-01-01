@@ -15,11 +15,11 @@ namespace Pal4.Game
 {
     public sealed partial class AutoTest
     {
-        /// -mends M02/1 [-progress n] [-stage M02A] [-parts sky,theft,purse,revive,click,end] or [-parts stunts -garb 1 [-stunts 5501,5502]] or [-parts music,wheel,walk,notes,aim]
+        /// -mends M02/1 [-progress n] [-stage M02A] [-parts sky,theft,purse,revive,click,end] or [-parts stunts -garb 1 [-stunts 5501,5502]] or [-parts music,tunes,wheel,walk,notes,aim]
         IEnumerator MendsTest()
         {
             yield return Ready(Arg("-mends"), int.Parse(Arg("-progress") ?? "10602")); string[] parts = (Arg("-parts") ?? "sky,theft,purse,revive,click,end").Split(','); bool Has(string p) => parts.Contains(p);
-            if (Arg("-garb") == "1") for (int i = 0; i < 4; i++) _g.Garb(i, true); yield return Wait(5); yield return Shot("place"); if (Has("music")) yield return MusicMend(); if (Has("wheel")) yield return WheelMend(); if (Has("walk")) yield return WalkMend(); if (Has("aim")) yield return AimMend(); if (Has("notes")) { foreach (SceneObjectView v in _g.Scene.Objects.Where(x => x.Data.Type == 7 && Main.Usable(x)).Take(2).ToArray()) { Vector3 stand = v.Position; for (int a = 0; a < 12; a++) { Vector3 c = v.Position + Quaternion.Euler(0, a * 30, 0) * Vector3.forward * 30; if (_g.Scene.Ground(c) is float g && Mathf.Abs(g - v.Position.y) < 60) { stand = c; stand.y = g; break; } } _g.PlaceLeader(stand); yield return Wait(20); Expect(_g.Ui.PromptFramed && _g.Ui.PromptText.Contains("拾取"), $"beside {v.Data.Name}, range {v.Range}: {_g.Ui.PromptText}"); yield return Shot("prompt"); } _g.Ui.Toast("已存档"); yield return Wait(5); yield return Shot("saved"); _g.Ui.Notice("背景音乐：65%"); yield return Wait(3); yield return Shot("notice"); } if (parts.All(p => p == "music" || p == "wheel" || p == "walk" || p == "notes" || p == "aim")) { Finish(); yield break; }
+            if (Arg("-garb") == "1") for (int i = 0; i < 4; i++) _g.Garb(i, true); yield return Wait(5); yield return Shot("place"); if (Has("music")) yield return MusicMend(); if (Has("tunes")) yield return TunesMend(); if (Has("wheel")) yield return WheelMend(); if (Has("walk")) yield return WalkMend(); if (Has("aim")) yield return AimMend(); if (Has("notes")) { foreach (SceneObjectView v in _g.Scene.Objects.Where(x => x.Data.Type == 7 && Main.Usable(x)).Take(2).ToArray()) { Vector3 stand = v.Position; for (int a = 0; a < 12; a++) { Vector3 c = v.Position + Quaternion.Euler(0, a * 30, 0) * Vector3.forward * 30; if (_g.Scene.Ground(c) is float g && Mathf.Abs(g - v.Position.y) < 60) { stand = c; stand.y = g; break; } } _g.PlaceLeader(stand); yield return Wait(20); Expect(_g.Ui.PromptFramed && _g.Ui.PromptText.Contains("拾取"), $"beside {v.Data.Name}, range {v.Range}: {_g.Ui.PromptText}"); yield return Shot("prompt"); } _g.Ui.Toast("已存档"); yield return Wait(5); yield return Shot("saved"); _g.Ui.Notice("背景音乐：65%"); yield return Wait(3); yield return Shot("notice"); } if (parts.All(p => p == "music" || p == "tunes" || p == "wheel" || p == "walk" || p == "notes" || p == "aim")) { Finish(); yield break; }
             var s = new BattleSetup { Stage = Arg("-stage") ?? "M02A", First = 1 }; foreach (string m in (Arg("-monsters") ?? "2505,2505,2505").Split(',')) s.Monsters.Add(int.Parse(m)); BattleResult? result = null; _g.State.Money = 1000; foreach (int id in new[] { 3029, 3030 }) _g.State.Give(id, 5); _g.Fight(s, r => result = r); while (_g.Battle != null && !_g.Battle.Ready) yield return null; BattleView b = _g.Battle; if (b == null) { Debug.LogError("no fight"); Finish(); yield break; }
             IEnumerator Turn(float most = 40) { float end = Time.time + most; while (_g.Battle == b && b.Waiting != "command" && Time.time < end) { if (b.Waiting == "joint") _g.AutoCancel = true; yield return null; } yield return null; }
             yield return Turn(); if (Has("sky")) yield return Shot("stage"); foreach (Fighter f in b.Rules.All) { f.Gauge = 0; }
@@ -37,6 +37,7 @@ namespace Pal4.Game
                 }
                 Note($"thefts: {won} brought something, {failed} did not"); if (!second) { yield return Shot("after_theft"); }
             }
+            if (Has("bars")) yield return BarsMend(b); if (Has("immune")) yield return VainMend(b);
             if (Has("purse"))
             {
                 Fighter ape = b.Rules.Enemies.First(x => x.Active), hero = Hero(0); ape.Rage = 100; foreach (int purse in new[] { 1000, 12, 0 }) { _g.State.Money = purse; b.Said.Clear(); ape.Rage = 100; yield return b.Try(r => { r.BeginTurn(ape); r.Cast(ape, Of("Stunt", 15004), false, hero); }, () => b.Said.Any(x => x.StartsWith("news") || x.Contains("偷窃失败")) ? Shot("ape" + purse) : null); int want = Math.Max(0, purse - 30); bool told = b.Said.Any(x => x.Contains(purse == 0 ? "偷窃失败" : "失去金钱×" + (purse - want))); if (b.Said.Any(x => x.Contains("luokong"))) { Note("the ape missed"); continue; } Expect(_g.State.Money == want && told, $"the ape takes money: {purse} -> {_g.State.Money}: {string.Join(" | ", b.Said)}"); } _g.State.Money = 1000;
@@ -80,6 +81,43 @@ namespace Pal4.Game
             }
         }
 
+        /// Rage and magic of the party are on show at the moment they change: with the blow, with the wound, with the first step of a skill. Nothing is left for the moment when everybody stands in their places again.
+        IEnumerator BarsMend(BattleView b)
+        {
+            Fighter me = b.Rules.Party.First(x => x.Id == 1001), foe = b.Rules.Enemies.First(x => x.Active); CombatTables t = _g.Party.Tables; int shots = 0;
+            IEnumerator Look(string name, Fighter struck, bool magic, bool before, Action<Battle> what)
+            {
+                for (int go = 0; go < 12; go++)
+                {
+                    foreach (Fighter f in b.Rules.All) { f.Hp = f.MaxHp; f.Mp = f.MaxMp; f.Rage = f == me && before ? 100 : 10; } if (magic) me.Mp = me.MaxMp / 2; yield return b.Try(r => { }, null); int bar0 = magic ? b.ShownMp(me) : b.ShownRage(me), hp0 = struck == null ? 0 : b.ShownHp(struck), last = bar0, mine = b.ShownHp(me), its = b.ShownHp(foe), late = 0, frame = 0, bar = -1, hit = -1, home = -1; bool over = false, been = false; Vector3 stand = b.Places().First(x => x.f == me).home; Fighter goes = struck == me ? foe : me; if (goes != me) stand = b.Places().First(x => x.f == goes).home; var told = new List<string>();
+                    IEnumerator Go() { yield return b.Try(what, () => { if (b.Waiting == "joint") _g.AutoCancel = true; return null; }); over = true; } StartCoroutine(Go()); float end = Time.time + 40;
+                    while (!over && Time.time < end)
+                    {
+                        int now = magic ? b.ShownMp(me) : b.ShownRage(me); float off = Vector3.Distance(b.BodyOf(goes).transform.position, stand); if (off > 20) been = true; if (hit < 0 && struck != null && b.ShownHp(struck) != hp0) hit = frame; if (now != last) { if (bar < 0) bar = frame; /* whoever strikes back finds this one at home */ if (been && off < 2 && b.ShownHp(me) == mine && b.ShownHp(foe) == its) late++; told.Add($"{last}->{now} in {frame}, {off:0} from home"); last = now; if (shots < 6) { shots++; yield return Shot("bars_" + name); } } mine = b.ShownHp(me); its = b.ShownHp(foe); if (been && home < 0 && bar >= 0 && off < 2) home = frame; frame++; yield return null;
+                    }
+                    int real = magic ? me.Mp : me.Rage; /* a miss and a block give nothing */ if (struck != null && hit < 0 || real == bar0 && bar < 0) continue; Expect(over && bar >= 0 && last == real && late == 0 && (struck == null || (before ? bar < hit : bar == hit)) && (home < 0 || bar < home), $"{name}: {string.Join(", ", told)}; wound in frame {hit}, home in {home}, over in {frame}, really {real}"); yield break;
+                }
+                Debug.LogError(name + ": never struck");
+            }
+            foe.AddedRage = 7; /* it has to live through all of this */ foe.Base[Stat.MaxHp] = 90000; foe.Rebuild(); yield return Look("attack", foe, false, false, r => { r.BeginTurn(me); r.Attack(me, foe); }); /* a weak monster hardly ever strikes home, a lucky blow always does */ foe.Base.Rate[0] = 5; foe.Rebuild(); yield return Look("wounded", me, false, false, r => { r.BeginTurn(foe); r.Attack(foe, me); });
+            foreach (Row s in t.All("Stunt").Where(x => x.I("ID") > 5500 && x.I("ID") < 5507 && x.I("TARGET") == 2 && x.I("CONSUMED_RAGE") > 0).Take(3).ToList()) { me.Stunts.Add(s.I("ID")); IBattleBag bag = b.Rules.Bag; bag.Money += s.I("CONSUMED_MONEY") * 12; if (s.I("NEED_PROP_ID") != 0) bag.Add(s.I("NEED_PROP_ID"), 1); for (int i = 1; i <= 5; i++) if (s.I("SCP_ID_" + i) != 0) bag.Add(s.I("SCP_ID_" + i), s.I($"SCP_ID_{i}_NUMBER") * 12); yield return Look("stunt " + s.I("ID"), foe, false, true, r => { r.BeginTurn(me); r.Cast(me, s, false, foe); }); }
+            Row spell = t.All("Magic").First(x => x.I("TARGET") == 2 && x.I("CONSUMED_MP") > 0 && x.I("CONSUMED_MP") < me.MaxMp / 2); yield return Look("spell " + spell.I("ID"), foe, true, true, r => { r.BeginTurn(me); r.Cast(me, spell, true, foe); });
+            Row food = t.All("Property").FirstOrDefault(p => { Row k = t.Find("Skill", p.I("PA_ATTACHED_SKILL")); return k != null && k.I("FUNCTION") == 9100 && (k.F("SKILL_PARAM_4") == 3 && k.F("SKILL_PARAM_5") > 0 || k.F("SKILL_PARAM_7") == 3 && k.F("SKILL_PARAM_8") > 0); }); if (food == null) { Note("no thing fills the rage"); yield break; } int id = food.I("ID"); _g.State.Give(id, 13); Note("eats " + _g.ItemName(id)); yield return Look("food", null, false, false, r => { r.BeginTurn(me); r.UseItem(me, id, me); });
+        }
+        /// A blow at somebody who is immune to it: the word is shown and the rage of the party stays as it is, on show and in truth. A blow that wounds fills it as ever.
+        IEnumerator VainMend(BattleView b)
+        {
+            Fighter me = b.Rules.Party.First(x => x.Id == 1001), foe = b.Rules.Enemies.First(x => x.Active); foe.AddedRage = 0; foe.Base[Stat.MaxHp] = 90000; Row gift = _g.Party.Tables.Find("Skill", 7017); me.Effects.Add(new Fighter.Effect { Skill = gift, Source = me }); me.Rebuild(); foreach (bool proof in new[] { true, false })
+            {
+                foe.Base.Resist[0] = proof ? 1 : 0; foe.Rebuild(); int seen = 0, want = proof ? 5 : 2; for (int go = 0; go < 14 && seen < want; go++)
+                {
+                    foreach (Fighter f in b.Rules.All) { f.Hp = f.MaxHp; f.Rage = 10; } yield return b.Try(r => { }, null); b.Said.Clear(); int most = b.ShownRage(me), hp = b.ShownHp(foe), low = hp; bool over = false, shot = false; IEnumerator Go() { yield return b.Try(r => { r.BeginTurn(me); r.Attack(me, foe); }, () => { if (b.Waiting == "joint") _g.AutoCancel = true; return null; }); over = true; } StartCoroutine(Go()); float end = Time.time + 40;
+                    while (!over && Time.time < end) { most = Math.Max(most, b.ShownRage(me)); low = Math.Min(low, b.ShownHp(foe)); if (!shot && seen == 0 && (b.Said.Any(x => x.EndsWith("mianyi")) || low < hp - 1)) { shot = true; yield return Shot(proof ? "immune" : "wounded"); } yield return null; }
+                    bool told = b.Said.Any(x => x.EndsWith("mianyi")), hurt = low < hp - 1; if (proof ? !told : !hurt) continue; seen++; Expect(over && (proof ? !hurt && most == 10 && me.Rage == 10 : !told && most > 10 && most == me.Rage), $"{(proof ? "immune" : "wounded")} {seen}: rage 10 -> {me.Rage}, shown up to {most}, health {hp} -> {low}");
+                }
+                Expect(seen == want, $"{(proof ? "immune" : "wounded")}: seen {seen} times");
+            }
+        }
         IEnumerator MusicMend()
         {
             Jukebox j = _g.Tune; IEnumerator Till(string want, float most) { float end = Time.realtimeSinceStartup + most; while (Time.realtimeSinceStartup < end && !(_g.Sound.Music.Equals(want, StringComparison.OrdinalIgnoreCase) && _g.Sound.Playing)) yield return null; } string home = _g.AreaMusic.Replace(".mp3", ""); Note($"tune of {_g.Scene.name}: {home}, plays {_g.Sound.Music} {_g.Sound.Playing}"); Expect(home.Length > 0, "the place has a tune"); yield return Till(home, 8); Expect(_g.Sound.Music == home && _g.Sound.Playing, "it plays");

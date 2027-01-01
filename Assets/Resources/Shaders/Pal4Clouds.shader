@@ -23,6 +23,7 @@ Shader "Pal4/Clouds"
     float4 _MistColor; // w: 1 / size of the swathes
     float4 _MistEye; // w: how deep under its top it gets as dense as it is
     #define MIST_FAR 9000.0
+    #include "Pal4Fog.hlsl"
 
     #define ROUND 900.0 // radius of the earth (km): smaller than the real one, so that clouds sink towards the horizon
     float3 Way(float2 uv) { return _CloudRay0.xyz + _CloudRayX.xyz * uv.x + _CloudRayY.xyz * uv.y; }
@@ -84,7 +85,7 @@ Shader "Pal4/Clouds"
     /// Telephones: without asking what stands before the sky, since reading that would tear the picture into two parts.
     float4 MarchAll(Varyings i) : SV_Target { return Walk(i.texcoord, i.positionCS.xy, true); }
     Varyings Far(Attributes i) { Varyings o = Vert(i); o.positionCS.z = UNITY_RAW_FAR_CLIP_VALUE * o.positionCS.w; return o; }
-    float4 Lay(Varyings i) : SV_Target { float4 then = mul(_CloudThen, float4(normalize(Way(i.texcoord)), 0)); float4 s = SAMPLE_TEXTURE2D_X_LOD(_CloudDone, sampler_LinearClamp, then.xy / max(then.w, 1e-4) * 0.5 + 0.5, 0), o = 0; if (s.a > 0.001) o = Tone(s); o.rgb += (Dither(i.positionCS.xy + 31.0) - 0.5) / 255.0 * o.a; return o; }
+    float4 Lay(Varyings i) : SV_Target { float4 then = mul(_CloudThen, float4(normalize(Way(i.texcoord)), 0)); float4 s = SAMPLE_TEXTURE2D_X_LOD(_CloudDone, sampler_LinearClamp, then.xy / max(then.w, 1e-4) * 0.5 + 0.5, 0), o = 0; if (s.a > 0.001) o = Tone(s) * _PalFogColor.w; o.rgb += (Dither(i.positionCS.xy + 31.0) - 0.5) / 255.0 * o.a; return o; }
 
     float4 Now(float2 uv) { return SAMPLE_TEXTURE2D_X_LOD(_CloudNow, sampler_PointClamp, uv, 0); }
     /// Adds the new picture to those before it.
@@ -117,11 +118,11 @@ Shader "Pal4/Clouds"
         float2 uv = i.texcoord; float raw = SampleSceneDepth(uv); bool sky = Sky(raw); float4 o = 0; float2 p = uv * _CloudHalf.zw - 0.5, f = frac(p), b = (floor(p) + 0.5) * _CloudHalf.xy; int k;
         const float2 to[4] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(1, 1) }; float w4[4] = { (1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y };
         #if defined(_PAL4_CLOUDS)
-        if (sky) { float4 sum = 0; float all = 1e-5; [unroll] for (k = 0; k < 4; k++) { float4 c = SAMPLE_TEXTURE2D_X_LOD(_CloudDone, sampler_PointClamp, b + to[k] * _CloudHalf.xy, 0); if (c.a < 0.0) continue; float w = w4[k] + 1e-4; sum += c * w; all += w; } sum /= all; if (sum.a > 0.001) o = Tone(sum); }
+        if (sky) { float4 sum = 0; float all = 1e-5; [unroll] for (k = 0; k < 4; k++) { float4 c = SAMPLE_TEXTURE2D_X_LOD(_CloudDone, sampler_PointClamp, b + to[k] * _CloudHalf.xy, 0); if (c.a < 0.0) continue; float w = w4[k] + 1e-4; sum += c * w; all += w; } sum /= all; if (sum.a > 0.001) o = Tone(sum) * /* in the fog of the place they are as pale as the sky */ _PalFogColor.w; }
         #endif
         #if defined(_PAL4_MIST)
         float z = sky ? MIST_FAR : LinearEyeDepth(raw, _ZBufferParams); float3 sum = 0; float all = 1e-6; const float wide = 2.0; [unroll] for (int y = -1; y <= 2; y++) [unroll] for (int x = -1; x <= 2; x++) { float4 c = SAMPLE_TEXTURE2D_X_LOD(_CloudMist, sampler_PointClamp, b + float2(x, y) * _CloudHalf.xy, 0); float2 e = abs(float2(x, y) - f); float w = (wide - e.x) * (wide - e.y) / (0.02 + abs(c.b - z) / z); w = max(w, 0) + 1e-6; sum += float3(c.rg, 1) * w; all += w; } sum /= all;
-        float a = (1.0 - sum.r) * _MistBand.w; float3 m = _MistColor.rgb * sum.g; o = float4(m * a + o.rgb * (1.0 - a), a + o.a * (1.0 - a));
+        float a = (1.0 - sum.r) * _MistBand.w; float3 m = FogOver(_MistColor.rgb * sum.g, FogLeft(z * 0.6)); o = float4(m * a + o.rgb * (1.0 - a), a + o.a * (1.0 - a));
         #endif
         o.rgb += (Dither(i.positionCS.xy + 31.0) - 0.5) / 255.0 * o.a; return o;
     }

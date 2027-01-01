@@ -28,7 +28,7 @@ namespace Pal4.Game
         /// Before the first look at the packs. A folder that is not whole has no stamp and is made anew.
         public static void Unpack()
         {
-            if (!Packed) return; string to = BuiltIn, stamp = Path.Combine(to, ".stamp"), apk = Application.dataPath; try
+            Settle(); if (!Packed) return; string to = BuiltIn, stamp = Path.Combine(to, ".stamp"), apk = Application.dataPath; try
             {
                 var f = new FileInfo(apk); string now = $"{Application.version} {f.Length} {f.LastWriteTimeUtc.Ticks}"; if (File.Exists(stamp) && File.ReadAllText(stamp) == now) return; int n = Unpack(apk, to); File.WriteAllText(stamp, now); Debug.Log($"[pack] {n} files taken out of the program");
             }
@@ -42,22 +42,42 @@ namespace Pal4.Game
             }
             return n;
         }
+        /// The main switch of what the program adds to the scenes. The packs of the program stand among the settings of the picture, not in the list of packs.
+        public static bool Scenery { get => PlayerPrefs.GetInt(Options.Root + "scenery", 1) != 0; set { PlayerPrefs.SetInt(Options.Root + "scenery", value ? 1 : 0); PlayerPrefs.Save(); Forget(); } }
+        /// Three packs of the program are for people, not for scenes; their switches are Options.Hair, Options.Attire and those of the party (Options.HeroSkin and the ones beside it).
+        const string HairId = "base-hair", AttireId = "base-attire", HeroId = "base-hero"; static bool Apart(Pack p) => p.BuiltIn && (p.Is(HairId) || p.Is(AttireId) || p.Is(HeroId));
+        static readonly string[] Rows = { "base-wind", "base-meadow", "base-trees", "base-understory", "base-borders", "base-litter", "base-landform", "base-cliffs", "base-stones", "base-terrain", "base-surfaceart", "base-clouds", "base-wildlife" };
+        /// What the program adds to the scenes, in the order of the settings; one that the rows do not name comes last.
+        public static List<Pack> Scenes => All.Where(p => p.BuiltIn && !Apart(p)).OrderBy(p => { int i = Array.FindIndex(Rows, p.Is); return i < 0 ? Rows.Length : i; }).ToList();
+        /// The packs that the player brought, the most important first; and a pack of the program by its id.
+        public static List<Pack> Brought => All.Where(p => !p.BuiltIn).ToList(); public static Pack Find(string id) => All.Find(p => p.BuiltIn && p.Is(id));
+        /// Until 1.1.3 the packs of the program were switched in the list of packs: what was off there stays off. Done once for every player.
+        public static void Settle()
+        {
+            string done = Options.Root + "packsettled"; if (PlayerPrefs.GetInt(done, 0) != 0) return; bool all = Master; if (!all) PlayerPrefs.SetInt(Options.Root + "scenery", 0);
+            foreach (var (id, key) in new[] { (HairId, "hair"), (AttireId, "attire") }) { if (!all || !Chosen(id)) PlayerPrefs.SetInt(Options.Root + key, 0); PlayerPrefs.DeleteKey(Key(id)); }
+            PlayerPrefs.SetInt(done, 1); PlayerPrefs.Save(); Options.ClearCache(); Forget();
+        }
+        /// The main switch of the packs that the player brought.
         public static bool Master { get => PlayerPrefs.GetInt(Options.Root + "packs", 1) != 0; set { PlayerPrefs.SetInt(Options.Root + "packs", value ? 1 : 0); PlayerPrefs.Save(); Forget(); } }
         /// All packs, the most important first.
         public static List<Pack> All { get { if (_all == null) { _all = PackFiles.Look(BuiltIn, new[] { Folder, Beside }, Order, Wanted); foreach (Pack p in _all) if (p.Problem != null && p.On) Debug.LogWarning($"[pack] {p.Id}: {p.Problem}"); } return _all; } }
         static string Key(string id) => Options.Root + "pack." + id;
-        static bool Wanted(string id) => PlayerPrefs.GetInt(Key(id), /* it was switched under its old name */ PackFiles.Sharp(id) ? PlayerPrefs.GetInt(Key(PackFiles.Older), 1) : 1) != 0;
-        public static void Turn(Pack p, bool on) { PlayerPrefs.SetInt(Key(p.Id), on ? 1 : 0); PlayerPrefs.Save(); Forget(); }
+        static bool Wanted(Pack p) => !p.BuiltIn ? Chosen(p.Id) : Apart(p) || Scenery && Chosen(p.Id);
+        /// The own switch of a pack, whatever the main switches say.
+        public static bool Wants(Pack p) => !Apart(p) ? Chosen(p.Id) : p.Is(HairId) ? Options.Hair : p.Is(HeroId) ? Options.HeroAny : Options.Attire;
+        static bool Chosen(string id) => PlayerPrefs.GetInt(Key(id), /* it was switched under its old name */ PackFiles.Sharp(id) ? PlayerPrefs.GetInt(Key(PackFiles.Older), 1) : 1) != 0;
+        public static void Turn(Pack p, bool on) { if (Apart(p)) { if (p.Is(HairId)) Options.Hair = on; else if (p.Is(HeroId)) Options.HeroAny = on; else Options.Attire = on; return; } PlayerPrefs.SetInt(Key(p.Id), on ? 1 : 0); PlayerPrefs.Save(); Forget(); }
         /// The ids in the order the player gave them; a name of a folder cannot have the sign between them.
         static string[] Order { get => PlayerPrefs.GetString(Options.Root + "packorder", "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries); set { PlayerPrefs.SetString(Options.Root + "packorder", string.Join("|", value)); PlayerPrefs.Save(); Forget(); } }
-        /// Changes places with a neighbour. False at the end of the list.
-        public static bool Move(Pack p, int by) { var l = All.ToList(); int i = l.IndexOf(p), to = i + by; if (i < 0 || to < 0 || to >= l.Count) return false; l.RemoveAt(i); l.Insert(to, p); Order = l.Select(x => x.Id).ToArray(); return true; }
+        /// Changes places with a neighbour in the list of the packs that were brought. False at the end of the list.
+        public static bool Move(Pack p, int by) { List<Pack> l = Brought; int i = l.IndexOf(p), to = i + by; if (i < 0 || to < 0 || to >= l.Count) return false; l.RemoveAt(i); l.Insert(to, p); Order = l.Select(x => x.Id).ToArray(); return true; }
         /// What the working packs have for a part of the program on a map, the most important first. Nothing with the original look.
-        public static IEnumerable<(Pack pack, string path)> For(string target, string map = null) => Used ? PackFiles.For(All, target, map) : Enumerable.Empty<(Pack, string)>();
-        /// Whether pictures of packs are drawn at all: that is a part of the enhanced look.
+        public static IEnumerable<(Pack pack, string path)> For(string target, string map = null) => Visuals.Enhanced ? PackFiles.For(Master ? All : All.Where(p => p.BuiltIn), target, map) : Enumerable.Empty<(Pack, string)>();
+        /// Whether pictures of packs are drawn at all: that is a part of the enhanced look, and only the player brings such packs.
         public static bool Used => Master && Visuals.Enhanced;
         /// Everything is looked for anew, also the pictures that are already drawn somewhere.
-        public static void Forget() { _all = null; _pictures = null; Atlas.Forget(); }
+        public static void Forget() { _all = null; _pictures = null; Heroes.Forget(); Atlas.Forget(); }
         /// A file of the first pack that is switched on and has it. Null when no pack is used.
         public static string Whole(string inside) { foreach (var (_, ui) in For(PackFiles.Sprites)) { string f = Path.Combine(ui, inside); if (File.Exists(f)) return f; } return null; }
         /// The file with the picture of an atlas, or null.

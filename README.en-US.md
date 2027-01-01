@@ -41,10 +41,10 @@ To build the game yourself, see [How to build](#how-to-build).
 
 | Game | Windows x64 | Android |
 | --- | :---: | :---: |
-| Sword and Fairy 4 | [Download v1.1.3 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.3-alpha/Pal4.Unity-v1.1.3-alpha-Windows-x64.zip) | [Download v1.1.3 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.3-alpha/Pal4.Unity-v1.1.3-alpha-Android-arm64.apk) (64-bit, Android 8.0 or later) |
+| Sword and Fairy 4 | [Download v1.1.4 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.4-alpha/Pal4.Unity-v1.1.4-alpha-Windows-x64.zip) | [Download v1.1.4 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.4-alpha/Pal4.Unity-v1.1.4-alpha-Android-arm64.apk) (64-bit, Android 8.0 or later) |
 
 ## How to run the project
-Open the project with the Unity version specified in [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) (6000.7.0f1). The project uses Unity 6.7 / URP 17.7.
+Open the project with the Unity version specified in [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) (6000.7.1f1). The project uses Unity 6.7 / URP 17.7.
 
 Since the project itself does not contain any game data, you will need a copy of the original game files of The Legend of Sword and Fairy 4.
   - The first time you open the project, choose `PAL4 → Prepare project` from the menu, then open the scene `Assets/Main` and press Play.
@@ -73,7 +73,7 @@ Open “游戏设置” (Game settings) at the bottom of the title screen, or fr
 
 - **Upscaling**: native, plain scaling, STP, DLSS and FSR 1/2/3/4, with adjustable quality. Only the ones supported by the device are listed. FSR 4 needs a recent AMD card and has not been tried.
 - **V-sync and frame-rate cap**.
-- **Graphics mode**: original or enhanced, applied at once. Ambient occlusion, advanced water and fire shadows can be turned off individually.
+- **Graphics mode**: original or enhanced, applied at once. Ambient occlusion, contact shadows, advanced water, fire shadows and changing weather can be turned off individually. Footprints, strand hair and clothing materials have switches on a page of their own, “人物增强” (Characters). The thirteen additions to the scenes (plants in the wind, grass and flowers, trees, rocks, ground, clouds, animals and so on) have switches on a page of their own, “场景增强” (Scene additions).
 
 The interface adapts to the window size, from 4:3 to 21:9.
 
@@ -100,22 +100,20 @@ On Windows the game restarts and only the files of the program are exchanged: sa
   - Battle: click an enemy to attack it, or click an empty spot to attack the selected one; confirm or click when the joint-attack picture appears; R (gamepad Y) repeats the character's last spell or stunt.
   - Jumping: at a yellow arrow, hold confirm to charge and release to jump; the direction keys aim.
   - Story: use the buttons at the top right of the dialogue box for auto play and for speeds of 1 / 1.5 / 2 / 3 / 5 / 10; hold anywhere on the screen, or hold confirm, for 3 seconds to skip.
-  - Touchscreen: push on the left half of the screen to move, drag on the right half to turn the camera, pinch to zoom; tap people and things to talk or pick up; the round buttons at the bottom right change the leader, use the skill and place a mark, and a jump button (hold to charge) appears where you can jump; tap the portrait at the top right for the menu and the small button below it for the pace.
+  - Touchscreen: push on the left half of the screen to move, drag on the right half to turn the camera, pinch to zoom, and the camera turns behind you while you walk (speed and off switch in “游戏设置 → 操作”, Game settings → Controls); tap people and things to talk or pick up; the round buttons at the bottom right change the leader, use the skill and place a mark, and a jump button (hold to charge) appears where you can jump; tap the portrait at the top right for the menu and the small button below it for the pace; in battle, tap beside everyone with two fingers at once to repeat what this member did last.
   - These are the defaults. All 25 keyboard and mouse actions can be changed in “游戏设置 → 按键” (Game settings → Keys).
 
 ## Project State and Roadmap
-Story, scenes, battles and the system screens are all in place, but the main story has not yet been verified from start to finish, and the result has not been compared with the original frame by frame. A full description is in the [feature list](Docs/features.md) (in Chinese).
+Story, scenes, battles and the system screens are all in place. An automatic test has played the main story from the start to the ending; side quests and alternative choices have not all been played, and the result has not been compared with the original frame by frame. A full description is in the [feature list](Docs/features.md) (in Chinese).
 
 Main parts that are implemented:
   - **Original data**: CPK archives, RenderWare scenes/models/animations, DDS/PNG/TGA textures, CSB scripts, SQLite databases, SMP music and Bink movies.
-  - **Story and scenes**: opening movie, dialogue and portraits, camera work, weather, flashback filters, effects, minimap; autonomous NPC patrol (pathway walking, random wander, idle actions, avoidance, and pause/resume during dialogue); chests, stone doors, lifts, floating boards and traps; jumping in mazes; field skills and signposts.
+  - **Story and scenes**: opening movie, dialogue and portraits, camera work, weather, scene fog, flashback filters, effects, minimap; autonomous NPC patrol (pathway walking, random wander, idle actions, avoidance, and pause/resume during dialogue); chests, stone doors, lifts, floating boards and traps; jumping in mazes; field skills and signposts.
   - **Battle**: action bar, attacks, spells, stunts, items, defending, escaping, changing members, joint attacks, covering, counterattacks, summons, stealing, automatic and quick battles, rating and level-ups, original battle cameras.
   - **System screens**: status, items, equipment, spells, forging, quests, settings and 100 save slots on 10 pages, all in the original layout.
   - **Others**: shops and smiths, world map, puzzle mini-games, quiz, recollections, tips, help, tutorials and poems.
 
 Not done yet, or different from the original:
-  - Mengli's scent confuses enemies for 3 rounds. The number is taken from a similar item, as the reference source does not state it.
-  - Riding the floating boards of Mount Buzhou has not been verified separately.
   - The camera returns to the full view while choosing a target, and the message shown when enemies end a battle early is our own.
   - There is no Simplified/Traditional Chinese switch (the original data is Simplified only). The very first import screen has a plain look, as no original pictures are available at that point.
 
@@ -130,7 +128,7 @@ Not done yet, or different from the original:
 If you have ideas or suggestions, or have found a bug, please submit an issue. After changing code, run the relevant tests; the [test guide](Docs/testing.md) (in Chinese) describes the resource tests and the unattended play tests. Both need your own copy of the game data and do not touch your saves.
 
 ## Community
-  - Author: v依然君v
+  - Author: v依然君v@B站
   - QQ group: 164489909
 
 ## Dependencies

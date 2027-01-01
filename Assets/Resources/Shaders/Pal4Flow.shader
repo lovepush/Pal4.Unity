@@ -23,6 +23,7 @@ Shader "Pal4/Flow"
             CBUFFER_START(UnityPerMaterial)
                 float4 _MainTex_ST; float4 _LightTex_ST; float4 _Color; float4 _Saturation; float4 _Run; float4 _Size;
             CBUFFER_END
+            #include "Pal4Fog.hlsl"
             float4 _SunShade; // w: the sun shines here
             float2 Dice(float2 p) { float3 q = frac(p.xyx * float3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return frac((q.xx + q.yz) * q.zy) * 2.0 - 1.0; }
             /// Height and slope of soft random hills.
@@ -66,7 +67,7 @@ Shader "Pal4/Flow"
                 /* the surface with its threads; light from above and from the sun */ float rough = lerp(0.34, 0.6, steep); float3 m = normalize(n - (over * (a.y * 0.5 + b.y * 0.8 + c.y * 0.6) * 0.45 + down * (a.z * 0.5 + b.z * 0.6 + c.z * 0.5) * 0.35) * rough);
                 half3 body = d.rgb * (1.0 + 0.24 * thread + 0.16 * (m.y - n.y)); float up = saturate(dot(eye, m)), fresnel = 1.0 - up; fresnel *= fresnel * fresnel;
                 float glint = 0; if (_SunShade.w > 0.5) { float3 h = normalize(eye + _MainLightPosition.xyz); float s = saturate(dot(h, m)); s *= s; s *= s; s *= s; s *= s; s *= s; glint = s * s * (0.35 + 0.65 * close); } else { float s = saturate(dot(normalize(eye + float3(0, 1, 0)), m)); s *= s; s *= s; s *= s; s *= s; glint = s * s * 0.45; }
-                half3 water = body;
+                /* the bed below and what is seen in the water have their fog already */ float left = FogLeft(z); body = FogOver(body, left); white = FogOver(white, left); half3 water = body;
                 float flat = 1.0 - steep;
                 if (flat > 0.01)
                 {
@@ -81,7 +82,7 @@ Shader "Pal4/Flow"
                     }
                     clear = lerp(clear, seen, saturate(0.10 + 0.7 * fresnel) * smoothstep(0.0, 10.0, deep)); water = lerp(water, clear, flat);
                 }
-                water = lerp(water, white, foam); water += white * glint * lerp(0.75, 0.4, steep) + white * fresnel * 0.18 * steep;
+                water = lerp(water, white, foam); water += (white * glint * lerp(0.75, 0.4, steep) + white * fresnel * 0.18 * steep) * left;
                 /* thinner between the threads, soft where it touches the rocks */ float edge = smoothstep(0.0, 0.25, d.a), alpha = saturate(d.a * (1.0 - 0.55 * gap) + foam * 0.5 * edge); alpha = lerp(alpha, edge, flat) * smoothstep(0.0, lerp(3.0, 9.0, steep) * min(_Size.z, 3.0), room);
                 /* a piece of quick water that lies on a slow one does not end in a straight line */ float slope = 1.0 - i.k.z, ends = smoothstep(0.0, 1.0, min(i.k.y, i.k.w - i.k.y) / min(70.0 * _Size.z, 0.4 * i.k.w + 1.0) + 0.5 * b.x); alpha *= lerp(1.0, ends, smoothstep(0.06, 0.16, slope) * (1.0 - smoothstep(0.55, 0.75, slope)));
                 return half4(water, alpha);
@@ -111,7 +112,7 @@ Shader "Pal4/Flow"
             half4 frag(V i) : SV_Target
             {
                 float r = dot(i.uv.xy, i.uv.xy); clip(1.0 - r); float a = 0.5 + 0.9 * Hills(i.uv.xy * 1.6 + i.uv.z + _Time.y * 0.15).x + 0.5 * Hills(i.uv.xy * 3.7 - i.uv.z).x; float room = Room(GetNormalizedScreenSpaceUV(i.p), i.uv.w);
-                return half4(i.c.rgb, saturate(i.c.a * saturate(a) * (1.0 - r) * (1.0 - r) * smoothstep(0.0, 45.0, room)));
+                return half4(FogOver(i.c.rgb, FogLeft(i.uv.w)), saturate(i.c.a * saturate(a) * (1.0 - r) * (1.0 - r) * smoothstep(0.0, 45.0, room)));
             }
             ENDHLSL
         }

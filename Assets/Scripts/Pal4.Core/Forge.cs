@@ -36,7 +36,7 @@ namespace Pal4.Core
         public int Skill(int id) { Row e = Enchantment(id), r = RowOf(id); return e != null ? e.I("PRA_SKILL_ID") : r == null ? 0 : r.I("EA_SKILL_ID"); }
         public int Times(int id) => id < First ? 0 : _s.Get(Key(id, "times"), 0);
         /// <summary>A piece from a save of the original brings its own numbers, because that keeps only what came out and not the recipes. They stand under this name, numbered as there.</summary>
-        public const string Own = "own"; int Kept(int id, int i) => _s.Get(Key(id, Own + "/" + i), 0); static float Of(int bits) => BitConverter.ToSingle(BitConverter.GetBytes(bits), 0); bool Brought(int id) => id >= First && _s.Get(Key(id, Own), 0) != 0;
+        public const string Own = "own"; int Kept(int id, int i) => _s.Get(Key(id, Own + "/" + i), 0); static float Of(int bits) => BitConverter.ToSingle(BitConverter.GetBytes(bits), 0); public bool Brought(int id) => id >= First && _s.Get(Key(id, Own), 0) != 0;
         /// <summary>The share of cost that a piece spares.</summary>
         public float Spare(int id) => Brought(id) ? Of(Kept(id, 12)) : RowOf(id)?.F("CA_PAY_FOR_SPARE") ?? 0;
         public CombatStats Stats(int id)
@@ -52,17 +52,21 @@ namespace Pal4.Core
             for (int i = 0; i < 6; i++) { s.Extra[i] = Whole(s.Extra[i], "PAA_" + Channel[i] + "_ADD"); s.Resist[i] = Part(s.Resist[i], "PAA_" + Channel[i] + "_EXTRACT"); s.React[i] = Part(s.React[i], "PAA_" + Channel[i] + "_REACT"); }
         }
         // ---- where a piece is: in the bag, or on somebody of the party
-        /// <summary>A piece in the bag (<see cref="Who"/> is -1) or on a member.</summary>
-        public readonly struct Spot { public readonly int Id, Who, Slot; public Spot(int id, int who = -1, int slot = 0) { Id = id; Who = who; Slot = slot; } public bool Worn => Who >= 0; }
+        /// <summary>A piece in the bag (<see cref="Who"/> is -1) or on a member. The empty one is nowhere, although its numbers are those of the first place of the first member.</summary>
+        public readonly struct Spot { public readonly int Id, Who, Slot; public Spot(int id, int who = -1, int slot = 0) { Id = id; Who = who; Slot = slot; } public bool Worn => Id != 0 && Who >= 0; }
         public const int Slots = 6; static string WornKey(int who, int slot) => "worn/" + who + "/" + slot;
-        /// <summary>Who is with the party, whether somebody may wear a piece, and what is to be done when something worn has changed. Set by the game.</summary>
-        public Func<IEnumerable<int>> Members = () => new int[0]; public Func<int, Row, bool> Fits = (who, r) => true; public Action<int> Changed = who => { };
+        /// <summary>Who is with the party, and what is to be done when something worn has changed. Set by the game.</summary>
+        public Func<IEnumerable<int>> Members = () => new int[0]; public Action<int> Changed = who => { };
         /// <summary>Everything that is worn now.</summary>
         public IEnumerable<Spot> WornPieces() { foreach (int who in Members()) for (int i = 0; i < Slots; i++) { int id = _s.Get(WornKey(who, i), 0); if (id != 0) yield return new Spot(id, who, i); } }
         /// <summary>The pieces that count as this one: plain ones, strengthened ones with a number of their own, worn ones.</summary>
         public List<Spot> Like(int id) { var l = new List<Spot>(); if (_s.Count(id) > 0) l.Add(new Spot(id)); int made = _s.Get("made/next", 0); for (int i = 0; i < made; i++) if (_s.Get(Key(First + i, "base"), 0) == id && _s.Count(First + i) > 0) l.Add(new Spot(First + i)); foreach (Spot w in WornPieces()) if (BaseOf(w.Id) == id) l.Add(w); return l; }
         /// <summary>How many of a material there are. Equipment also counts when it is worn or was strengthened, as in the original.</summary>
         public int Have(int id) { int n = _s.Count(id); if (_t.Find("Equip", id) == null) return n; foreach (Spot s in Like(id)) if (s.Worn || s.Id != id) n += s.Worn ? 1 : _s.Count(s.Id); return n; }
+        /// <summary>The piece in the bag that the story takes for this one, or 0: a plain one, else the one that a smith has done least to. What is worn stays, as in the original.</summary>
+        public int InBag(int id) { if (_s.Count(id) > 0) return id; int best = 0, least = int.MaxValue; foreach (Spot s in Like(id)) { int done = 2 * Times(s.Id) + (Brought(s.Id) ? 2 : 0) + (Enchantment(s.Id) != null ? 1 : 0); if (!s.Worn && done < least) { best = s.Id; least = done; } } return best; }
+        /// <summary>How many of this kind there are at all: whatever was done to them, and worn by anybody, also by those who are away.</summary>
+        public int Owned(int id) { int n = _s.Count(id), made = _s.Get("made/next", 0); for (int i = 0; i < made; i++) if (_s.Get(Key(First + i, "base"), 0) == id) n += _s.Count(First + i); for (int who = 0; who < 4; who++) for (int i = 0; i < Slots; i++) if (_s.Get(WornKey(who, i), 0) is int w && w != 0 && BaseOf(w) == id) n++; return n; }
         /// <summary>The piece of equipment that a recipe takes as a material, or 0.</summary>
         public int Consumes(Row p) { if (p.I("TYPE") == 0) foreach (KeyValuePair<int, int> m in Materials(p)) if (_t.Find("Equip", m.Key) != null) return m.Key; return 0; }
         bool There(Spot s) => s.Id != 0 && (s.Worn ? _s.Get(WornKey(s.Who, s.Slot), 0) == s.Id : _s.Count(s.Id) > 0);
@@ -87,14 +91,14 @@ namespace Pal4.Core
         {
             int target = at.Id;
             if (!Learned(p.I("ID"))) return ForgeState.NotLearned; if (shop && _s.Money < Fee) return ForgeState.NoMoney; int type = p.I("TYPE");
-            if (type == 0) { if (!Stays(p, at) && _s.Count(p.I("PRA_PRODUCT_ID")) >= 99) return ForgeState.Full; if (target != 0 && (!There(at) || BaseOf(target) != Consumes(p))) return ForgeState.NoTarget; }
+            if (type == 0) { if (Owned(p.I("PRA_PRODUCT_ID")) >= 99) return ForgeState.Full; if (target != 0 && (!There(at) || BaseOf(target) != Consumes(p))) return ForgeState.NoTarget; }
             else { Row r = RowOf(target); if (r == null || !There(at)) return ForgeState.NoTarget; if (!Suits(p, r)) return ForgeState.WrongKind; if (type == 1 && Potential(target) <= 0) return ForgeState.NoPotential; }
             foreach (KeyValuePair<int, int> m in Materials(p)) if (Have(m.Key) < m.Value) return ForgeState.NoMaterial;
             if (type == 2) { if (Capacity(target) < p.I("PRA_NEED_MAGIC")) return ForgeState.NoCapacity; int now = Skill(target); if (now != 0 && now == p.I("PRA_SKILL_ID")) return ForgeState.SameSkill; }
             return ForgeState.Ready;
         }
-        /// <summary>Whether the new piece takes the place of the worn one that goes into it.</summary>
-        bool Stays(Row p, Spot at) => p.I("TYPE") == 0 && at.Worn && Fits(at.Who, _t.Find("Equip", p.I("PRA_PRODUCT_ID")));
+        /// <summary>Whether the new piece takes the place of the worn one that goes into it. The original does not ask for the level here.</summary>
+        static bool Stays(Row p, Spot at) => p.I("TYPE") == 0 && at.Worn;
         public int Use(Row p, int target, bool shop, out int piece) => Use(p, new Spot(target), shop, out piece);
         /// <summary>Uses the recipe. Returns the piece, or 0 when strengthening failed; materials and potential are gone either way.</summary>
         public int Use(Row p, Spot at, bool shop, out int piece)

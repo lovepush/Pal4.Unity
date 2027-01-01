@@ -72,6 +72,26 @@ namespace Pal4.Game
             }
             var made = new Texture2D(n, n, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear }; made.SetPixels32(c); made.Apply(true); return Sprites[key] = Sprite.Create(made, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f), 100, 0, SpriteMeshType.FullRect);
         }
+        /// A round button of the small map for fingers: cut out of the ornament it was painted into, so that its own ring is the edge, and made larger than the original draws it. Null when the picture is another one.
+        public static Sprite Coin(string set, string image)
+        {
+            string key = $"coin:{set}/{image}"; if (Sprites.TryGetValue(key, out Sprite p)) return p; Sprites[key] = null; const float X = 21, Y = 21.3f, R = 20.6f, Inside = 17.2f; const int W = 42, H = 40, n = 168; Set s = Load(set); if (s == null || s.Pixels == null || !s.Images.TryGetValue(image, out Rect r) || r.width != W || r.height != H) return null; int w = W, h = H, low = s.Texture.height - (int)r.y - H; float k = 1; Color32[] c = null; string file = Packs.Picture(set, image);
+            if (file != null) try { Pal4.Core.Image d = Pal4.Core.Image.Decode(System.IO.File.ReadAllBytes(file)); if (d != null && d.Width >= W * 1.2f) { w = d.Width; h = d.Height; k = (float)w / W; c = new Color32[w * h]; for (int i = 0; i < c.Length; i++) c[i] = new Color32(d.Rgba[i * 4], d.Rgba[i * 4 + 1], d.Rgba[i * 4 + 2], d.Rgba[i * 4 + 3]); } } catch (Exception e) when (!(e is OutOfMemoryException)) { Debug.LogWarning($"{file}: {e.Message}"); }
+            if (c == null) { if (low < 0) return null; c = new Color32[W * H]; for (int y = 0; y < H; y++) Array.Copy(s.Pixels, (low + y) * s.Texture.width + (int)r.x, c, y * W, W); }
+            /* the first row is the lowest. What lies beside the ring, and what was cut off of it, takes the colour of the ring */ float mx = X * k, my = (H - Y) * k; int m = Mathf.CeilToInt(5 * k), gw = w + 2 * m, gh = h + 2 * m; var g = new Vector3[gw * gh];
+            for (int y = 0; y < gh; y++) for (int x = 0; x < gw; x++) { int a = x - m, b = y - m; var way = new Vector2(a + 0.5f - mx, b + 0.5f - my); float far = way.magnitude; if (far > 0) way /= far; while (far > 1 && (far > R * k || a < 0 || b < 0 || a >= w || b >= h || c[b * w + a].a < 128)) { far -= 0.5f; a = Mathf.FloorToInt(mx + way.x * far); b = Mathf.FloorToInt(my + way.y * far); } Color32 q = c[Mathf.Clamp(b, 0, h - 1) * w + Mathf.Clamp(a, 0, w - 1)]; g[y * gw + x] = new Vector3(q.r, q.g, q.b); }
+            float Near(float d) { d = Mathf.Abs(d); return d < 1 ? (1.5f * d - 2.5f) * d * d + 1 : d < 2 ? ((2.5f - 0.5f * d) * d - 4) * d + 2 : 0; }
+            Vector3 Smooth(float x, float y) { x += m - 0.5f; y += m - 0.5f; int x0 = (int)x, y0 = (int)y; Vector3 q = Vector3.zero; for (int j = -1; j < 3; j++) { float v = Near(j - y + y0); for (int i = -1; i < 3; i++) q += g[(y0 + j) * gw + x0 + i] * (v * Near(i - x + x0)); } return q; }
+            Vector3 Plain(float x, float y) { x += m - 0.5f; y += m - 0.5f; int x0 = (int)x, y0 = (int)y; float fx = x - x0, fy = y - y0; int i = y0 * gw + x0; return Vector3.Lerp(Vector3.Lerp(g[i], g[i + 1], fx), Vector3.Lerp(g[i + gw], g[i + gw + 1], fx), fy); }
+            var o = new Color32[n * n]; var turn = new Vector3[9]; for (int i = 0; i < 9; i++) { float a = (i - 4) * 2 * Mathf.Deg2Rad; turn[i] = new Vector3(Mathf.Cos(a), Mathf.Sin(a), Mathf.Exp(-(i - 4) * (i - 4) / 8f) / 4.77f); }
+            for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
+            {
+                var at = new Vector2(x + 0.5f - n / 2f, y + 0.5f - n / 2f); float far = at.magnitude; at *= R * k / (n / 2f); float ring = Mathf.SmoothStep(0, 1, far * R / (n / 2f) - Inside + 0.5f); Vector3 q = ring < 1 ? Smooth(mx + at.x, my + at.y) : Vector3.zero;
+                /* the ring is the same all around, so its steps are smoothed along it */ if (ring > 0) { Vector3 all = Vector3.zero; foreach (Vector3 t in turn) all += Plain(mx + at.x * t.x - at.y * t.y, my + at.x * t.y + at.y * t.x) * t.z; q = Vector3.Lerp(q, all, ring); }
+                o[y * n + x] = new Color32((byte)Mathf.Clamp(q.x, 0, 255), (byte)Mathf.Clamp(q.y, 0, 255), (byte)Mathf.Clamp(q.z, 0, 255), (byte)(255 * Mathf.Clamp01(n / 2f - far)));
+            }
+            var made = new Texture2D(n, n, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, name = image }; made.SetPixels32(o); made.Apply(true); return Sprites[key] = Sprite.Create(made, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f), 100, 0, SpriteMeshType.FullRect);
+        }
         /// A picture of a pack that is larger than its place; null when it is not. It keeps the size of the original for whoever asks with Size.
         public static Sprite Sharp(string file, float width)
         {
@@ -150,7 +170,7 @@ namespace Pal4.Game
     }
 
     /// A button of the title: at rest, chosen or under the pointer, pressed. With a pack it is put together from a face, live letters and the leaves in front.
-    public sealed class TitleLook : MonoBehaviour, IPointerEnterHandler, IPointerDownHandler, IPointerUpHandler
+    public sealed class TitleLook : MonoBehaviour, IPointerEnterHandler, IPointerMoveHandler, IPointerDownHandler, IPointerUpHandler
     {
         public UnityEngine.UI.Image Face, Front; public Sprite[] Faces, Fronts; public Text Letters; public Action Over; bool _focus, _down; public bool Focus { get => _focus; set { _focus = value; Paint(); } }
         static readonly Dictionary<string, string> Words = new Dictionary<string, string> { { "BtnNewGame", "新的开始" }, { "BtnLoadGame", "旧的回忆" }, { "BtnExit", "离开游戏" }, { "BtnMovie", "前尘忆梦" }, { "BtnInfomation", "游戏讯息" }, { "BtnAboutPal", "仙剑探密" }, { "BtnQuest", "仙剑问答" }, { "BtnPicture", "丹青绘卷" } }; static readonly string[] Looks = { "normal", "hover", "pressed" };
@@ -159,7 +179,7 @@ namespace Pal4.Game
             GameFont f = Atlas.PackFont("pal4-libian.ttf", 26); if (f == null || !Words.TryGetValue(name, out string s)) return; var a = new Sprite[3]; var b = new Sprite[3]; for (int i = 0; i < 3; i++) { a[i] = Atlas.Extra("buttons/" + Looks[i] + ".tga", size.x); b[i] = Atlas.Extra($"skins/menu-foreground-{name}-{Looks[i]}.tga", size.x); if (a[i] == null || b[i] == null) return; }
             Faces = a; Fronts = b; Letters = ui.Print(f, transform, 0, 1, size.x, size.y, 26, TextAnchor.MiddleCenter); Letters.horizontalOverflow = HorizontalWrapMode.Overflow; Letters.text = s; for (int i = 0; i < 2; i++) { var o = Letters.gameObject.AddComponent<Outline>(); o.effectColor = new Color32(0xff, 0xf1, 0xb3, 255); o.effectDistance = i == 0 ? new Vector2(1.6f, 0) : new Vector2(0, 1.6f); } Front = ui.Picture(transform, b[0], 0, 0, size.x, size.y); Paint();
         }
-        public void OnPointerEnter(PointerEventData e) => Over?.Invoke(); public void OnPointerDown(PointerEventData e) { _down = true; Paint(); } public void OnPointerUp(PointerEventData e) { _down = false; Paint(); } void OnDisable() { _down = false; }
+        Arrival _a; public void OnPointerEnter(PointerEventData e) { if (_a.Counts(e, true)) Over?.Invoke(); } public void OnPointerMove(PointerEventData e) { if (_a.Counts(e, false)) Over?.Invoke(); } public void OnPointerDown(PointerEventData e) { _down = true; Paint(); } public void OnPointerUp(PointerEventData e) { _down = false; Paint(); } void OnDisable() { _down = false; }
         void Paint() { int k = _down ? 2 : _focus ? 1 : 0; Face.sprite = Faces[k] != null ? Faces[k] : Faces[0]; if (Front != null) Front.sprite = Fronts[k]; if (Letters != null) Letters.color = k == 2 ? new Color32(0x87, 0x12, 0x1c, 255) : new Color32(0x18, 0x36, 0x2c, 255); }
     }
 
@@ -289,6 +309,8 @@ namespace Pal4.Game
         }
         public static void Lit(Button b, bool on) { if (b != null && b.targetGraphic is UnityEngine.UI.Image i) { /* the button itself swaps the picture over this one, so the mark has to be the picture at rest */ AtRest k = b.GetComponent<AtRest>(); if (k == null) { k = b.gameObject.AddComponent<AtRest>(); k.Picture = i.sprite; } i.sprite = on && b.spriteState.highlightedSprite != null ? b.spriteState.highlightedSprite : k.Picture; } }
         public sealed class AtRest : MonoBehaviour { public Sprite Picture; }
+        /// The colours of a button, from its first picture on. A new button is white and fades from there by itself: one that is clear at rest would lie over the words under it for a moment, first white and then dark.
+        public static void Tint(Button b, ColorBlock c) { float fade = c.fadeDuration; c.fadeDuration = 0; b.colors = c; c.fadeDuration = fade; b.colors = c; }
         /// A line in the frame that the original uses for its hints, with its middle at this place of the stage. Null without the data.
         LayoutView Framed(string s, float x, float y, int size, float room, out RectTransform frame)
         {

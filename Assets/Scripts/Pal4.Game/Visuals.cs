@@ -25,16 +25,16 @@ namespace Pal4.Game
     {
         public static Visuals Instance { get; private set; } Main _g; UniversalRenderPipelineAsset _asset; UniversalRenderPipeline _pipe; UniversalAdditionalCameraData _data; public Camera Eye { get; private set; }
         public static Visuals Create(Main g) { var v = g.gameObject.AddComponent<Visuals>(); v._g = g; v.Eye = g.Rig.Camera; v._data = v.Eye.GetUniversalAdditionalCameraData(); v._asset = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset; Instance = v; Thrift(Thrifty); /* made at the title, so that the first place need not wait for it */ if (Enhanced) CloudNoise.Ready(); MetricsFeature.Drawn += v.Seen; RenderPipelineManager.beginCameraRendering += v.Begins; RenderPipelineManager.endCameraRendering += v.Ends; Pace(); return v; }
-        void OnDestroy() { MetricsFeature.Drawn -= Seen; RenderPipelineManager.beginCameraRendering -= Begins; RenderPipelineManager.endCameraRendering -= Ends; _mirror1.Release(); _mirror2.Release(); if (Instance == this) Instance = null; }
+        void OnDestroy() { MetricsFeature.Drawn -= Seen; RenderPipelineManager.beginCameraRendering -= Begins; RenderPipelineManager.endCameraRendering -= Ends; _mirror1.Release(); _mirror2.Release(); StrandModel.Close(); HeroLamp.Close(); if (Instance == this) Instance = null; }
 
         /// Telephones: what costs much and can hardly be seen on a small screen is left out. A test may ask for it on a computer.
         public static bool Thrifty = Application.isMobilePlatform || Array.IndexOf(Environment.GetCommandLineArgs(), "-thrifty") >= 0;
         public static void Thrift(bool on) { Thrifty = on; if (on) Shader.EnableKeyword("_PAL4_THRIFTY"); else Shader.DisableKeyword("_PAL4_THRIFTY"); }
         // ---- original or enhanced
         /// Read while pictures are loaded, also before the first scene.
-        public static bool Enhanced => Options.Enhanced; public bool Occlusion => Enhanced && Options.Occlusion && !Film; public static bool Water => Enhanced && Options.Water; public static bool Fire => Enhanced && Options.Fire; public static bool Sun => Enhanced && Options.Sun; public static bool Lens => Enhanced && Options.Lens != Blur.Off; public readonly Focus Focus = new Focus(); bool Film => _g.Hud != null && _g.Hud.LookNow >= 0;
+        public static bool Enhanced => Options.Enhanced; public bool Occlusion => Enhanced && Options.Occlusion && !Film; public bool Contact => Enhanced && Options.Contact && !Film; public static bool Water => Enhanced && Options.Water; /* falls, brooks and rivers as a fluid */ public static bool Fluid => Water && Options.Fluid; public static bool Fire => Enhanced && Options.Fire; public static bool Sun => Enhanced && Options.Sun; public static bool Glare => Enhanced && Options.Glare; public static bool Prints => Enhanced && Options.Prints; public static bool Hair => Enhanced && Options.Hair; public static bool Attire => Enhanced && Options.Attire; public static bool HeroSkin => Enhanced && Options.HeroSkin; public static bool HeroShape => Enhanced && Options.HeroShape; /* it goes on from what the clothes are made of */ public static bool HeroLight => Attire && Options.HeroLight; public static bool HeroLife => Enhanced && Options.HeroLife; public static bool Lens => Enhanced && Options.Lens != Blur.Off; public readonly Focus Focus = new Focus(); bool Film => _g.Hud != null && _g.Hud.LookNow >= 0;
         /// Takes over a changed choice at once.
-        public void Changed(bool pictures) { if (pictures) { Atlas.Forget(); _g.Redress(); } _dirty = true; SceneView s = SceneView.Live; if (s != null) { foreach (WaterFace w in s.Waters) w.Apply(); foreach (FlowFace f in s.Flows) f.Apply(); s.Shadows(Fire); if (s.Shaped != null) s.Shaped.Again(); if (s.Trees != null) s.Trees.Again(); if (s.Wind != null) s.Wind.Again(); if (s.Surfaces != null) s.Surfaces.Again(); if (s.Scatter != null) s.Scatter.Again(); if (s.Life != null) s.Life.Again(); if (s.Plants != null) s.Plants.Again(); if (s.Clouds != null) s.Clouds.Again(); } }
+        public void Changed(bool pictures) { if (pictures) { Atlas.Forget(); _g.Redress(); } _dirty = true; Actor.Again(); SceneView s = SceneView.Live; if (s != null) { foreach (WaterFace w in s.Waters) w.Apply(); foreach (FlowFace f in s.Flows) f.Apply(); if (s.Fluid != null) s.Fluid.Again(); s.Shadows(Fire); if (s.Shaped != null) s.Shaped.Again(); if (s.Trees != null) s.Trees.Again(); if (s.Wind != null) s.Wind.Again(); if (s.Surfaces != null) s.Surfaces.Again(); if (s.Scatter != null) s.Scatter.Again(); if (s.Life != null) s.Life.Again(); if (s.Plants != null) s.Plants.Again(); if (s.Clouds != null) s.Clouds.Again(); if (s.Prints != null) s.Prints.Again(); } }
 
         // ---- pace
         public static readonly int[] Rates = { 0, 30, 60, 90, 120, 144, 165, 240, -1 };
@@ -87,11 +87,12 @@ namespace Pal4.Game
         /// What is really done, for the settings and the line with the state of the game.
         public string State { get { if (_pipe == null) return "等待图形初始化"; if (_w <= 0) return "正在应用画面设置"; if (Now >= Scaling.Stp && !_post) return "当前相机未执行超分辨率"; return $"{Label(Now)}{(Now != Options.Method && !Film ? "（已回退）" : "")} · {_w}×{_h} → {_tw}×{_th}"; } }
 
+        internal int Samples => _asset == null || Eye == null || !Eye.allowMSAA ? 1 : _asset.msaaSampleCount;
         // ---- every frame, after the camera has moved
         bool _film; void LateUpdate()
         {
-            if (Film != _film) { _film = Film; _dirty = true; } Choose(); Transform t = Eye.transform; if (Temporal(Now) && (Vector3.Distance(_at, t.position) > 150 || Quaternion.Angle(_turn, t.rotation) > 45)) _data.resetHistory = true; _at = t.position; _turn = t.rotation; SceneView s = SceneView.Live; bool hasWater = Water && !Film && s != null && s.isActiveAndEnabled && (s.Waters.Count > 0 || s.Flows.Count > 0); /* what only the mirrors see: water that cannot be drawn there as it is here */ if ((Eye.cullingMask & 1 << 3) != 0) Eye.cullingMask &= ~(1 << 3); _mirror1.Disable(); _mirror2.Disable(); if (hasWater) Mirror(s); else { _mirror1.ClearGlobal(); _mirror2.ClearGlobal(); } if (hasWater != _wet || _firstWater) { _wet = hasWater; _firstWater = false; _data.requiresColorOption = hasWater ? CameraOverrideOption.On : CameraOverrideOption.Off; _data.requiresDepthOption = hasWater ? CameraOverrideOption.On : CameraOverrideOption.Off; }
-            Focus.Aim(_g, Eye, Lens && !Film);
+            if (AttireLook.Busy && AttireLook.Take()) Actor.Follow(); Actor.Settle(); if (ActorModel.Shapes && ActorModel.TakeShapes()) Actor.Reshapes(); if (Film != _film) { _film = Film; _dirty = true; } Choose(); Transform t = Eye.transform; if (Temporal(Now) && (Vector3.Distance(_at, t.position) > 150 || Quaternion.Angle(_turn, t.rotation) > 45)) _data.resetHistory = true; _at = t.position; _turn = t.rotation; SceneView s = SceneView.Live; bool hasWater = Water && !Film && s != null && s.isActiveAndEnabled && (s.Waters.Count > 0 || s.Flows.Count > 0); /* what only the mirrors see: water that cannot be drawn there as it is here */ if ((Eye.cullingMask & 1 << 3) != 0) Eye.cullingMask &= ~(1 << 3); _mirror1.Disable(); _mirror2.Disable(); if (hasWater) Mirror(s); else { _mirror1.ClearGlobal(); _mirror2.ClearGlobal(); } if (hasWater != _wet || _firstWater) { _wet = hasWater; _firstWater = false; _data.requiresColorOption = hasWater ? CameraOverrideOption.On : CameraOverrideOption.Off; _data.requiresDepthOption = hasWater ? CameraOverrideOption.On : CameraOverrideOption.Off; }
+            HeroLamp.Aim(Eye, HeroLight); Focus.Aim(_g, Eye, Lens && !Film); if (s != null && s.Shines) GlareFeature.Shine();
             if (s != null && s.Sun != null) s.Sun.Shine(Sun && !Film);
             if (s != null) s.Burn(Fire && !Film, _g.Player != null && _g.Battle == null ? _g.Player.transform.position : t.position + t.forward * 300);
             float far = s != null && s.Sunny ? SceneSun.Far : Fire && !Film && s != null && s.Fires.Count > 0 ? 2400 : 0; if (_asset != null && _asset.shadowDistance != far) _asset.shadowDistance = far;
@@ -114,7 +115,7 @@ namespace Pal4.Game
         public void Reflect() { if (_mirror1.Camera != null && _mirror1.Camera.enabled) _mirror1.Camera.Render(); if (_mirror2.Camera != null && _mirror2.Camera.enabled) _mirror2.Camera.Render(); }
         internal bool IsMirror(Camera c) => c != null && (c == _mirror1.Camera || c == _mirror2.Camera);
         /// Nothing stands between the mirror and the player.
-        Vector4 _see; void Begins(ScriptableRenderContext x, Camera c) { if (!IsMirror(c)) return; _see = Shader.GetGlobalVector(See); Shader.SetGlobalVector(See, Vector4.zero); } void Ends(ScriptableRenderContext x, Camera c) { if (!IsMirror(c)) return; Shader.SetGlobalVector(See, _see); Mirrored++; }
+        Vector4 _see; void Begins(ScriptableRenderContext x, Camera c) { ContactFeature.Clear(); HeroLamp.Begin(c, IsMirror(c)); if (!IsMirror(c)) return; _see = Shader.GetGlobalVector(See); Shader.SetGlobalVector(See, Vector4.zero); } void Ends(ScriptableRenderContext x, Camera c) { if (!IsMirror(c)) return; Shader.SetGlobalVector(See, _see); Mirrored++; /* waves make soft what one sees in the water (Pal4Mirror.hlsl) */ CommandBuffer b = CommandBufferPool.Get("mirror"); b.GenerateMips(c.targetTexture); x.ExecuteCommandBuffer(b); x.Submit(); CommandBufferPool.Release(b); }
         static float WaterScore(Camera eye, Bounds b)
         {
             Vector3 at = eye.transform.position, fwd = eye.transform.forward;
@@ -135,7 +136,7 @@ namespace Pal4.Game
                 var d = rig.Camera.GetUniversalAdditionalCameraData(); d.renderShadows = false; d.renderPostProcessing = false; d.requiresColorOption = d.requiresDepthOption = CameraOverrideOption.Off;
             }
             int high = Mathf.Clamp(Eye.pixelHeight / 2, 240, 540), wide = Mathf.Max(16, Mathf.RoundToInt(high * Eye.aspect));
-            if (rig.Picture == null || rig.Picture.width != wide || rig.Picture.height != high) { rig.Release(); rig.Camera.targetTexture = null; rig.Picture = new RenderTexture(wide, high, 24) { name = label, wrapMode = TextureWrapMode.Clamp }; }
+            if (rig.Picture == null || rig.Picture.width != wide || rig.Picture.height != high) { rig.Release(); rig.Camera.targetTexture = null; rig.Picture = new RenderTexture(wide, high, 24) { name = label, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, useMipMap = true, autoGenerateMips = false }; }
             Vector3 at = Eye.transform.position;
             var flip = Matrix4x4.identity; flip.m11 = -1; flip.m13 = 2 * y;
             Matrix4x4 view = Eye.worldToCameraMatrix * flip;
@@ -149,7 +150,7 @@ namespace Pal4.Game
             Matrix4x4 proj = Vector3.Dot(p, n) > 0.5f && n.z < -0.05f ? rig.Camera.CalculateObliqueMatrix(new Vector4(n.x, n.y, n.z, -Vector3.Dot(p, n))) : rig.Camera.projectionMatrix;
             Matrix4x4 lens = Matrix4x4.Scale(new Vector3(-1, 1, 1)) * proj;
             rig.Camera.projectionMatrix = lens; rig.Camera.depth = depth; rig.Camera.enabled = true; rig.Height = y;
-            Shader.SetGlobalTexture(rig.TexId, rig.Picture); Shader.SetGlobalMatrix(rig.VpId, lens * view); Shader.SetGlobalVector(rig.LevelId, new Vector4(y, 1));
+            Shader.SetGlobalTexture(rig.TexId, rig.Picture); Shader.SetGlobalMatrix(rig.VpId, lens * view); Shader.SetGlobalVector(rig.LevelId, new Vector4(y, 1, high));
         }
         bool Mirror(SceneView s)
         {
@@ -178,7 +179,7 @@ namespace Pal4.Game
     /// One level piece of water: the plain picture of the original, or the same picture with waves, depth and a mirror.
     public sealed class WaterFace : MonoBehaviour
     {
-        static readonly Regex Names = new Regex("^w\\d{4}$", RegexOptions.IgnoreCase); public static bool Is(string texture) => Names.IsMatch(texture); static Shader _shader; Renderer _r; Material _plain, _wet; Texture _seqTex; Vector4 _r0 = new Vector4(1, 0, 0, 0), _r1 = new Vector4(0, 1, 0, 0); bool _uvBound; public bool Flat; public Bounds Bounds => _r.bounds; public Material Plain => _plain;
+        static readonly Regex Names = new Regex("^w\\d{4}$", RegexOptions.IgnoreCase); public static bool Is(string texture) => Names.IsMatch(texture); static Shader _shader; Renderer _r; Material _plain, _wet; Texture _seqTex; Vector4 _r0 = new Vector4(1, 0, 0, 0), _r1 = new Vector4(0, 1, 0, 0); bool _uvBound; public bool Flat; public Bounds Bounds => _r.bounds; public Material Plain => _plain; /* a fluid runs in its place (Fluid.cs) */ public bool Covered { get; private set; } internal void Cover(bool on) { if (Covered == on) return; Covered = on; if (_r != null) _r.forceRenderingOff = on; }
         public void Begin(bool flat) { _r = GetComponent<Renderer>(); _plain = _r.sharedMaterial; Flat = flat; gameObject.layer = 4; Apply(); }
         public void SetTexture(Texture2D tex) { if (tex == null) return; _seqTex = tex; if (_plain != null) _plain.SetTexture("_MainTex", tex); if (_wet != null) _wet.SetTexture("_MainTex", tex); }
         public void SetUvTransform(Vector4 r0, Vector4 r1) { _uvBound = true; _r0 = r0; _r1 = r1; if (_wet != null) { _wet.SetVector("_Scroll", Vector4.zero); _wet.SetVector("_UvRow0", r0); _wet.SetVector("_UvRow1", r1); } }

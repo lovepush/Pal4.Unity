@@ -46,13 +46,13 @@ namespace Pal4.Game
             if (name.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - 4); string smp = GameData.Loose($"Music/{name}.smp"); if (smp == null) return GameData.Loose($"Music/{name}.mp3"); string dir = Path.Combine(Application.temporaryCachePath, "music"), o = Path.Combine(dir, name.ToLowerInvariant() + ".mp3"); if (File.Exists(o)) return o;
             using (var a = new CpkArchive(smp)) foreach (string f in a.ListFiles()) { Directory.CreateDirectory(dir); string t = o + "." + Guid.NewGuid().ToString("N"); File.WriteAllBytes(t, a.Read(f)); try { File.Move(t, o); } catch (IOException) { if (!File.Exists(o)) throw; File.Delete(t); } return o; } return null;
         }
-        /// With <paramref name="once"/> the tune ends by itself, as the ones after a fight do. What played before fades out in the seconds of <paramref name="away"/>.
-        public void PlayMusic(string name, float fade = 1, bool once = false, float away = 1)
+        /// With <paramref name="once"/> the tune ends by itself, as the ones after a fight do. What played before fades out in the seconds of <paramref name="away"/>. With <paramref name="anew"/> it begins from its start even if it plays already.
+        public void PlayMusic(string name, float fade = 1, bool once = false, float away = 1, bool anew = false)
         {
-            if (string.IsNullOrEmpty(name)) return; if (name.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - 4); if (name.Equals(Music, StringComparison.OrdinalIgnoreCase) && (_comes || _music.isPlaying)) { _once = once; if (!_comes) { _music.loop = !once; _fadeSpeed = 1 / Mathf.Max(0.1f, fade); } return; } Music = name; _once = once; _comes = true; _held = _broken = false; if (_music.isPlaying) _fadeSpeed = -1 / Mathf.Max(0.1f, away); string f = null; try { f = MusicFile(name); } catch (Exception e) { LastError = e.Message; } if (f == null) { _comes = false; _broken = true; Debug.LogWarning("music missing: " + name); return; }
-            StartCoroutine(Load(f, AudioType.MPEG, false, (c, e) => { bool meant = _comes && name.Equals(Music, StringComparison.OrdinalIgnoreCase); if (c == null) { LastError = e; Debug.LogWarning($"music {name}: {e}"); if (meant) { _comes = false; _broken = true; } return; } if (!meant) { Destroy(c); return; } _comes = false; Clear(_past); if (_music.isPlaying) { (_music, _past) = (_past, _music); _pastFade = _fade; _pastSpeed = 1 / Mathf.Max(0.1f, away); } else Clear(_music); _music.clip = c; _music.loop = !_once; _fade = 0; _fadeSpeed = 1 / Mathf.Max(0.1f, fade); _music.Play(); }));
+            if (string.IsNullOrEmpty(name)) return; if (name.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - 4); if (!anew && name.Equals(Music, StringComparison.OrdinalIgnoreCase) && (_comes || _music.isPlaying)) { _once = once; if (!_comes) { _music.loop = !once; _fadeSpeed = 1 / Mathf.Max(0.1f, fade); } return; } Music = name; _once = once; _comes = true; _held = _broken = false; if (_music.isPlaying) _fadeSpeed = -1 / Mathf.Max(0.1f, away); string f = null; try { f = MusicFile(name); } catch (Exception e) { LastError = e.Message; } if (f == null) { _comes = false; _broken = true; Debug.LogWarning("music missing: " + name); return; }
+            StartCoroutine(Load(f, AudioType.MPEG, false, (c, e) => { bool meant = _comes && name.Equals(Music, StringComparison.OrdinalIgnoreCase); if (c == null) { LastError = e; Debug.LogWarning($"music {name}: {e}"); if (meant) { _comes = false; _broken = true; } return; } if (!meant) { Destroy(c); return; } _comes = false; Clear(_past); if (_music.isPlaying) { (_music, _past) = (_past, _music); _pastFade = _fade; _pastSpeed = 1 / Mathf.Max(0.1f, away); } else Clear(_music); _music.clip = c; _music.loop = !_once; _fade = 0; _fadeSpeed = 1 / Mathf.Max(0.1f, fade); _music.Play(); if (_held) _music.Pause(); /* a script held it before its file was read */ }));
         }
-        public bool Endless => _music.loop; public bool Playing => _music.isPlaying; /// A tune that plays once has come to its end.
+        public bool Endless => _music.loop; public bool Playing => _music.isPlaying; /* seconds to its end; none while the file is still read */ public float Left => _comes || !_music.isPlaying || _music.clip == null ? float.MaxValue : _music.clip.length - _music.time; /// A tune that plays once has come to its end.
         /* for tests: near the end of the tune */ public void Hasten(float left) { if (_music.clip != null) _music.time = Mathf.Max(0, _music.clip.length - left); } public bool Over => Music.Length > 0 && !_comes && !_held && (_broken || !_music.loop && !_music.isPlaying); /* the tune that plays may go to its end, but not begin again */ public void Last() { _once = true; if (!_comes) _music.loop = false; }
         public void StopMusic(float fade) { Music = ""; _comes = _held = false; _fadeSpeed = -1 / Mathf.Max(0.1f, fade); }
         public void PauseMusic(bool on) { _held = on; if (on) _music.Pause(); else { _music.UnPause(); if (!_music.isPlaying && _music.clip != null && Music.Length > 0) _music.Play(); } }
@@ -71,10 +71,13 @@ namespace Pal4.Game
         /// One of them at most is heard in a frame, and none when what was pressed makes a sound of its own.
         public void Soft(string name) { if (Array.IndexOf(Softs, name) >= Array.IndexOf(Softs, _soft)) _soft = name; }
         void LateUpdate() { if (_soft == null) return; string n = _soft; _soft = null; if (_heard != Time.frameCount) Effect(n, 1); }
-        public void Effect(string name, int loops)
+        /* a place that waits for its file is taken: two new sounds at once took the same one, and only the second was heard */ readonly HashSet<AudioSource> _waits = new HashSet<AudioSource>(); readonly Dictionary<AudioSource, int> _cues = new Dictionary<AudioSource, int>(); int _cue;
+        /// Cuts one sound short; the number is what Effect has given. It does nothing when something else is heard there by now.
+        public void Cut(int cue) { foreach (AudioSource s in _fx) if (_cues.TryGetValue(s, out int c) && c == cue) { _cues[s] = 0; _loops.Remove(s); s.Stop(); return; } }
+        public int Effect(string name, int loops)
         {
-            _heard = Time.frameCount; Told.Add(name); if (Told.Count > 60) Told.RemoveRange(0, 30); if (Hush) return; string f = GameData.Loose($"PALSound/{name}.wav") ?? GameData.Loose($"PALSound/{name}.mp3") ?? GameData.Loose($"PALSound/{name}"); if (f == null) { Debug.LogWarning("sound missing: " + name); return; } AudioSource s = _fx.Find(a => !a.isPlaying); if (s == null) { s = gameObject.AddComponent<AudioSource>(); s.playOnAwake = false; s.volume = Options.Sound; _fx.Add(s); } bool loop = loops <= 0;
-            _loops.Remove(s); if (loop) _loops[s] = name; void Go(AudioClip c) { s.clip = c; s.loop = loop; s.Play(); } if (_clips.TryGetValue(f, out AudioClip k)) { Go(k); return; } StartCoroutine(Load(f, f.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ? AudioType.MPEG : AudioType.WAV, false, (c, e) => { if (c == null) { LastError = e; Debug.LogWarning($"sound {name}: {e}"); return; } _clips[f] = c; Go(c); }));
+            _heard = Time.frameCount; Told.Add(name); if (Told.Count > 60) Told.RemoveRange(0, 30); if (Hush) return 0; string f = GameData.Loose($"PALSound/{name}.wav") ?? GameData.Loose($"PALSound/{name}.mp3") ?? GameData.Loose($"PALSound/{name}"); if (f == null) { Debug.LogWarning("sound missing: " + name); return 0; } AudioSource s = _fx.Find(a => !a.isPlaying && !_waits.Contains(a)); if (s == null) { s = gameObject.AddComponent<AudioSource>(); s.playOnAwake = false; s.volume = Options.Sound; _fx.Add(s); } bool loop = loops <= 0;
+            int cue = _cues[s] = ++_cue; _loops.Remove(s); if (loop) _loops[s] = name; void Go(AudioClip c) { _waits.Remove(s); if (_cues[s] != cue) return; s.clip = c; s.loop = loop; s.Play(); } if (_clips.TryGetValue(f, out AudioClip k)) { Go(k); return cue; } _waits.Add(s); StartCoroutine(Load(f, f.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ? AudioType.MPEG : AudioType.WAV, false, (c, e) => { if (c == null) { _waits.Remove(s); LastError = e; Debug.LogWarning($"sound {name}: {e}"); return; } _clips[f] = c; Go(c); })); return cue;
         }
         /* the steps are no news: they neither hush the small sounds of the windows nor count as told */ AudioSource _feet; public int Steps { get; private set; } public string Trod { get; private set; } = "";
         public void Step(string name, float loud)
@@ -85,19 +88,27 @@ namespace Pal4.Game
         public void StopEffects() { _loops.Clear(); foreach (AudioSource a in _fx) a.Stop(); }
     }
 
-    /// Decides which music plays, by the rules of the original. Every scene has a tune (or none). A script may put one in front of it: 0 until it is stopped, even in other scenes; 1 once; 2 as long as the scene lasts. When that one ends or is taken away, the tune of the scene comes back.
+    /// Decides which music plays, by the rules of the original. Every scene has a tune (or none). A script may put one in front of it: 0 until it is stopped, even in other scenes; 1 once; 2 as long as the scene lasts. When that one ends or is taken away, the tune of the scene comes back. The big map, the goods of a shop and the title have tunes of their own, which take the place of any other.
     public sealed class Jukebox
     {
-        enum By { Scene, Fight, Script } By _by; int _mode; float _away = 1; readonly Main _g; Sound S => _g.Sound; public Jukebox(Main g) { _g = g; } public string State => $"{_by}/{_mode} scene {(_g.AreaMusic.Length > 0 ? _g.AreaMusic : "-")}";
-        public void Reset() { _by = By.Scene; _mode = 0; _away = 1; }
+        enum By { Scene, Fight, Script, Special } By _by; int _mode; float _away = 1, _near; bool _story; readonly Main _g; Sound S => _g.Sound; public Jukebox(Main g) { _g = g; } public string State => $"{_by}/{_mode} scene {(_g.AreaMusic.Length > 0 ? _g.AreaMusic : "-")}";
+        public void Reset() { _by = By.Scene; _mode = 0; _away = 1; _near = 0; _story = false; }
         void Tell(string what) => Debug.Log($"[music] {what}: {State}");
-        void Back(float away) { _by = By.Scene; if (_g.AreaMusic.Length > 0) S.PlayMusic(_g.AreaMusic, 3, false, away); else S.StopMusic(away); }
+        void Back(float away) { bool anew = _by == By.Script; _by = By.Scene; if (_g.AreaMusic.Length > 0) S.PlayMusic(_g.AreaMusic, 3, false, away, anew); else S.StopMusic(away); }
         /// A scene has been entered, or a fight is over; its tune is known.
         public void Enter() { if (_by != By.Script || _mode != 0) Back(_by == By.Script ? _away : 1); Tell("enter"); }
-        public void Fight() { _by = By.Fight; Tell("fight"); }
-        public void Play(string track, int mode, float fade, float away) { if (string.IsNullOrEmpty(track)) return; _by = By.Script; _mode = mode; _away = away; S.PlayMusic(track, fade, mode == 1); Tell("script " + track); }
-        public void Stop(int mode, float fade) { if (mode == 0) { if (_by == By.Script || _g.AreaMusic.Length > 0) Back(_by == By.Script ? fade : 1); } else { _mode = mode; _away = fade; if (mode == 1 && _by == By.Script) S.Last(); } Tell($"stop {mode}"); }
-        public void Tick() { if (_by == By.Script && _mode == 1 && S.Over) { Back(_away); Tell("over"); } }
+        public void Fight() { _story = _by == By.Script; _by = By.Fight; Tell("fight"); }
+        /// The tune of the fight itself: the one that the story has asked for, else that of the ground. It is there at once.
+        public void Fight(string track, bool asked) => S.PlayMusic(track, 0.1f, false, asked && _story ? _away : 1, true);
+        /// The big map, the goods of a shop, the title. Whoever shuts them brings the tune of the place back with Main.Music.
+        public void Special(string track) { float away = _by == By.Script ? _away : 1; _by = By.Special; S.PlayMusic(track, 3, false, away, true); Tell("special " + track); }
+        public void Play(string track, int mode, float fade, float away) { _away = away; if (string.IsNullOrEmpty(track)) return; _by = By.Script; _mode = mode; _near = 0; S.PlayMusic(track, fade, mode == 1, 1, true); Tell("script " + track); }
+        public void Stop(int mode, float fade) { if (mode == 0) { if (_by == By.Script || _g.AreaMusic.Length > 0) Back(_by == By.Script ? fade : 1); } else { _mode = mode; _away = fade; if (mode == 1 && _by == By.Script) { S.Last(); _near = fade; } } Tell($"stop {mode}"); }
+        public void Tick()
+        {
+            /* the last seconds of a tune that may end lie over the first of the next */ if (_by == By.Script && _mode == 1 && (S.Over || S.Left <= _near)) { Back(_away); Tell("over"); }
+            /* its window has gone in another way */ if (_by == By.Special && _g.Windows.Count == 0 && !_g.Scripts.Busy && !_g.Loading && _g.Scene != null) _g.Music(_g.Scene.World);
+        }
     }
 
     /// Plays the original Bink movies. Decoding runs on its own thread.

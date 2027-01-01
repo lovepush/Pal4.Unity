@@ -26,6 +26,7 @@ namespace Pal4.Game
                 float ms = (Time.realtimeSinceStartup - t0) * 1000 / Mathf.Max(1, Time.frameCount - c0); if (n == 0) n = 1; Note($"load {what}: frame {ms:0.0} ms, gpu {gpu / n:0.0}, main {main / n:0.0}, render {made / 1000.0 / n:0.0}");
             }
             /* a graphics chip slows down when it has little to do, so that the time of one frame tells nothing: the scene is drawn several times more, and what one of these costs is counted */
+            /* neither packs of the player nor those of the program */ bool hairs = Options.Hair, clothes = Options.Attire; void Bare(bool bare) { Packs.Master = !bare; Packs.Scenery = !bare; Options.Hair = hairs && !bare; Options.Attire = clothes && !bare; }
             IEnumerator Weigh(string what)
             {
                 Application.targetFrameRate = 1000; QualitySettings.vSyncCount = 0; int few = 2; for (; few < 64; few *= 2) { for (int i = 0; i < 6; i++) { for (int j = 0; j < few; j++) see.Eye.Render(); yield return null; } float t = Time.realtimeSinceStartup; for (int i = 0; i < 5; i++) { for (int j = 0; j < few; j++) see.Eye.Render(); yield return null; } if (Time.realtimeSinceStartup - t > 5 * 0.019f) break; } var cost = new double[2]; var chip = new double[2]; for (int k = 0; k < 2; k++)
@@ -38,8 +39,8 @@ namespace Pal4.Game
             IEnumerator Weights(string where)
             {
                 int msaa = asset.msaaSampleCount; float scale = asset.renderScale; yield return Weigh(where + " as it is"); bool thrift = Visuals.Thrifty; Visuals.Thrift(!thrift); yield return Weigh(where + (thrift ? " with everything fine" : " thrifty")); Visuals.Thrift(thrift); foreach (int m in new[] { 1, 4 }) { asset.msaaSampleCount = m; yield return Weigh($"{where} msaa {m}"); } asset.msaaSampleCount = msaa; asset.renderScale = 0.7f; yield return Weigh(where + " scale 0.7"); asset.renderScale = scale;
-                Packs.Master = false; see.Changed(false); yield return new WaitForSecondsRealtime(0.3f); yield return Weigh(where + " no packs"); Packs.Master = true; see.Changed(false); yield return new WaitForSecondsRealtime(0.5f);
-                foreach (string id in Packs.All.Where(p => p.On).Select(p => p.Id).ToArray()) { if (!id.StartsWith("base-") || Arg("-of") != null && !Arg("-of").Split(',').Contains(id)) continue; Packs.Turn(Packs.All.Find(p => p.Is(id)), false); see.Changed(false); yield return new WaitForSecondsRealtime(0.3f); yield return Weigh($"{where} without {id}"); Packs.Turn(Packs.All.Find(p => p.Is(id)), true); } see.Changed(false); yield return new WaitForSecondsRealtime(0.5f); yield return Weigh(where + " as it is again");
+                Bare(true); see.Changed(false); yield return new WaitForSecondsRealtime(0.3f); yield return Weigh(where + " no packs"); Bare(false); see.Changed(false); yield return new WaitForSecondsRealtime(0.5f);
+                foreach (string id in Packs.All.Where(p => p.On && Packs.Wants(p)).Select(p => p.Id).ToArray()) { if (!id.StartsWith("base-") || Arg("-of") != null && !Arg("-of").Split(',').Contains(id)) continue; Packs.Turn(Packs.All.Find(p => p.Is(id)), false); see.Changed(false); yield return new WaitForSecondsRealtime(0.3f); yield return Weigh($"{where} without {id}"); Packs.Turn(Packs.All.Find(p => p.Is(id)), true); } see.Changed(false); yield return new WaitForSecondsRealtime(0.5f); yield return Weigh(where + " as it is again");
             }
             IEnumerator Parts(string where)
             {
@@ -48,8 +49,8 @@ namespace Pal4.Game
                 int msaa = asset.msaaSampleCount; float scale = asset.renderScale; foreach (int m in new[] { 1, 2 }) { asset.msaaSampleCount = m; yield return Take($"{where} msaa {m}"); } asset.msaaSampleCount = msaa;
                 foreach (float s in new[] { 0.8f, 0.65f, 0.5f }) { asset.renderScale = s; yield return Take($"{where} scale {s:0.00}"); } asset.renderScale = scale;
                 Options.Enhanced = false; see.Changed(false); yield return Take(where + " original look"); Options.Enhanced = true; see.Changed(false);
-                Packs.Master = false; see.Changed(false); yield return Take(where + " no packs"); Packs.Master = true; see.Changed(false); yield return new WaitForSecondsRealtime(0.5f);
-                foreach (string id in Packs.All.Where(p => p.On).Select(p => p.Id).ToArray()) { Packs.Turn(Packs.All.Find(p => p.Is(id)), false); see.Changed(false); yield return Take($"{where} without {id}"); Packs.Turn(Packs.All.Find(p => p.Is(id)), true); } see.Changed(false); yield return Take(where + " as it is again");
+                Bare(true); see.Changed(false); yield return Take(where + " no packs"); Bare(false); see.Changed(false); yield return new WaitForSecondsRealtime(0.5f);
+                foreach (string id in Packs.All.Where(p => p.On && Packs.Wants(p)).Select(p => p.Id).ToArray()) { Packs.Turn(Packs.All.Find(p => p.Is(id)), false); see.Changed(false); yield return Take($"{where} without {id}"); Packs.Turn(Packs.All.Find(p => p.Is(id)), true); } see.Changed(false); yield return Take(where + " as it is again");
             }
             /* -paces: which wish for a pace gives which */
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "-paces") >= 0)

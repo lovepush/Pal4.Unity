@@ -10,13 +10,13 @@ namespace Pal4.Game
     /// Parts of an 800x600 window that belong to an edge of the picture. They move at once when the shape of the picture changes; everything else stays in the middle.
     public sealed class Edges : MonoBehaviour
     {
-        /// How: l, r, t, b go to that edge; h and v are drawn longer in that direction, and what lies on them is spread.
-        sealed class Part { public RectTransform Rect; public Vector2 At, Size; public string How; public List<(RectTransform rect, Vector2 at)> On; }
+        /// How: l, r, t, b go to that edge; h and v are drawn longer in that direction, and what lies on them is spread; a picture that fills them grows with them.
+        sealed class Part { public RectTransform Rect; public Vector2 At, Size; public string How; public List<(RectTransform rect, Vector2 at, Vector2 own, bool wide, bool high)> On; }
         readonly List<Part> _parts = new List<Part>(); Vector2 _last; Vector4 _cut; Action<Vector2> _then;
         public static Edges Of(Component c) { Edges e = c.GetComponent<Edges>(); return e != null ? e : c.gameObject.AddComponent<Edges>(); }
         public Edges Keep(RectTransform r, string how)
         {
-            if (r == null || how.Length == 0) return this; var p = new Part { Rect = r, At = r.anchoredPosition, Size = r.sizeDelta, How = how }; if (how.IndexOf('h') >= 0) { p.On = new List<(RectTransform, Vector2)>(); foreach (Transform t in r) if (t is RectTransform c) p.On.Add((c, c.anchoredPosition)); }
+            if (r == null || how.Length == 0) return this; var p = new Part { Rect = r, At = r.anchoredPosition, Size = r.sizeDelta, How = how }; bool h = how.IndexOf('h') >= 0, v = how.IndexOf('v') >= 0; if (h || v) { p.On = new List<(RectTransform, Vector2, Vector2, bool, bool)>(); foreach (Transform t in r) if (t is RectTransform c) { bool drawn = c.childCount == 0 && c.GetComponent<UnityEngine.UI.Image>() != null; p.On.Add((c, c.anchoredPosition, c.sizeDelta, drawn && h && c.sizeDelta.x >= r.sizeDelta.x - 1, drawn && v && c.sizeDelta.y >= r.sizeDelta.y - 1)); } }
             _parts.Add(p); Again(); Put(p, _last); return this;
         }
         /// Something else to do now and after every change.
@@ -26,9 +26,11 @@ namespace Pal4.Game
         static void Put(Part p, Vector2 s)
         {
             if (p.Rect == null) return; Vector2 at = p.At, size = p.Size; foreach (char c in p.How) switch (c) { case 'l': at.x -= s.x; break; case 'r': at.x += s.x; break; case 't': at.y += s.y; break; case 'b': at.y -= s.y; break; case 'h': at.x -= s.x; size.x += 2 * s.x; break; case 'v': at.y += s.y; size.y += 2 * s.y; break; }
-            p.Rect.anchoredPosition = at; if (size != p.Size || p.Rect.sizeDelta != size && (p.How.IndexOf('h') >= 0 || p.How.IndexOf('v') >= 0)) p.Rect.sizeDelta = size; if (p.On == null || p.Size.x <= 0) return; foreach (var (rect, on) in p.On) if (rect != null) { float half = rect.sizeDelta.x / 2; bool whole = rect.sizeDelta.x >= p.Size.x - 1; if (!whole) rect.anchoredPosition = new Vector2((on.x + half) * size.x / p.Size.x - half, on.y); }
+            p.Rect.anchoredPosition = at; if (size != p.Size || p.Rect.sizeDelta != size && (p.How.IndexOf('h') >= 0 || p.How.IndexOf('v') >= 0)) p.Rect.sizeDelta = size; if (p.On == null || p.Size.x <= 0) return; foreach (var (rect, on, own, wide, high) in p.On) if (rect != null) { if (wide || high) rect.sizeDelta = own + new Vector2(wide ? size.x - p.Size.x : 0, high ? size.y - p.Size.y : 0); float half = rect.sizeDelta.x / 2; bool whole = rect.sizeDelta.x >= p.Size.x - 1; if (!whole && p.How.IndexOf('h') >= 0) rect.anchoredPosition = new Vector2((on.x + half) * size.x / p.Size.x - half, on.y); }
         }
         void LateUpdate() => Again();
+        /// The parts that are drawn longer, for the tests.
+        public IEnumerable<RectTransform> Long { get { foreach (Part p in _parts) if (p.Rect != null && p.Rect.gameObject.activeInHierarchy && p.How.IndexOf('h') >= 0) yield return p.Rect; } }
 
         // ---- which parts of an original window belong where
         /// The windows with a frame around the whole picture. True: the frame goes up and down as well.

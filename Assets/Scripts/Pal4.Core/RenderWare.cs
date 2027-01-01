@@ -10,7 +10,7 @@ namespace Pal4.Core
     public sealed class RwMaterial
     {
         public string Texture = "", Mask = "", Lightmap = "";
-        public uint Color = 0xffffffff;
+        public uint Color = 0xffffffff; /* how much of the light from everywhere it takes */ public float Ambient = 1;
         public string[] UvAnims = Array.Empty<string>();
         public string UvAnimKey => UvAnims == null || UvAnims.Length == 0 ? "" : string.Join(",", UvAnims);
     }
@@ -19,9 +19,14 @@ namespace Pal4.Core
     {
         public Vec3[] Positions, Normals; public uint[] Colors; public Vec2[] Uv0, Uv1;
         public List<KeyValuePair<RwMaterial, List<int>>> Parts = new List<KeyValuePair<RwMaterial, List<int>>>();
-        public byte[] BoneIndices; public float[] BoneWeights; public Mat[] InverseBind; // skin only
-        /* its own light is black: it is seen by the light of the scene alone */ public bool Unlit; public string Hook = ""; public bool Face, Leg; public string FaceTexture = "";
+        /* the marks of the file: 8 has colours, 16 has directions, 32 takes light, 64 is tinted */ public uint Format; public byte[] BoneIndices; public float[] BoneWeights; public Mat[] InverseBind; // skin only
+        public string Hook = ""; public bool Face, Leg; public string FaceTexture = "";
         public Vec3 SphereCenter; public float SphereRadius;
+        /// The colour of a corner under the light that the original has everywhere (full, from all sides). What takes light gets it on top of what is painted on it, so one that was never painted is not black. How much it covers stays as painted.
+        public uint Lit(int i, RwMaterial m)
+        {
+            uint c = Colors != null ? Colors[i] : 0xffffffff; if ((Format & 0x20) == 0) return c; uint more = (uint)(Math.Max(0, Math.Min(1, m.Ambient)) * 255 + 0.5f); uint Up(int s) => Math.Min(255, (c >> s & 255) + more) << s; return c & 0xff000000 | Up(0) | Up(8) | Up(16);
+        }
         public int TriangleCount { get { int n = 0; foreach (var p in Parts) n += p.Value.Count / 3; return n; } }
     }
     public sealed class RwFrame { public int Parent; public Mat Local; public uint HAnimId = uint.MaxValue; }
@@ -170,7 +175,7 @@ namespace Pal4.Core
             {
                 int reference = h.I32(); if (reference >= 0) { r.Add(r[reference]); continue; }
                 while (next < kids.Count && kids[next].Id != 7) next++; if (next >= kids.Count) throw Bad("material missing");
-                List<Chunk> parts = Children(b, kids[next++]); ByteReader s = Struct(b, parts); s.U32(); var m = new RwMaterial { Color = s.U32() }; s.U32(); bool textured = s.U32() != 0;
+                List<Chunk> parts = Children(b, kids[next++]); ByteReader s = Struct(b, parts); s.U32(); var m = new RwMaterial { Color = s.U32() }; s.U32(); bool textured = s.U32() != 0; if (s.Remaining >= 12) m.Ambient = s.F32();
                 foreach (Chunk p in parts)
                 {
                     if (p.Id == 6 && textured) { int k = 0; foreach (Chunk t in Children(b, p)) if (t.Id == 2) { if (k == 0) m.Texture = Str(b, t); else if (k == 1) m.Mask = Str(b, t); k++; } }
@@ -228,9 +233,9 @@ namespace Pal4.Core
         }
         static RwMesh Geometry(byte[] b, Chunk gc, int bones)
         {
-            List<Chunk> parts = Children(b, gc); ByteReader s = Struct(b, parts); uint flags = s.U32(); int nt = s.Count(), nv = s.Count(), nm = s.Count(1024); var g = new RwMesh();
+            List<Chunk> parts = Children(b, gc); ByteReader s = Struct(b, parts); uint flags = s.U32(); int nt = s.Count(), nv = s.Count(), nm = s.Count(1024); var g = new RwMesh { Format = flags };
             if ((flags & 0x01000000) != 0) throw Bad("native geometry");
-            if ((flags & 8) != 0) { g.Colors = new uint[nv]; for (int i = 0; i < nv; i++) g.Colors[i] = s.U32(); g.Unlit = (flags & 0x20) != 0 && nv > 0 && Array.TrueForAll(g.Colors, c => c == 0xff000000); }
+            if ((flags & 8) != 0) { g.Colors = new uint[nv]; for (int i = 0; i < nv; i++) g.Colors[i] = s.U32(); }
             int uv = (int)(flags >> 16 & 255); if (uv == 0) uv = (flags & 0x80) != 0 ? 2 : (flags & 4) != 0 ? 1 : 0;
             for (int l = 0; l < uv; l++) { var u = new Vec2[nv]; for (int i = 0; i < nv; i++) u[i] = new Vec2(s.F32(), s.F32()); if (l == 0) g.Uv0 = u; else if (l == 1) g.Uv1 = u; }
             s.Need(checked(nt * 8)); int tri = s.Pos; s.Pos += nt * 8;
@@ -284,9 +289,31 @@ namespace Pal4.Core
                 if (color) { g.Colors = new uint[nv]; for (int i = 0; i < nv; i++) g.Colors[i] = s.U32(); }
                 for (int l = 0; l < uv; l++) { var u = new Vec2[nv]; for (int i = 0; i < nv; i++) u[i] = new Vec2(s.F32(), s.F32()); if (l == 0) g.Uv0 = u; else if (l == 1) g.Uv1 = u; }
                 var groups = new Dictionary<int, List<int>>(); for (int i = 0; i < nt; i++) { int v0 = s.U16(), v1 = s.U16(), v2 = s.U16(), m = s.U16(); AddTriangle(g, groups, mats, baseMat + m, v0, v1, v2); }
+                if (g.Parts.Count > 1) foreach (Chunk p in parts) if (p.Id == 3) foreach (Chunk e in Children(b, p)) if (e.Id == 0x50e) Sort(g, new ByteReader(b, e.Begin, e.End));
                 if (s.Remaining != 0) throw Bad("sector size"); if (nt > 0) result.Add(g); sectors--;
             }
             if (tt != triangles || tv != vertices || sectors != 0) throw Bad("world totals"); return result;
+        }
+        /// Puts the parts into the order in which the original draws them. The file keeps it beside the triangles: for each part the corners it draws.
+        static void Sort(RwMesh g, ByteReader r)
+        {
+            if (r.Remaining < 12) return; bool strip = (r.U32() & 1) != 0; int n = r.Count(65536); r.U32(); var rank = new int[g.Parts.Count]; for (int i = 0; i < rank.Length; i++) rank[i] = int.MaxValue;
+            for (int k = 0; k < n && r.Remaining >= 8; k++)
+            {
+                int many = r.Count(), at; r.U32(); if (r.Remaining < many * 4L) return; var c = new int[many]; for (int i = 0; i < many; i++) c[i] = r.I32();
+                for (at = 0; at + 2 < many; at += strip ? 1 : 3) if (c[at] != c[at + 1] && c[at + 1] != c[at + 2] && c[at] != c[at + 2]) break; if (at + 2 >= many) continue;
+                for (int p = 0; p < rank.Length; p++) { if (rank[p] != int.MaxValue) continue; List<int> t = g.Parts[p].Value; for (int i = 0; i < t.Count; i += 3) { bool Has(int v) => t[i] == v || t[i + 1] == v || t[i + 2] == v; if (Has(c[at]) && Has(c[at + 1]) && Has(c[at + 2])) { rank[p] = k; break; } } if (rank[p] == k) break; }
+            }
+            var order = new List<int>(); for (int i = 0; i < rank.Length; i++) order.Add(i); order.Sort((x, y) => rank[x] != rank[y] ? rank[x].CompareTo(rank[y]) : x.CompareTo(y)); var parts = new List<KeyValuePair<RwMaterial, List<int>>>(); foreach (int i in order) parts.Add(g.Parts[i]); g.Parts = parts;
+        }
+        /// Some walls are stored twice at one spot, once with their light and once without. The original draws one after the other, so only the later one is seen. Gives the triangles that lie under one of a later part: their part, where they begin in it, and the part above.
+        public static List<(int part, int at, int above)> Covered(RwMesh g)
+        {
+            var found = new List<(int, int, int)>(); if (g.Parts.Count < 2) return found; var top = new Dictionary<(int, int, int), int>(); var spots = new Dictionary<(float, float, float), int>(); var spot = new int[g.Positions.Length];
+            for (int i = 0; i < spot.Length; i++) { Vec3 p = g.Positions[i]; if (!spots.TryGetValue((p.X, p.Y, p.Z), out spot[i])) spots[(p.X, p.Y, p.Z)] = spot[i] = i; }
+            /* the same corners the same way round, wherever it begins */ (int, int, int) Key(List<int> t, int i) { int a = spot[t[i]], b = spot[t[i + 1]], c = spot[t[i + 2]]; return b < a && b <= c ? (b, c, a) : c < a && c < b ? (c, a, b) : (a, b, c); }
+            for (int p = g.Parts.Count - 1; p >= 0; p--) { List<int> t = g.Parts[p].Value; for (int i = 0; i + 2 < t.Count; i += 3) if (top.TryGetValue(Key(t, i), out int above) && above > p) found.Add((p, i, above)); for (int i = 0; i + 2 < t.Count; i += 3) { var k = Key(t, i); if (!top.ContainsKey(k)) top[k] = p; } }
+            return found;
         }
         static void Layout(uint flags, int nv, int nt, int size, out bool normal, out bool color, out int uv)
         {

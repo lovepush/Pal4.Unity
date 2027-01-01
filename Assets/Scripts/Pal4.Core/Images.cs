@@ -6,6 +6,25 @@ using System.IO;
 
 namespace Pal4.Core
 {
+    /// How a surface is drawn that wears a picture with soft places. Edges: solid with a soft border. Veil: cloth, beads, clouded stone; one looks through, but not at its own far side. Thin: light, water.
+    public enum Cover { Unknown, Solid, Holes, Edges, Veil, Thin }
+    /// The alpha of a picture, kept small, to find out what the triangles that wear it show of it: a wall is a solid wall when only a corner of its picture is soft that no wall uses.
+    public sealed class AlphaMap
+    {
+        const int Most = 128; readonly int _w, _h; readonly byte[] _a;
+        public AlphaMap(byte[] rgba, int w, int h) { _w = Math.Min(w, Most); _h = Math.Min(h, Most); _a = new byte[_w * _h]; for (int y = 0; y < _h; y++) for (int x = 0; x < _w; x++) _a[y * _w + x] = rgba[((int)((y + 0.5f) * h / _h) * w + (int)((x + 0.5f) * w / _w)) * 4 + 3]; }
+        /// Adds what a triangle shows to four sums: nothing, faint, half, solid. V counts from the bottom of the picture.
+        public void Add(float[] sums, float area, float u0, float v0, float u1, float v1, float u2, float v2)
+        {
+            float wide = Math.Max(u0, Math.Max(u1, u2)) - Math.Min(u0, Math.Min(u1, u2)), high = Math.Max(v0, Math.Max(v1, v2)) - Math.Min(v0, Math.Min(v1, v2)), far = Math.Max(wide * _w, high * _h); if (!(area > 0) || !(far < 1e6f)) return; int n = Math.Min(14, 2 + (int)(far / 3)); float part = area * 2 / (n * (n + 1));
+            for (int s = 0; s < n; s++) for (int r = 0; r + s < n; r++) { float k = (s + 0.333f) / n, h = (r + 0.333f) / n, o = 1 - k - h, u = u0 * o + u1 * k + u2 * h, v = v0 * o + v1 * k + v2 * h; int x = Math.Min(_w - 1, (int)((u - (float)Math.Floor(u)) * _w)), y = Math.Min(_h - 1, (int)((v - (float)Math.Floor(v)) * _h)); byte a = _a[y * _w + x]; sums[a < 8 ? 0 : a < 128 ? 1 : a < 204 ? 2 : 3] += part; }
+        }
+        public static Cover Of(float[] sums)
+        {
+            float seen = sums[1] + sums[2] + sums[3], all = sums[0] + seen; if (!(seen > all * 0.001f)) return Cover.Unknown; float half = sums[2] / seen, solid = sums[3] / seen;
+            if (solid >= 0.97f) return sums[0] > all * 0.005f ? Cover.Holes : Cover.Solid; if (solid >= 0.2f && solid >= half && solid + half >= 0.5f) return Cover.Edges; return solid + half >= 0.75f ? Cover.Veil : Cover.Thin;
+        }
+    }
     /// 32-bit image, bottom row first (Unity's texture order).
     public sealed class Image
     {

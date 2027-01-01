@@ -18,6 +18,7 @@ Shader "Pal4/Wings"
             CBUFFER_START(UnityPerMaterial)
                 float4 _Life; float4 _Tint;
             CBUFFER_END
+            #include "Pal4Fog.hlsl"
             float4 _LifeSun; // where the light comes from
             /// The alpha of a corner is 1 on a wing and 0 on the body. The wings of a bird turn at the shoulder and their tips fold; those of a butterfly turn along the whole body.
             float3 Wing(float3 v, float wing, float2 life, inout float3 n)
@@ -47,7 +48,7 @@ Shader "Pal4/Wings"
             {
                 V o; float3 n = i.n; o.p = TransformObjectToHClip(Wing(i.p.xyz, i.c.a, _Life.xy, n)); float3 w = TransformObjectToWorldNormal(n); half sun = dot(w, _LifeSun.xyz);
                 /* feathers are dark below; thin wings are bright from either side */ half light = _Tint.w > 0.5 ? 0.70 + 0.10 * w.y + 0.34 * saturate(0.44 + 0.56 * sun) : i.c.a > 0.5 ? 0.74 + 0.32 * abs(sun) : 0.8;
-                o.c = i.c.rgb * light * _Tint.rgb; return o;
+                o.c = FogOver(i.c.rgb * light * _Tint.rgb, FogLeft(o.p.w)); return o;
             }
             half4 frag(V i) : SV_Target { return half4(i.c, 1); }
             ENDHLSL

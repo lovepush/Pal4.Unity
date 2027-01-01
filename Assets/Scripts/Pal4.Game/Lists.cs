@@ -77,7 +77,7 @@ namespace Pal4.Game
             {
                 int n = i; Row r = Rows[i]; float y = Above + (i - Top) * RowHeight; Sprite bar = i == Selected && marks ? Skin("olHoverRowImage", "xuanzhekuang") ?? Atlas.Get("gy0", "xuanzhekuang") : null; Picture p = _ui.Picture(_page, null, Left, y, Inside, RowHeight); p.color = Color.clear; p.raycastTarget = true;
                 if (bar != null) _ui.Picture(p.transform, bar, 0, -2, Inside, RowHeight); else if (i == Selected && marks) p.color = new Color(0.6f, 0.45f, 0.2f, 0.4f); if (line != null) _ui.Picture(p.transform, line, 0, RowHeight - 4, Inside, 4);
-                var touch = p.gameObject.AddComponent<ListRow>(); touch.List = this; touch.Index = n; touch.Use = (enter, finger) => { if (n >= Rows.Count) return; if (enter) { _over = n; if (!finger) Select(n); } else if (Selected != n) { Ui.Heard("wa02"); Select(n); } else { if (Pick != null) Ui.Heard(); Pick?.Invoke(n); } }; touch.Leave = () => { if (_over == n) _over = -1; };
+                var touch = p.gameObject.AddComponent<ListRow>(); touch.List = this; touch.Index = n; touch.Use = (enter, only) => { if (n >= Rows.Count) return; if (enter) { _over = n; if (!only) Select(n); } else if (Selected != n) { Ui.Heard("wa02"); Select(n); } else { if (Pick != null) Ui.Heard(); Pick?.Invoke(n); } }; touch.Leave = () => { if (_over == n) _over = -1; };
                 /* in the middle between two lines */ float top = 0, high = RowHeight - (Plain ? 0 : 4); Color ink = r.Color ?? (r.Usable ? Ink : Dim); for (int c = 0; c < r.Cells.Length && c < Widths.Length; c++) { (float x, float w) = Column(c); if (c == 1 && r.Spin != null) Number(p.transform, r, n, x - Left, w, ink); else Cell(p.transform, r.Cells[c], x - Left + 7, top, w - 14, high, TextAnchor.MiddleLeft, ink); }
                 if (r.Sign != null) { Vector2 s = Atlas.Size(r.Sign); _ui.Picture(p.transform, r.Sign, Sign, (RowHeight - 4 - s.y) / 2, s.x, s.y); }
             }
@@ -96,12 +96,12 @@ namespace Pal4.Game
     {
         public ListView List; public Action Down; public Action<bool> Up; public void OnPointerDown(PointerEventData e) => Down?.Invoke(); public void OnPointerUp(PointerEventData e) => Up?.Invoke(e.dragging); public void OnInitializePotentialDrag(PointerEventData e) { List.Hold(e); e.pointerDrag = List.gameObject; } public void OnScroll(PointerEventData e) => List.OnScroll(e);
     }
-    public sealed class ListRow : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler, IScrollHandler, IDragHandler, IPointerDownHandler, IPointerUpHandler, IInitializePotentialDragHandler
+    public sealed class ListRow : MonoBehaviour, IPointerEnterHandler, IPointerMoveHandler, IPointerExitHandler, IPointerClickHandler, IScrollHandler, IDragHandler, IPointerDownHandler, IPointerUpHandler, IInitializePotentialDragHandler
     {
         /// A finger that stays on a row does what the right button of a mouse does.
         const float Long = 0.55f; float _since = -1; bool _done; public int Index; public void OnPointerDown(PointerEventData e) { _done = false; _since = Fingers.By(e) && List.Long != null ? Time.unscaledTime : -1; } public void OnPointerUp(PointerEventData e) => _since = -1; void Update() { if (_since < 0 || Time.unscaledTime - _since < Long) return; _since = -1; if (Index >= List.Rows.Count) return; _done = true; Ui.Heard(); List.Long(Index); }
         /* the row is drawn anew while it is dragged; the list stays */ public void OnInitializePotentialDrag(PointerEventData e) { _pressed = this; List.Hold(e); e.pointerDrag = List.gameObject; } static ListRow _pressed; /* a finger that moves means the list */ internal static void Moved() { if (_pressed != null) _pressed._since = -1; }
-        public Action<bool, bool> Use; public ListView List; public Action Leave; public void OnPointerEnter(PointerEventData e) => Use(true, Fingers.By(e)); public void OnPointerExit(PointerEventData e) => Leave?.Invoke();
+        /* the pointer comes, or it presses; and whether it only is there and chooses nothing by that: a finger, or a mouse that only lies there */ public Action<bool, bool> Use; public ListView List; public Action Leave; Arrival _a; public void OnPointerEnter(PointerEventData e) => Use(true, !_a.Counts(e, true) || Fingers.By(e)); public void OnPointerMove(PointerEventData e) { if (_a.Counts(e, false)) Use(true, Fingers.By(e)); } public void OnPointerExit(PointerEventData e) => Leave?.Invoke();
         public void OnPointerClick(PointerEventData e) { if (!_done && !e.dragging && e.button == PointerEventData.InputButton.Left) Use(false, Fingers.By(e)); } public void OnScroll(PointerEventData e) => List.OnScroll(e); public void OnDrag(PointerEventData e) => List.OnDrag(e);
     }
 }

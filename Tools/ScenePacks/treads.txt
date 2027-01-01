@@ -1,0 +1,24 @@
+# What feet find where pictures.txt says nothing or something else: place, kind (a question mark: not where the floor sounds like stone; hard: no prints), pictures. make.py puts these lines behind the others in Footprints.txt.
+M04/1	turf	02_2
+M06/1	soil	dm03_01
+M06/2	soil	dm03_01
+M06/3	soil	dm03_01
+M06/4	soil	dm03_01
+M09/3	snow	dm01_1|dm01_1_2|dm01_1_3|dm01_1_4|dm01_1_5|dm01_1 _5|dmmmm|di
+M12/1	soil	di01|di02|di03|di04|di05|di06|di07|di08|di09|di10|di11|di12|di13|di14|di15
+M13/1	turf	dm01_3
+M14/2	turf?	2|2b|3|7|9|4
+M19/1	snow	zwdm_01|zwdm_01_1
+M19/2	snow	cj62
+Q02/Q02	turf	22|23|24|25|50
+Q03/Q03X	turf	02_2
+Q06/Q06H	soil	h_04|h_04_3|h_04_7
+Q06/Q06J	turf	zwdm_03_01|zwdm_03_03b
+Q06/Q06JH	turf	zwdm_03_01|zwdm_03_03b
+Q06/Q06Q	turf	zwdm_03_01
+Q06/Q06QY	turf	zwdm_03_01
+Q06/Q06S	turf	zws_04_1
+Q06/Q06SY	turf	zws_04_1
+Q09/Q09	soil	s02|s02_1|s02_2|s02_4|s02_5|s02_6
+Q09/Q09Y	soil	s02|s02_1|s02_2|s02_4|s02_5|s02_6
+M16/1	gravel	3|5|7|29

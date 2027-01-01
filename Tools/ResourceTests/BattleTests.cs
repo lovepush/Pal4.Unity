@@ -28,7 +28,7 @@ static class BattleTests
             foreach (float v in f.Stats.Main) Need(!float.IsNaN(v) && !float.IsInfinity(v), "stat not a number after " + where);
         }
     }
-    static void Drain(Battle b, BattleScore s) { while (b.Events.Count > 0) { BattleEvent e = b.Events.Dequeue(); if (e.Kind == BattleEventKind.JointOffer && b.Clock % 3 < 2) b.JointStrike(e.Actor, e.Target); s?.See(e); Seen.AddOrUpdate(e.Kind.ToString(), 1, (_, n) => n + 1); if (e.Value < 0 && e.Kind != BattleEventKind.Mana && e.Kind != BattleEventKind.Purse) Fail("negative event " + e.Kind); } }
+    static void Drain(Battle b, BattleScore s, Dictionary<Fighter, (int rage, int mp)> bars = null) { void Told(Fighter f, int rage, int mp) { if (bars != null && f != null && bars.TryGetValue(f, out var had)) bars[f] = (had.rage + rage, had.mp + mp); } while (b.Events.Count > 0) { BattleEvent e = b.Events.Dequeue(); if (e.Also != null) foreach (var (who, rage, mp) in e.Also) Told(who, rage, mp); if (e.Kind == BattleEventKind.Rage) Told(e.Target, e.Value, 0); if (e.Kind == BattleEventKind.Mana) Told(e.Target, 0, e.Value); if (e.Kind == BattleEventKind.JointOffer && b.Clock % 3 < 2) b.JointStrike(e.Actor, e.Target); s?.See(e); Seen.AddOrUpdate(e.Kind.ToString(), 1, (_, n) => n + 1); if (e.Value < 0 && e.Kind != BattleEventKind.Mana && e.Kind != BattleEventKind.Rage && e.Kind != BattleEventKind.Purse) Fail("negative event " + e.Kind); } }
     static void Choose(Battle b, Fighter f, Random r, int[] magic, int[] items)
     {
         if (StatusRules.ActsAlone(f)) { b.Decide(f); return; } var enemies = b.Enemies.Where(x => x.Active).ToList(); Fighter e = enemies[r.Next(enemies.Count)], ally = b.Party[r.Next(b.Party.Count)]; int k = r.Next(12);
@@ -62,7 +62,7 @@ static class BattleTests
                 {
                     var bag = new Bag { Money = 5000 }; foreach (int i in items) bag.Add(i, 2); foreach (CombatTables.Row s in t.Index("Property").Values) if (bag.Count(s.I("ID")) == 0) bag.Add(s.I("ID"), 1); var b = new Battle(t, r.Next, bag); var score = new BattleScore(t); int level = Math.Max(1, Math.Min(99, t.Find("Monster", id).I("CA_LEVEL") + r.Next(-2, 6)));
                     for (int p = 0, who = r.Next(4); p < 1 + r.Next(1, 3); p++) b.Join(Player(t, g, (who + p) % 4, level)); b.Join(Fighter.Monster(t, id)); for (int n = r.Next(3); n > 0; n--) b.Join(Fighter.Monster(t, id)); b.AsksForJoint = seed % 2 == 0; b.Blows = (f, row, m) => 1 + (f.Slot + (row == null ? 0 : row.I("ID"))) % 5; bool vip = seed % 5 == 0; if (vip) { b.Vip = id; b.VipTurns = 1 + r.Next(6); b.VipResult = r.Next(3); } b.Start(r.Next(3)); State(b, "start"); int count = 0, idle = 0;
-                    while (!b.Over && count < 600) { Fighter f = b.Advance(20); if (f == null) { if (++idle > 100000) { Fail("time stands still, " + at); break; } continue; } idle = 0; count++; if (b.BeginTurn(f)) { if (vip && !f.IsPlayer && f.Id == id && f.TurnCount >= b.VipTurns) Fail("a monster went on after its last turn, " + at); if (f.IsPlayer) Choose(b, f, r, magic, items); else b.Decide(f); } Need(f.Gauge == 0 || f.Defending && Math.Abs(f.Gauge - CombatFormulas.FullGauge * 0.5f) < 0.01f, "gauge kept after a turn"); State(b, "turn"); Drain(b, score); Need(b.Enemies.Count(x => x.Active) <= Battle.MaxEnemies, "too many monsters"); }
+                    while (!b.Over && count < 600) { /* whoever plays the events knows the rage and the magic of the party without looking */ var bars = b.Party.ToDictionary(x => x, x => (x.Rage, x.Mp)); Fighter f = b.Advance(20); if (f == null) { if (++idle > 100000) { Fail("time stands still, " + at); break; } continue; } idle = 0; count++; if (b.BeginTurn(f)) { if (vip && !f.IsPlayer && f.Id == id && f.TurnCount >= b.VipTurns) Fail("a monster went on after its last turn, " + at); if (f.IsPlayer) Choose(b, f, r, magic, items); else b.Decide(f); } Need(f.Gauge == 0 || f.Defending && Math.Abs(f.Gauge - CombatFormulas.FullGauge * 0.5f) < 0.01f, "gauge kept after a turn"); State(b, "turn"); Drain(b, score, bars); foreach (var x in bars) { Need(x.Value.Rage == x.Key.Rage, $"rage told {(x.Value.Rage > x.Key.Rage ? "too high" : "too low")}"); Need(x.Value.Mp == x.Key.Mp, $"magic told {(x.Value.Mp > x.Key.Mp ? "too high" : "too low")}"); } Need(b.Enemies.Count(x => x.Active) <= Battle.MaxEnemies, "too many monsters"); }
                     bool ruled = vip && b.Enemies.Any(x => x.Active) && b.Party.Any(x => x.Active) && b.Enemies.Any(x => x.Id == id && x.TurnCount == b.VipTurns); if (ruled && b.Over) { Need(b.Won == (b.VipResult == 1) && b.Lost == (b.VipResult == 0) || b.Fled, "wrong end after the last turn, " + at); Seen.AddOrUpdate("LastTurn" + b.VipResult, 1, (_, c) => c + 1); } lock (Bad) { turns += count; if (!b.Over) endless++; else if (b.Fled) fled++; else if (b.Won) { won++; int rank = score.Finish(b); ranks[rank]++; int exp = b.ApplyRank(rank, b.CollectLoot()); Need(exp >= 0 && b.LootMoney >= 0, "negative reward, " + at); foreach (int i in b.Loot.Keys) if (t.Find("Property", i) == null && t.Find("Equip", i) == null && t.Find("Prescription", i) == null) Fail("unknown drop " + i + ", " + at); } else lost++; }
                     foreach (int u in b.Skills.Unknown) unknown.AddOrUpdate(u, 1, (_, c) => c + 1);
                 }
@@ -131,6 +131,14 @@ static class BattleTests
             b.Join(Fighter.Monster(t, 2505)); // 猿猴
             b.Party[0].Rage = 100; b.Party[1].Rage = 100;
             return b;
+        }
+        // 0. What a spell or a stunt sets off on those it is meant for: its element for everybody, also for the own side; being struck by whom it is meant for, not by its kind. And they never miss.
+        {
+            Fighter.Effect With(int id, Fighter f) => new Fighter.Effect { Skill = t.Find("Skill", id), Source = f };
+            int Told(int row, bool own, int skill) { var b = Make(roll: 100); foreach (Fighter f in b.All) { f.Base[Stat.MaxHp] = 50000; f.Rebuild(); f.Hp = f.MaxHp; f.Mp = f.MaxMp; } Fighter a = b.Party[0], on = own ? b.Party[1] : b.Enemies[0]; a.Magic.Add(row); if (skill != 0) on.Effects.Add(With(skill, on)); b.Events.Clear(); b.Cast(a, t.Find("Magic", row), true, on); /* whoever has fallen to it does nothing more */ return on.Dead ? -1 : b.Events.Count; }
+            Need(Told(5001, true, 7696) > Told(5001, true, 0), "water from a friend sets off what waits for water");
+            foreach (var r in t.Index("Magic").Values.Where(r => r.I("TARGET") == 2 && r.I("ID") < 5700)) Need(Told(r.I("ID"), false, 0) < 0 || Told(r.I("ID"), false, 7039) > Told(r.I("ID"), false, 0), $"spell {r.I("ID")} of kind {r.I("AI_CMD_TYPE")} counts as being struck"); Need(Told(5001, true, 7039) == Told(5001, true, 0), "a healing spell does not count as being struck");
+            int casts = 0; foreach (string table in new[] { "Magic", "Stunt" }) foreach (var r in t.Index(table).Values.Where(r => (r.I("TARGET") == 2 || r.I("TARGET") == 4) && r.I("AI_CMD_TYPE") != 3)) { var b = Make(roll: 999); Fighter a = b.Party[0]; a.Mp = a.MaxMp; b.Bag.Money = 1000000; for (int i = 1; i <= 5; i++) if (r.Has("SCP_ID_" + i) && r.I("SCP_ID_" + i) != 0) b.Bag.Add(r.I("SCP_ID_" + i), 99); if (r.Has("NEED_PROP_ID") && r.I("NEED_PROP_ID") != 0) b.Bag.Add(r.I("NEED_PROP_ID"), 1); b.Events.Clear(); b.Cast(a, r, table == "Magic", b.Enemies[0]); if (b.Events.Any(e => e.Kind == BattleEventKind.Cast)) casts++; Need(!b.Events.Any(e => e.Kind == BattleEventKind.Miss), $"{table} {r.I("ID")} misses"); } Need(casts > 40, "casts tried: " + casts); Console.WriteLine($"  {casts} spells and stunts never miss");
         }
         // 1. 烟月神镜 (Prop 3062 -> S7318, Status[2] == 1): reflects physical attacks back onto attacker, target takes 0 damage
         {
@@ -227,6 +235,22 @@ static class BattleTests
                 b.Events.Clear(); b.DeclineJoint();
                 Need(b.Events.Any(ev => ev.Kind == BattleEventKind.Counter), "declined joint allows counter");
             }
+        }
+        // 8. A blow a monster is immune to gives the party no rage, neither by itself nor by what a sword gives for a hit (7017). One that wounds gives both, also when only its element gets through.
+        {
+            int vain = 0, real = 0; foreach (CombatTables.Row kind in t.All("Monster")) foreach (bool element in new[] { false, true })
+            {
+                int id = kind.I("MONSTER_ID"); var b = Make(roll: 200); Fighter p = b.Party[0], m = Fighter.Monster(t, id); b.Join(m); m.AddedRage = 0; m.Base[Stat.MaxHp] = 500000; m.Rebuild(); m.Hp = m.MaxHp; p.Effects.Add(new Fighter.Effect { Skill = t.Find("Skill", 7017), Source = p }); if (element) p.Base.Extra[2] = 60; p.Rebuild(); p.Rage = 10; int gain = (int)p.Stats[Stat.RageGain]; b.Events.Clear(); b.Attack(p, m);
+                bool hurt = b.Events.Any(e => e.Kind == BattleEventKind.Damage && e.Target == m && e.Id == 0), immune = b.Events.Any(e => e.Kind == BattleEventKind.Immune && e.Target == m); if (immune && !hurt) { vain++; Need(p.Rage == 10, $"{id} is immune and the rage goes 10 -> {p.Rage}"); } else if (hurt && !immune) { real++; Need(p.Rage == 10 + gain + 10, $"{id} is wounded and the rage goes 10 -> {p.Rage}, not by {gain} and 10"); }
+            }
+            Need(vain >= 11 && real > 100, $"immune {vain}, wounded {real}"); Console.WriteLine($"rage: {vain} blows at the immune, {real} that wound");
+        }
+        // 9. The fox of the den leaves the root of the errand when it has changed its shape on its own turn, and also when it is felled before that turn comes. The five others vanish with the change.
+        foreach (string way in new[] { "changed", "felled at once" })
+        {
+            var b = Make(roll: 500); b.Enemies.Clear(); Fighter fox = Fighter.Monster(t, 2589); b.Join(fox); for (int i = 0; i < 5; i++) b.Join(Fighter.Monster(t, 2600));
+            if (way == "changed") { fox.Hp = fox.MaxHp * 3 / 10; if (b.BeginTurn(fox)) b.EndTurn(fox); Need(fox.Id == 2601 && b.Enemies.Count(f => f.Active) == 1, $"the fox changes: {fox.Id}, {b.Enemies.Count(f => f.Active)} left"); }
+            b.Defeat(); int exp = b.CollectLoot(); b.Loot.TryGetValue(3254, out int roots); Need(b.Won && roots == 1 && exp >= 10000, $"the fox {way}: {roots} of 3254, experience {exp}"); Console.WriteLine($"fox {way}: {roots} root, experience {exp}, money {b.LootMoney}");
         }
         Console.WriteLine("VerifyFixes completed");
     }

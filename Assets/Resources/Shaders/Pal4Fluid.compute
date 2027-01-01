@@ -1,0 +1,107 @@
+// Pal4.Unity - Copyright (C) 2026. GPL-3.0-or-later.
+// Running water, worked out by the graphics card (Fluid.cs).
+// Falls: how much water there is, over the width of a fall and the seconds it has been falling. In these terms all of it moves on by the same number of rows in each step; what is dense falls faster than what is thin,
+// so that lumps get a sharp front and a long tail, tear apart and leave gaps, as real water does.
+// Brooks and rivers: the speed of the water over its bed, free of sources and sinks (Navier-Stokes in the plane; Stam, Stable Fluids, 1999), with the rocks in its way; foam comes up where it is stirred and drifts along.
+// OpenGL ES cannot write pictures of these kinds
+#pragma exclude_renderers gles3
+#pragma kernel Grain
+#pragma kernel Fall
+#pragma kernel Push
+#pragma kernel Relax
+#pragma kernel Settle
+#pragma kernel Foam
+#pragma kernel Shift
+SamplerState sampler_LinearClamp, sampler_LinearRepeat;
+
+// ---- pictures of noise that repeat without a seam
+RWTexture2D<float4> _GrainOut, _RippleOut; int _Size;
+uint Mix(uint h) { h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16; return h; }
+float2 Dice(int2 c, int period, uint seed) { c = ((c % period) + period) % period; uint h = Mix((uint)c.x + Mix((uint)c.y + Mix(seed))); return float2(h & 65535u, h >> 16) / 65535.0; }
+float Hill(float2 p, int period, uint seed)
+{
+    int2 i = (int2)floor(p); float2 f = p - i, u = f * f * f * (f * (f * 6 - 15) + 10); float a = dot(Dice(i, period, seed) * 2 - 1, f), b = dot(Dice(i + int2(1, 0), period, seed) * 2 - 1, f - float2(1, 0)), c = dot(Dice(i + int2(0, 1), period, seed) * 2 - 1, f - float2(0, 1)), d = dot(Dice(i + 1, period, seed) * 2 - 1, f - 1); return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+float Hills(float2 uv, int period, uint seed, int octaves) { float s = 0, a = 1; for (int k = 0; k < octaves; k++) { s += a * Hill(uv * period, period, seed + k * 17u); period *= 2; a *= 0.5; } return s; }
+float Cells(float2 uv, int period, uint seed) { float2 p = uv * period; int2 i = (int2)floor(p); float best = 9; for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) { int2 c = i + int2(x, y); best = min(best, length(c + Dice(c, period, seed) - p)); } return best; }
+/// Grain: hills, thin bright lines, cells, fine hills. Ripple: slope, height, small cells.
+[numthreads(8, 8, 1)] void Grain(uint3 id : SV_DispatchThreadID)
+{
+    float2 uv = (id.xy + 0.5) / _Size; float line_ = 1.0 - abs(Hills(uv, 5, 71, 4)) * 3.0; float cells = Cells(uv, 13, 5) * 0.62 + Cells(uv, 29, 9) * 0.38; _GrainOut[id.xy] = saturate(float4(Hills(uv, 6, 11, 5) * 0.62 + 0.5, line_, cells, Hills(uv, 24, 131, 3) * 0.62 + 0.5));
+    float e = 1.0 / _Size, h = Hills(uv, 7, 301, 4), x = Hills(uv + float2(e, 0), 7, 301, 4), y = Hills(uv + float2(0, e), 7, 301, 4); _RippleOut[id.xy] = saturate(float4(float2(x - h, y - h) * _Size / 7.0 * 0.22 + 0.5, h * 0.6 + 0.5, Cells(uv, 41, 77)));
+}
+
+// ---- falls
+struct Chute { float4 a, b; }; // rows a step, rows in use, first column, columns; a number of its own, how rough, seconds until it is white, width of a column
+StructuredBuffer<Chute> _Chutes; StructuredBuffer<float4> _Columns; /* which fall (below 0 none), share of its width, how much water, - */ StructuredBuffer<float> _Fallen; // for each fall 1024 rows: how long the water has really been falling there
+Texture2D<float4> _FallIn, _Grain; RWTexture2D<float4> _FallOut; int _Tick, _Broad; /* columns of the picture */ float _Dt;
+/// Between the points without blurring: a fall passes through hundreds of steps.
+float4 Cubic(float2 p)
+{
+    float2 i = floor(p - 0.5) + 0.5, f = p - i, w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2, s = float2(1.0 / _Broad, 1.0 / 1024.0); float2 a = (i - 1) * s, b = (i + w2 / w12) * s, c = (i + 2) * s;
+    #define T(x, y) _FallIn.SampleLevel(sampler_LinearClamp, float2(x, y), 0)
+    return T(a.x, a.y) * w0.x * w0.y + T(b.x, a.y) * w12.x * w0.y + T(c.x, a.y) * w3.x * w0.y + T(a.x, b.y) * w0.x * w12.y + T(b.x, b.y) * w12.x * w12.y + T(c.x, b.y) * w3.x * w12.y + T(a.x, c.y) * w0.x * w3.y + T(b.x, c.y) * w12.x * w3.y + T(c.x, c.y) * w3.x * w3.y;
+}
+/// x: water, y: how it drifts aside, z: fine spray around it, w: how torn it is
+[numthreads(8, 8, 1)] void Fall(uint3 id : SV_DispatchThreadID)
+{
+    int2 at = (int2)id.xy; float4 col = _Columns[at.x]; if (col.x < -0.5) { _FallOut[at] = 0; return; } int which = (int)(col.x + 0.5); Chute h = _Chutes[which]; int n = (int)h.a.x; if (at.y >= (int)h.a.y + 8) { _FallOut[at] = 0; return; }
+    float grown = saturate(_Fallen[which * 1024 + at.y] / h.b.z), across = (at.x - h.a.z) * h.b.w; /* the number of this piece of water; it keeps it on its way down */ float own = (float)(at.y - (_Tick % 1024) * n) / 1024.0;
+    float4 broad = _Grain.SampleLevel(sampler_LinearRepeat, float2(across / 620.0 + h.b.x, own * 3.0), 1), mid = _Grain.SampleLevel(sampler_LinearRepeat, float2(across / 210.0 + h.b.x * 3.1, own * 6.0 + 0.3), 0), fine = _Grain.SampleLevel(sampler_LinearRepeat, float2(across / 95.0 + h.b.x * 5.3, own * 13.0 + 0.7), 0);
+    float fed = col.z * max(0.0, 0.62 + 1.5 * (broad.x - 0.5) + 1.1 * (mid.x - 0.5) + 0.75);
+    if (at.y < n) { _FallOut[at] = float4(fed, 0, 0, 0); return; }
+    float4 was = _FallIn[int2(at.x, at.y - n)]; float l = _FallIn[int2(max(at.x - 3, 0), at.y - n)].x, r = _FallIn[int2(min(at.x + 3, _Broad - 1), at.y - n)].x;
+    /* aside: whirls of the air, and what is dense spreads */ float drift = ((mid.w - 0.5) * 1.5 + (broad.w - 0.5) * 1.3) * grown / max(0.6, h.b.w * 0.5) + clamp((l - r) * 0.16, -0.45, 0.45) * (0.35 + grown); drift = lerp(was.y, drift, 0.12);
+    /* down: what is dense gets ahead, what is thin is held back by the air */ float ahead = clamp((was.x - 0.85) * 1.15, -0.95, 1.5) * grown;
+    float4 q = Cubic(float2(at.x + 0.5 - drift, at.y + 0.5 - n - ahead)); float w = max(0.0, q.x);
+    /* it tears where it is weak, and more so the longer it falls */ float tear = (fine.x - 0.5) * 2.1 + (fine.w - 0.5) * 1.2 + (mid.x - 0.5) * 1.3; w *= 1.0 + _Dt * tear * h.b.y * grown * 3.0;
+    float round_ = (_FallIn[int2(max(at.x - 1, 0), at.y - n)].x + _FallIn[int2(min(at.x + 1, _Broad - 1), at.y - n)].x + _FallIn[int2(at.x, max(at.y - n - 1, 0))].x + _FallIn[int2(at.x, at.y - n + 1)].x) * 0.25; w += clamp(w - round_, -0.2, 0.2) * 0.075 * grown; w += (col.z * 0.95 - w) * 0.22 * _Dt; w = min(w, 3.2);
+    /* spray comes off fast water, falls more slowly and spreads */ float2 back = float2(at.x + 0.5 - drift * 0.7, at.y + 0.5 - n + 0.9 * grown) / float2(_Broad, 1024.0), e = float2(1.6, 1.2) / float2(_Broad, 1024.0); float spray = (_FallIn.SampleLevel(sampler_LinearClamp, back + e, 0).z + _FallIn.SampleLevel(sampler_LinearClamp, back - e, 0).z + _FallIn.SampleLevel(sampler_LinearClamp, back + float2(e.x, -e.y), 0).z + _FallIn.SampleLevel(sampler_LinearClamp, back + float2(-e.x, e.y), 0).z) * 0.25;
+    spray += _Dt * grown * (0.55 * w + 1.6 * abs(l - r)) * (0.4 + 1.2 * fine.x); spray *= 1.0 - 0.75 * _Dt; _FallOut[at] = float4(w, drift, min(spray, 2.0), lerp(q.w, saturate(abs(w - round_) * 6.0), 0.1));
+}
+
+// ---- brooks and rivers: what is worked out is a window that goes along with whoever looks; the bed is known for the whole place
+Texture2D<float4> _Bed; /* depth (0 or less: rock), how near a rock is (1 at it), where the water goes to as a share of its usual speed */ Texture2D<float4> _More; /* where a fall lands, 1 where water comes in or leaves, height, how steep */ Texture2D<float2> _SpeedIn, _FoamIn; RWTexture2D<float2> _SpeedOut, _FoamOut; RWTexture2D<float> _Press; Texture2D<float> _PressIn;
+int2 _Wide, _Origin, _Map, _Move; /* size of the window, where it begins on the map, size of the map, how far it has moved */ float _Cell, _Swift, _Firm; /* 0 in 青鸾峰, whose water is as it was tuned, else 1 */ float4 _Foot; /* where the window begins in the world: x, z; clock */ float4 _Wader; // somebody in the water: place, speed
+bool Beyond(int2 p) { return any(p < 0) || any(p >= _Wide); }
+bool Rock(int2 p) { p += _Origin; return any(p < 0) || any(p >= _Map) || _Bed[p].x <= 0.0; }
+/// Downhill, faster where it is shallow.
+float2 Calm(int2 p) { float4 bed = _Bed[p + _Origin]; return bed.zw * _Swift * clamp(sqrt(90.0 / max(bed.x, 20.0)), 0.45, 1.35); }
+float2 Speed(int2 p) { return Rock(p) ? 0.0 : Beyond(p) ? Calm(p) : _SpeedIn[p]; }
+float Whirl(int2 p) { return (Speed(p + int2(1, 0)).y - Speed(p - int2(1, 0)).y - Speed(p + int2(0, 1)).x + Speed(p - int2(0, 1)).x) / (2.0 * _Cell); }
+float2 Along(Texture2D<float2> t, float2 p) { return t.SampleLevel(sampler_LinearClamp, p / _Wide, 0); }
+[numthreads(8, 8, 1)] void Push(uint3 id : SV_DispatchThreadID)
+{
+    int2 at = (int2)id.xy; if (Beyond(at)) return; if (Rock(at)) { _SpeedOut[at] = 0; return; } float4 bed = _Bed[at + _Origin]; float2 p = at + 0.5, v = _SpeedIn[at], half_ = Along(_SpeedIn, p - v * (0.5 * _Dt / _Cell)); float2 q = Along(_SpeedIn, p - half_ * (_Dt / _Cell));
+    float2 want = Calm(at); q += (want - q) * (1.0 - exp(-_Dt * (0.55 + 1.5 * _More[at + _Origin].w)));
+    /* eddies would be lost between the points: they are given back what they lose */ float c = Whirl(at); float2 g = float2(abs(Whirl(at + int2(1, 0))) - abs(Whirl(at - int2(1, 0))), abs(Whirl(at + int2(0, 1))) - abs(Whirl(at - int2(0, 1)))); g /= length(g) + 1e-4; q += float2(g.y, -g.x) * c * _Cell * 5.5 * _Dt;
+    /* the water of a fall comes up again and boils */ float foot = _More[at + _Origin].x, brisk = saturate(_Swift / 170.0); float2 w = _Foot.xy + p * _Cell, go = bed.zw / max(length(bed.zw), 0.05); float2 stir = _Grain.SampleLevel(sampler_LinearRepeat, float2(w.x / 420.0 + _Foot.w * 0.11, w.y / 420.0 - _Foot.w * 0.23), 1).xw - 0.5; q += (stir.yx * float2(900.0, 700.0) + go * 330.0) * foot * _Dt * 3.0; stir = _Grain.SampleLevel(sampler_LinearRepeat, float2(w.x / 230.0 - _Foot.w * 0.07, w.y / 230.0 - _Foot.w * 0.31), 1).xw - 0.5; q += stir * 170.0 * brisk * _Dt;
+    float wade = exp(-dot(p - _Wader.xy, p - _Wader.xy) / 30.0); q = lerp(q, _Wader.zw, wade * saturate(length(_Wader.zw) / 40.0) * 0.6); float fast = length(q); _SpeedOut[at] = q * min(1.0, 620.0 / max(fast, 1.0));
+}
+int _Turn;
+/// The pressure that keeps the water from piling up: every other point in each turn.
+[numthreads(8, 8, 1)] void Relax(uint3 id : SV_DispatchThreadID)
+{
+    int2 at = (int2)id.xy; if (Beyond(at) || ((at.x + at.y) & 1) != _Turn) return; if (Rock(at)) { /* as high as the water next to it, so that the surface does not dip there */ float s = 0, m = 0, all = 0; for (int k = 0; k < 4; k++) { int2 q = at + (k < 2 ? int2(k * 2 - 1, 0) : int2(0, k * 2 - 5)); if (Beyond(q)) continue; float h = _Press[q]; all += h; if (!Rock(q)) { s += h; m++; } } _Press[at] = _Firm * (m > 0 ? s / m : all * 0.25); return; } /* where it leaves and comes in it is free */ if (any(at < 1) || any(at >= _Wide - 1) || _More[at + _Origin].y > 0.5) { _Press[at] = 0; return; }
+    int2 e = int2(1, 0), f = int2(0, 1); float a = 0, n = 0; float d = 0; bool r = Rock(at + e), l = Rock(at - e), u = Rock(at + f), o = Rock(at - f); if (!r) { a += _Press[at + e]; n++; } if (!l) { a += _Press[at - e]; n++; } if (!u) { a += _Press[at + f]; n++; } if (!o) { a += _Press[at - f]; n++; } if (n < 1) { _Press[at] = 0; return; }
+    float2 v = _SpeedIn[at]; d = (r ? 0 : (v.x + _SpeedIn[at + e].x) * 0.5) - (l ? 0 : (v.x + _SpeedIn[at - e].x) * 0.5) + (u ? 0 : (v.y + _SpeedIn[at + f].y) * 0.5) - (o ? 0 : (v.y + _SpeedIn[at - f].y) * 0.5); /* what falls in */ d -= _More[at + _Origin].x * 3.0; _Press[at] = lerp(_Press[at], (a - d) / n, 1.55);
+}
+[numthreads(8, 8, 1)] void Settle(uint3 id : SV_DispatchThreadID)
+{
+    int2 at = (int2)id.xy; if (Beyond(at)) return; if (Rock(at)) { _SpeedOut[at] = 0; return; } int2 e = int2(1, 0), f = int2(0, 1); bool R = Rock(at + e), L = Rock(at - e), U = Rock(at + f), O = Rock(at - f); float p = _PressIn[at], r = R || Beyond(at + e) ? p : _PressIn[at + e], l = L || Beyond(at - e) ? p : _PressIn[at - e], u = U || Beyond(at + f) ? p : _PressIn[at + f], o = O || Beyond(at - f) ? p : _PressIn[at - f];
+    float2 v = _SpeedIn[at] - 0.5 * float2(r - l, u - o); if (R) v.x = min(v.x, 0); if (L) v.x = max(v.x, 0); if (U) v.y = min(v.y, 0); if (O) v.y = max(v.y, 0); _SpeedOut[at] = v;
+}
+/// x: foam that swims, y: air below the surface
+[numthreads(8, 8, 1)] void Foam(uint3 id : SV_DispatchThreadID)
+{
+    int2 at = (int2)id.xy; if (Beyond(at)) return; if (Rock(at)) { /* the surface reaches a little into the banks and over the edge: as white as next to it */ float2 s = 0, all = 0; float m = 0; for (int k = 0; k < 4; k++) { int2 c = at + (k < 2 ? int2(k * 2 - 1, 0) : int2(0, k * 2 - 5)); if (Beyond(c)) continue; float2 h = _FoamIn[c]; all += h; if (!Rock(c)) { s += h; m++; } } _FoamOut[at] = _Firm * (m > 0 ? s / m : all * 0.249); return; } float4 bed = _Bed[at + _Origin], more = _More[at + _Origin]; float2 p = at + 0.5, v = _SpeedIn[at], w = p - v * (_Dt / _Cell), q = Along(_FoamIn, w); float fast = length(v), c = abs(Whirl(at)), foot = lerp(more.x, more.x * more.x * sqrt(more.x), _Firm);
+    /* it spreads and thins out */ if (_Firm > 0.5) q = lerp(q, (Along(_FoamIn, w + float2(1.3, 0.4)) + Along(_FoamIn, w - float2(1.3, 0.4)) + Along(_FoamIn, w + float2(-0.4, 1.3)) + Along(_FoamIn, w - float2(-0.4, 1.3))) * 0.25, 0.22);
+    /* where it runs up against a rock, and where it runs down a slope */ float up = Rock(at + int2(sign(v) * float2(2.0, 0))) || Rock(at + int2(sign(v) * float2(0, 2.0))) ? 1.0 : 0.0; float born = up * smoothstep(40.0, 190.0, fast) * 3.4 + bed.y * bed.y * smoothstep(80.0, 240.0, fast) * 1.3 + smoothstep(1.3, 4.5, c) * 1.2 + smoothstep(210.0, 380.0, fast) * 0.7 + foot * 5.5 + more.w * smoothstep(70.0, 230.0, fast) * 1.6;
+    born += exp(-dot(p - _Wader.xy, p - _Wader.xy) / 20.0) * saturate(length(_Wader.zw) / 60.0) * 3.0; q.x += born * _Dt * (1.0 - q.x); q.x *= exp(-_Dt * 0.24); q.y += (born * 0.8 + foot * 3.0) * _Dt * (1.0 - q.y); q.y *= exp(-_Dt * 0.30); /* right below a fall it is white from the first moment */ if (_Firm > 0.5) q = max(q, smoothstep(0.45, 0.95, more.x) * float2(0.6, 0.9)); /* there are always holes in it */ q.x = min(q.x, lerp(1.0, 0.68, _Firm)); _FoamOut[at] = saturate(q);
+}
+/// The window moves on: what was in it stays where it is, what is new begins as calm water.
+[numthreads(8, 8, 1)] void Shift(uint3 id : SV_DispatchThreadID)
+{
+    int2 at = (int2)id.xy; if (Beyond(at)) return; int2 p = at + _Move; if (!Beyond(p)) { _SpeedOut[at] = _SpeedIn[p]; _FoamOut[at] = _FoamIn[p]; _Press[at] = _PressIn[p]; return; }
+    _Press[at] = 0; if (Rock(at)) { _SpeedOut[at] = 0; _FoamOut[at] = 0; return; } float4 more = _More[at + _Origin]; _SpeedOut[at] = Calm(at); _FoamOut[at] = saturate(float2(more.x * 0.9 + more.w * 0.25, more.x + more.w * 0.2));
+}

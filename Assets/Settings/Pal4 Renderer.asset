@@ -101,7 +101,9 @@ MonoBehaviour:
   - {fileID: -8950529504017978557}
   - {fileID: 4781974995048848210}
   - {fileID: -8773539500512109269}
-  m_RendererFeatureMap: d3cf013f7391817b1e4da13f9f47a1d543eb5a89d654c98352dbaf08ecfc5c422b1d1ef94e203e86l
+  - {fileID: 5120000000000000077}
+  - {fileID: 3944575962787244878}
+  m_RendererFeatureMap: d3cf013f7391817b1e4da13f9f47a1d543eb5a89d654c98352dbaf08ecfc5c422b1d1ef94e203e864d000082dfe40d474e6b7a5bf0f2bd36l
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
   m_AssetVersion: 3
   m_PrepassLayerMask:
@@ -132,6 +134,19 @@ MonoBehaviour:
   m_AccurateGbufferNormals: 0
   m_IntermediateTextureMode: 0
   m_TileOnlyMode: 0
+--- !u!114 &3944575962787244878
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 11b64ec4cc7410a409796d1f6db2c2e0, type: 3}
+  m_Name: Contact
+  m_EditorClassIdentifier: Pal4.Game::Pal4.Game.ContactFeature
+  m_Active: 1
 --- !u!114 &4781974995048848210
 MonoBehaviour:
   m_ObjectHideFlags: 1
@@ -144,6 +159,19 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9aa1616948194f1439ae85cbe95490b1, type: 3}
   m_Name: Lens
   m_EditorClassIdentifier: Pal4.Game::Pal4.Game.LensFeature
+  m_Active: 1
+--- !u!114 &5120000000000000077
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5b1f0c7ae93d4d5c9a6e2f7718c4d0b3, type: 3}
+  m_Name: Glare
+  m_EditorClassIdentifier: Pal4.Game::Pal4.Game.GlareFeature
   m_Active: 1
 --- !u!114 &8899554262825160659
 MonoBehaviour:

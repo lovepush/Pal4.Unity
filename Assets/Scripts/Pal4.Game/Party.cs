@@ -14,7 +14,7 @@ namespace Pal4.Game
     public sealed class Party : IBattleBag, IForgeStore
     {
         public const int Slots = 6; readonly Main _g; readonly Func<GameState> _of; public readonly CombatTables Tables; public readonly CombatGrowth Growth; public readonly Forge Forge; public readonly MagicTree Tree; GameState S => _of != null ? _of() : _g.State;
-        /* with the second part it works on a save that is not the one being played */ public Party(Main g, Func<GameState> of = null) { _g = g; _of = of; Tables = new CombatTables(g.Database); Growth = new CombatGrowth(Tables); Forge = new Forge(Tables, this, () => UnityEngine.Random.Range(0, 32768)); Tree = new MagicTree(Tables, this); Forge.Members = Members; Forge.Fits = Fits; Forge.Changed = Trim; }
+        /* with the second part it works on a save that is not the one being played */ public Party(Main g, Func<GameState> of = null) { _g = g; _of = of; Tables = new CombatTables(g.Database); Growth = new CombatGrowth(Tables); Forge = new Forge(Tables, this, () => UnityEngine.Random.Range(0, 32768)); Tree = new MagicTree(Tables, this); Forge.Members = Members; Forge.Changed = Trim; }
         public int Get(string key, int fallback) => S.Get(key, fallback); public void Set(string key, int value) => S.Set(key, value);
         // ---- bag
         public int Count(int id) => S.Count(id); public void Add(int id, int n) => S.Give(id, n); public int Money { get => S.Money; set => S.Money = Mathf.Max(0, value); }
@@ -40,6 +40,8 @@ namespace Pal4.Game
         public int Into(int p, Row equip) { int s = Slot(equip); return s == 4 && Worn(p, 4) != 0 && Worn(p, 5) == 0 ? 5 : s; }
         public void WearGiven(int p, int id) { Row r = Forge.RowOf(id); if (r == null || p < 0 || p > 3) return; Wear(p, Into(p, r), id, false); }
         /// Saves of the first version only noted which pieces a script had handed out.
+        /// The fox of the den left nothing in earlier versions when it was felled before it had changed its shape, and the errand of the shop in Jimo could not be finished. Whoever has beaten it, has not handed the root over and has none gets it when the save is read. Returns what was given, 0 for nothing.
+        public const int Root = 3254, RootErrand = 39, FoxBeaten = 90800; public int Owed() { if (S.Shared[0] < FoxBeaten || S.Shared[RootErrand] > 1 || Count(Root) > 0) return 0; Add(Root, 1); return Root; }
         public void Upgrade() { foreach (Flag f in S.Flags.ToArray()) { if (f.Value != 1 || !f.Key.StartsWith("equip/")) continue; string[] a = f.Key.Split('/'); if (a.Length == 3 && int.TryParse(a[1], out int p) && int.TryParse(a[2], out int id)) WearGiven(p, id); f.Value = 2; } }
         // ---- numbers
         readonly CombatStats[] _cachedStats = new CombatStats[4]; readonly int[] _cachedRev = { -1, -1, -1, -1 }; GameState _cachedState;

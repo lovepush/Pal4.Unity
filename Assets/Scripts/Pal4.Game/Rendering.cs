@@ -15,6 +15,8 @@ namespace Pal4.Game
         public static Vec3 Back(Vector3 v) => new Vec3(-v.x, v.y, v.z);
         /// Original order: X, then Y, then Z, in degrees.
         public static Quaternion Euler(Vec3 r) => Quaternion.AngleAxis(-r.Z, Vector3.forward) * Quaternion.AngleAxis(-r.Y, Vector3.up) * Quaternion.AngleAxis(r.X, Vector3.right);
+        /// The degrees that make this turn, as the original takes them from a matrix: X and Z all the way round, Y a quarter to each side.
+        public static Vector3 Degrees(Quaternion q) { Matrix4x4 m = Matrix4x4.Rotate(q); float y = Mathf.Asin(Mathf.Clamp(m.m20, -1, 1)); bool flat = Mathf.Abs(Mathf.Cos(y)) < 0.002f; return new Vector3(flat ? 0 : Mathf.Atan2(m.m21, m.m22), y, flat ? Mathf.Atan2(m.m01, m.m11) : Mathf.Atan2(-m.m10, m.m00)) * Mathf.Rad2Deg; }
         public static Quaternion Yaw(float degrees) => Quaternion.AngleAxis(-degrees, Vector3.up);
         public static float YawOf(Vector3 direction) => Mathf.Repeat(Mathf.Atan2(-direction.x, direction.z) * Mathf.Rad2Deg, 360);
         public static Quaternion Q(float x, float y, float z, float w) => new Quaternion(x, -y, -z, w);
@@ -37,44 +39,53 @@ namespace Pal4.Game
             var seen = new HashSet<(int, int, int)>(); (int, int, int) From(int a, int b, int c) => a < b && a < c ? (a, b, c) : b < c ? (b, c, a) : (c, a, b); int all = 0, paired = 0; for (int i = 0; i + 2 < t.Count; i += 3) seen.Add(From(Of(t[i]), Of(t[i + 1]), Of(t[i + 2])));
             foreach (var x in seen) { all++; if (seen.Contains(From(x.Item1, x.Item3, x.Item2))) paired++; } return all > 0 && paired >= all * 0.95f;
         }
-        public static Material Material(LoadedTexture t, LoadedTexture light, uint color, Kind kind, SceneLook look)
+        /// Solid things hide what is behind them. Neither veils of cloth nor light that adds up do.
+        public static bool Solid(Material m) => m.GetFloat("_ZWrite") > 0.5f && m.renderQueue <= 2500;
+        /// "Cover": what the surface shows of a picture with soft places, if somebody has looked.
+        public static Material Material(LoadedTexture t, LoadedTexture light, uint color, Kind kind, SceneLook look, Cover cover = Cover.Unknown)
         {
             if (_shader == null) _shader = Resources.Load<Shader>("Shaders/Pal4Scene"); var m = new Material(_shader); if (t != null) m.SetTexture(MainTex, t.Texture); int alpha = t == null ? 0 : t.Alpha; float a = (color >> 24) / 255f; if (kind == Kind.World && t != null) color |= 0xffffff; /* the original draws the ground with its textures and lights alone; the grey that its tool has left in the materials (0.59) is never used there, and would make skies and floors much too dark */
             if (light != null) { m.SetTexture("_LightTex", light.Texture); m.SetVector("_Saturation", look.Saturation); m.SetVector("_Lit", new Vector4(1, 0, 0, 1)); }
-            m.SetColor("_Color", new Color((color & 255) / 255f, (color >> 8 & 255) / 255f, (color >> 16 & 255) / 255f, a)); if (a < 0.99f) alpha = 2; if (kind == Kind.Actor || kind == Kind.Object) m.SetVector("_Lit", new Vector4(1, 0, 1, 0)); /* the original has nothing but full light from everywhere */
+            m.SetColor("_Color", new Color((color & 255) / 255f, (color >> 8 & 255) / 255f, (color >> 16 & 255) / 255f, a)); if (a < 0.99f) { alpha = 2; cover = Cover.Unknown; } if (alpha != 2) cover = Cover.Unknown; else if (cover == Cover.Solid) alpha = 0; else if (cover == Cover.Holes) alpha = 1; if (kind == Kind.Actor || kind == Kind.Object) m.SetVector("_Lit", new Vector4(1, 0, 1, 0)); /* the original has nothing but full light from everywhere */ if (kind == Kind.Actor) m.SetFloat("_Person", 1);
             bool soft = kind == Kind.Actor && alpha == 2; if (soft) alpha = 1; // hair and cloth edges must keep writing depth; what is thinner is drawn in a pass of its own
             if (alpha == 1 && (kind == Kind.Glow || kind == Kind.Water)) alpha = 2; int queue = 2000; if (alpha == 1) { queue = 2450; m.SetFloat("_Cutoff", 0.35f); m.SetFloat("_Cull", 0); }
             else if (alpha == 2 || kind == Kind.Water || kind == Kind.Glow) { queue = kind == Kind.Water ? 2900 : 3000; m.SetFloat("_Cutoff", 0.01f); m.SetFloat("_SrcBlend", 5); m.SetFloat("_DstBlend", kind == Kind.Glow ? 1 : 10); m.SetFloat("_ZWrite", 0); m.SetFloat("_Cull", 0); }
+            /* as in the original, whatever is not mere light writes its depth, or one would see its far side through it; the soft border of a solid thing is drawn after it, like that of people */ bool veil = cover == Cover.Veil; if (veil || cover == Cover.Edges) { m.SetFloat("_ZWrite", 1); if (!veil) { queue = 2470; m.SetFloat("_Cutoff", 0.5f); soft = true; } }
             if (kind == Kind.Layer || kind == Kind.World && alpha > 0) m.SetFloat("_Fade", 1); if (kind == Kind.Actor) m.SetFloat("_Cull", 0); if (kind == Kind.Sky) { queue = 1000 + (alpha > 0 ? 1 : 0); m.SetFloat("_ZWrite", 0); m.SetFloat("_Cull", 0); } m.renderQueue = queue; m.SetShaderPassEnabled("Pal4Soft", soft);
             /* pure opaque surfaces skip alpha-clip and dither fade so Early-Z and texture-free depth passes stay active */
             if (alpha > 0 || kind == Kind.Layer) m.EnableKeyword("_PAL4_CLIP");
-            if (m.GetFloat("_ZWrite") < 0.5f) foreach (string pass in new[] { "DepthOnly", "DepthNormals", "ShadowCaster", "MotionVectors" }) m.SetShaderPassEnabled(pass, false); return m;
+            if (veil || m.GetFloat("_ZWrite") < 0.5f) foreach (string pass in new[] { "DepthOnly", "DepthNormals", "ShadowCaster", "MotionVectors" }) m.SetShaderPassEnabled(pass, false); /* what counts as something that touches */ m.SetShaderPassEnabled("Pal4Touch", (kind == Kind.Actor || kind == Kind.Object) && !veil && m.GetFloat("_ZWrite") > 0.5f); return m;
         }
+        /// The arrows: where a leap ends and what a script points at (JDumy), where one can climb (OM01), the enemy that is chosen (OM03). They are no part of the place: as in the original they are in full light everywhere, and they throw no shade.
+        public static bool IsMark(string model) { if (string.IsNullOrEmpty(model)) return false; string n = model.Substring(model.LastIndexOf('\\') + 1).TrimStart('@', '#'); foreach (string m in new[] { "JDumy", "OM01", "OM03" }) if (n.Equals(m, System.StringComparison.OrdinalIgnoreCase)) return true; return false; }
+        public static void Plain(Material m) { m.SetFloat("_Plain", 1); m.SetShaderPassEnabled("Pal4Touch", false); m.SetShaderPassEnabled("ShadowCaster", false); }
         static readonly Dictionary<Material, Material> _fadeCache = new Dictionary<Material, Material>();
         /// A clip-enabled variant of an opaque material, used only inside the narrow distance-fade band.
-        public static Material FadeOf(Material m) { if (m == null || m.IsKeywordEnabled("_PAL4_CLIP")) return m; if (!_fadeCache.TryGetValue(m, out Material f) || f == null) { f = new Material(m); f.EnableKeyword("_PAL4_CLIP"); _fadeCache[m] = f; } return f; }
+        public static Material FadeOf(Material m) { if (m == null || m.IsKeywordEnabled("_PAL4_CLIP") || m.shader.name == "Pal4/Strands") return m; if (!_fadeCache.TryGetValue(m, out Material f) || f == null) { f = new Material(m); Heroes.Gaze(f, Vector2.zero, 0, true); f.EnableKeyword("_PAL4_CLIP"); _fadeCache[m] = f; } return f; }
+        internal static void FollowFades() { foreach (var p in _fadeCache) AttireLook.Follow(p.Value, p.Key, true); }
         public static void ClearFadeCache() { foreach (Material f in _fadeCache.Values) if (f != null) Object.Destroy(f); _fadeCache.Clear(); }
     }
 
     /// The shine of polished things. A file beside the model (JQV_JQV1.eff) names a picture that the surface reflects, and how strongly.
     public static class Gloss
     {
-        const string Cpk = "matfx.cpk", Home = "gamedata\\MatFX\\"; static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string dir, string name, float share)> Known = new System.Collections.Concurrent.ConcurrentDictionary<string, (string, string, float)>(System.StringComparer.OrdinalIgnoreCase); static readonly int EnvId = Shader.PropertyToID("_Env"), TexId = Shader.PropertyToID("_EnvTex");
+        const string Cpk = "matfx.cpk", Home = "gamedata\\MatFX\\"; static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string dir, string name, float share, bool own)> Known = new System.Collections.Concurrent.ConcurrentDictionary<string, (string, string, float, bool)>(System.StringComparer.OrdinalIgnoreCase); static readonly int OwnId = Shader.PropertyToID("_EnvOwn"), EnvId = Shader.PropertyToID("_Env"), TexId = Shader.PropertyToID("_EnvTex");
         /// May run on any thread. The share is 0 for what does not shine; the files with other kinds of light in them (relief) belong to those.
-        static (string dir, string name, float share) Of(string cpk, string dir, string model, string picture)
+        /// The arrows have relief and shine together: there the original multiplies what is reflected with the picture of the thing (its program: picture * (light + reflection * share)). The relief itself, made from the same smooth picture, is left out.
+        static (string dir, string name, float share, bool own) Of(string cpk, string dir, string model, string picture)
         {
             if (string.IsNullOrEmpty(picture)) return default; return Known.GetOrAdd(cpk + "|" + dir + model + "_" + picture + ".eff", _ =>
             {
                 try
                 {
-                    byte[] b = GameData.Read(cpk, dir + model + "_" + picture + ".eff"); if (b == null) return default; var r = new ByteReader(b); var w = new uint[8]; for (int i = 0; i < 8; i++) w[i] = r.U32(); r.Text(); string p = r.Text(); float share = System.BitConverter.ToSingle(System.BitConverter.GetBytes(w[6]), 0);
-                    if (w[0] != 0 || w[2] != 0 || w[3] != 0 || w[4] == 0 || !(share > 0 && share <= 4) || !p.StartsWith(Home, System.StringComparison.OrdinalIgnoreCase) || !GameData.Has(Cpk, p.Substring(Home.Length))) return default; p = p.Substring(Home.Length); int cut = p.LastIndexOf('\\') + 1; return (p.Substring(0, cut), p.Substring(cut), share);
+                    byte[] b = GameData.Read(cpk, dir + model + "_" + picture + ".eff"); if (b == null) return default; var r = new ByteReader(b); var w = new uint[8]; for (int i = 0; i < 8; i++) w[i] = r.U32(); r.Text(); string p = r.Text(); bool own = w[2] != 0 && w[4] == 0 && w[7] != 0 && Render.IsMark(model); float share = System.BitConverter.ToSingle(System.BitConverter.GetBytes(w[own ? 5 : 6]), 0);
+                    if (w[0] != 0 || w[3] != 0 || !own && (w[2] != 0 || w[4] == 0) || !(share > 0 && share <= 4) || !p.StartsWith(Home, System.StringComparison.OrdinalIgnoreCase) || !GameData.Has(Cpk, p.Substring(Home.Length))) return default; p = p.Substring(Home.Length); int cut = p.LastIndexOf('\\') + 1; return (p.Substring(0, cut), p.Substring(cut), share, own);
                 }
                 catch (System.Exception e) when (!(e is System.OutOfMemoryException)) { Debug.LogWarning($"shine of {model}: {e.Message}"); return default; }
             });
         }
         public static void Collect(string cpk, string dir, string model, string picture, HashSet<(string, string, string)> to) { var g = Of(cpk, dir, model, picture); if (g.share > 0) to.Add((Cpk, g.dir, g.name)); }
-        public static void On(Material m, string cpk, string dir, string model, string picture) { var g = Of(cpk, dir, model, picture); if (g.share <= 0 || m == null || !m.HasProperty(EnvId)) return; LoadedTexture t = Textures.Get(Cpk, g.dir, g.name); if (t?.Texture == null) return; m.SetTexture(TexId, t.Texture); m.SetFloat(EnvId, g.share); }
+        public static void On(Material m, string cpk, string dir, string model, string picture) { var g = Of(cpk, dir, model, picture); if (g.share <= 0 || m == null || !m.HasProperty(EnvId)) return; LoadedTexture t = Textures.Get(Cpk, g.dir, g.name); if (t?.Texture == null) return; m.SetTexture(TexId, t.Texture); m.SetFloat(EnvId, g.share); m.SetFloat(OwnId, g.own ? 1 : 0); }
         /// Only what is stiff and has directions of its own can reflect.
         public static void On(List<Batch.Piece> l, string cpk, string dir, string model, string picture) { if (l.TrueForAll(p => p.Normals)) foreach (Batch.Piece p in l) On(p.Material, cpk, dir, model, picture); }
         public static void On(Actor a, string dir, string picture)
@@ -88,7 +99,7 @@ namespace Pal4.Game
     {
         public RwMaterial Material; readonly List<Vector3> _v = new List<Vector3>(), _n = new List<Vector3>(); readonly List<Color32> _c = new List<Color32>(); readonly List<Vector2> _a = new List<Vector2>(), _b = new List<Vector2>(); readonly List<int> _i = new List<int>(); bool _normals;
         public int Triangles => _i.Count / 3;
-        public void Add(RwMesh g, List<int> triangles, Mat? frame, bool lit = false, bool turned = false)
+        public void Add(RwMesh g, List<int> triangles, Mat? frame, bool turned = false)
         {
             var map = new int[g.Positions.Length];
             foreach (int s in triangles)
@@ -96,7 +107,7 @@ namespace Pal4.Game
                 if (map[s] == 0)
                 {
                     Vec3 p = g.Positions[s]; if (frame.HasValue) p = frame.Value.Point(p); _v.Add(Space.V(p)); map[s] = _v.Count; Vec3 n = g.Normals != null ? g.Normals[s] : new Vec3(0, 1, 0); _normals |= g.Normals != null; if (frame.HasValue) n = frame.Value.Dir(n); _n.Add(turned ? -Space.V(n) : Space.V(n));
-                    uint c = g.Colors != null && !lit ? g.Colors[s] : 0xffffffff; _c.Add(new Color32((byte)c, (byte)(c >> 8), (byte)(c >> 16), (byte)(c >> 24))); _a.Add(Uv(g.Uv0, s)); _b.Add(Uv(g.Uv1 ?? g.Uv0, s));
+                    uint c = g.Lit(s, Material); _c.Add(new Color32((byte)c, (byte)(c >> 8), (byte)(c >> 16), (byte)(c >> 24))); _a.Add(Uv(g.Uv0, s)); _b.Add(Uv(g.Uv1 ?? g.Uv0, s));
                 }
             }
             for (int i = 0; i < triangles.Count; i += 3) { int two = turned ? 1 : 2; _i.Add(map[triangles[i]] - 1); _i.Add(map[triangles[i + two]] - 1); _i.Add(map[triangles[i + 3 - two]] - 1); }
@@ -122,16 +133,31 @@ namespace Pal4.Game
             var l = new List<(Batch, bool)>(); foreach (var p in d) l.Add((p.Value, p.Key != int.MinValue)); return l;
         }
         static string Key(RwMaterial m) => m.Texture + "|" + m.Lightmap + "|" + m.Color + "|" + m.UvAnimKey;
-        public static List<Batch> World(List<RwMesh> sectors) { var d = new Dictionary<string, Batch>(); foreach (RwMesh g in sectors) foreach (var p in g.Parts) Of(d, p.Key).Add(g, p.Value, null); return new List<Batch>(d.Values); }
-        /// "Thing": an object that is carried or stands about; one whose own light is black gets that of the scene. "Side" knows the parts that are stored inside out.
-        public static List<Batch> Clump(RwClump c, bool rootIdentity = false, bool thing = false, System.Func<int, RwMaterial, int, Shells.Side> side = null)
+        public static List<Batch> World(List<RwMesh> sectors)
+        {
+            var d = new Dictionary<string, Batch>(); foreach (RwMesh g in sectors)
+            {
+                var from = new int[g.Parts.Count]; for (int i = 0; i < from.Length; i++) { Batch b = Of(d, g.Parts[i].Key); from[i] = b._i.Count; b.Add(g, g.Parts[i].Value, null); }
+                foreach (var (part, at, above) in RenderWare.Covered(g)) { Batch b = Of(d, g.Parts[part].Key), over = Of(d, g.Parts[above].Key); if (b != over) (b._under ??= new List<(int, Batch)>()).Add((from[part] + at, over)); }
+            }
+            return new List<Batch>(d.Values);
+        }
+        /* where a triangle begins that lies exactly under one of another batch */ List<(int at, Batch over)> _under; /* for the tests */ public static int Bared;
+        /// Leaves out what lies under a later piece of the same wall. The graphics card would draw now the one, now the other, depending on where the camera stands: beside the entrance to the forest of swords a strip of rock without the light of the night shone out.
+        void Bare(string cpk, string dir)
+        {
+            if (_under == null) return; var hides = new Dictionary<Batch, bool>(); var gone = new HashSet<int>(); foreach (var (at, over) in _under) { if (!hides.TryGetValue(over, out bool h)) { LoadedTexture t = Textures.Get(cpk, dir, over.Material.Texture); hides[over] = h = over.Material.Color >> 24 > 251 && (t == null || t.Alpha == 0 || over.Shows(t, out _) == Cover.Solid); } if (h) gone.Add(at); }
+            _under = null; if (gone.Count == 0) return; var rest = new List<int>(_i.Count); for (int i = 0; i + 2 < _i.Count; i += 3) if (!gone.Contains(i)) { rest.Add(_i[i]); rest.Add(_i[i + 1]); rest.Add(_i[i + 2]); } _i.Clear(); _i.AddRange(rest); Bared += gone.Count;
+        }
+        /// "Side" knows the parts that are stored inside out.
+        public static List<Batch> Clump(RwClump c, bool rootIdentity = false, System.Func<int, RwMaterial, int, Shells.Side> side = null)
         {
             var d = new Dictionary<string, Batch>(); Mat[] w = c.WorldFrames(rootIdentity);
             for (int i = 0; i < c.Atomics.Count; i++)
             {
                 RwAtomic a = c.Atomics[i]; RwMesh g = c.Geometries[a.Geometry]; if (!a.Visible || g.Hook.Length > 0) continue; foreach (var p in g.Parts)
                 {
-                    bool lit = thing && g.Unlit && p.Key.Texture.Length > 0; Shells.Side s = side == null ? Shells.Side.AsStored : side(i, p.Key, p.Value.Count / 3); Batch b = Of(d, p.Key); if (s != Shells.Side.Outside) b.Add(g, p.Value, w[a.Frame], lit); if (s != Shells.Side.AsStored) b.Add(g, p.Value, w[a.Frame], lit, true);
+                    Shells.Side s = side == null ? Shells.Side.AsStored : side(i, p.Key, p.Value.Count / 3); Batch b = Of(d, p.Key); if (s != Shells.Side.Outside) b.Add(g, p.Value, w[a.Frame]); if (s != Shells.Side.AsStored) b.Add(g, p.Value, w[a.Frame], true);
                 }
             }
             return new List<Batch>(d.Values);
@@ -156,17 +182,40 @@ namespace Pal4.Game
         public static void Collect(List<Batch> l, string cpk, string dir, HashSet<(string, string, string)> to) { foreach (Batch b in l) { if (!string.IsNullOrEmpty(b.Material.Texture)) to.Add((cpk, dir, b.Material.Texture)); if (!string.IsNullOrEmpty(b.Material.Lightmap)) to.Add((cpk, dir, b.Material.Lightmap)); } }
         public void AddTo(Collision c) { for (int i = 0; i + 2 < _i.Count; i += 3) c.Add(_v[_i[i]], _v[_i[i + 1]], _v[_i[i + 2]]); }
         public sealed class Piece { public string Name; public Mesh Mesh; public Material Material; public bool Water, Flat, Normals; public string[] UvAnims; }
-        public static List<Piece> Prepare(List<Batch> l, string cpk, string dir, Render.Kind kind, SceneLook look, LoadedTexture replacement = null, float grow = 1)
+        /// What the triangles show of a picture with soft places. "Leafy": much of it is not there at all.
+        Cover Shows(LoadedTexture t, out bool leafy)
         {
-            var todo = new List<(Batch b, bool water, bool flat)>(); foreach (Batch b in l) { if (b.Triangles > 0 && (kind == Render.Kind.Water || kind == Render.Kind.Layer) && WaterFace.Is(System.IO.Path.GetFileNameWithoutExtension(b.Material.Texture ?? ""))) foreach (var p in b.Levels()) todo.Add((p.piece, true, p.flat)); else todo.Add((b, false, false)); }
-            var pieces = new List<Piece>(todo.Count);
+            leafy = false; if (t?.Map == null) return Cover.Unknown; foreach (Color32 c in _c) if (c.a < 250) return Cover.Unknown; var sums = new float[4]; for (int i = 0; i + 2 < _i.Count; i += 3) { int p = _i[i], q = _i[i + 1], r = _i[i + 2]; t.Map.Add(sums, Vector3.Cross(_v[q] - _v[p], _v[r] - _v[p]).magnitude / 2, _a[p].x, _a[p].y, _a[q].x, _a[q].y, _a[r].x, _a[r].y); }
+            leafy = sums[0] > (sums[0] + sums[1] + sums[2] + sums[3]) * 0.2f; return AlphaMap.Of(sums);
+        }
+        /// How thick a model is at its thinnest, whatever way it lies in its file: across one of its larger faces, and without the few parts that stick out, like the guard of a sword.
+        static float Thick(List<Batch> l)
+        {
+            var ways = new Dictionary<Vector3Int, Vector3>(); var parts = new List<(Vector3 mid, float size)>(); float all = 0;
+            foreach (Batch b in l) for (int i = 0; i + 2 < b._i.Count; i += 3)
+            {
+                Vector3 p = b._v[b._i[i]], q = b._v[b._i[i + 1]], r = b._v[b._i[i + 2]], c = Vector3.Cross(q - p, r - p); float s = c.magnitude; if (s < 1e-5f) continue; parts.Add(((p + q + r) / 3, s)); all += s;
+                /* both sides of a sheet are one way */ if (c.x < -0.01f * s || c.x < 0.01f * s && (c.y < -0.01f * s || c.y < 0.01f * s && c.z < 0)) c = -c; Vector3Int k = Vector3Int.RoundToInt(c / s * 6); ways.TryGetValue(k, out Vector3 w); ways[k] = w + c;
+            }
+            if (parts.Count == 0) return 10; var most = new List<Vector3>(ways.Values); most.Sort((x, y) => y.sqrMagnitude.CompareTo(x.sqrMagnitude)); if (most.Count > 16) most.RemoveRange(16, most.Count - 16); most.Add(Vector3.right); most.Add(Vector3.up); most.Add(Vector3.forward); float least = float.MaxValue; var line = new List<(float at, float size)>(parts.Count);
+            foreach (Vector3 w in most)
+            {
+                /* the narrowest slice that holds nine tenths of the surface */ Vector3 n = w.normalized; line.Clear(); foreach (var p in parts) line.Add((Vector3.Dot(p.mid, n), p.size)); line.Sort((x, y) => x.at.CompareTo(y.at)); float held = 0; for (int a = 0, z = 0; z < line.Count; z++) { held += line[z].size; while (held - line[a].size >= all * 0.9f) held -= line[a++].size; if (held >= all * 0.9f) least = Mathf.Min(least, line[z].at - line[a].at); }
+            }
+            return least;
+        }
+        /// "AsIs": the picture alone says how it is drawn.
+        public static List<Piece> Prepare(List<Batch> l, string cpk, string dir, Render.Kind kind, SceneLook look, LoadedTexture replacement = null, float grow = 1, bool asIs = false)
+        {
+            var todo = new List<(Batch b, bool water, bool flat)>(); foreach (Batch b in l) b.Bare(cpk, dir); foreach (Batch b in l) { if (b.Triangles > 0 && (kind == Render.Kind.Water || kind == Render.Kind.Layer) && WaterFace.Is(System.IO.Path.GetFileNameWithoutExtension(b.Material.Texture ?? ""))) foreach (var p in b.Levels()) todo.Add((p.piece, true, p.flat)); else todo.Add((b, false, false)); }
+            var pieces = new List<Piece>(todo.Count); float thick = kind == Render.Kind.Object || kind == Render.Kind.Actor ? Thick(l) : 10;
             foreach (var (b, water, flat) in todo)
             {
                 if (b.Triangles == 0) continue; string n = b.Material.Texture.Length > 0 ? b.Material.Texture : "untextured"; if ((kind == Render.Kind.Water || kind == Render.Kind.Layer) && b.Material.UvAnims != null && b.Material.UvAnims.Length > 0 && Haze.Is(n)) { Haze.Round(b._v, b._n, b._c, b._a, b._b, b._i); Haze.Soften(b._v, b._n, b._c, b._a, b._b, b._i, grow); } else if (kind == Render.Kind.Water && n.StartsWith("tk", System.StringComparison.OrdinalIgnoreCase)) Haze.Round(b._v, b._n, b._c, b._a, b._b, b._i); Mesh mesh = b.Build(n); LoadedTexture picture = replacement ?? Textures.Get(cpk, dir, b.Material.Texture);
                 /* only water moves by itself where the original has given no movement: banks of clouds, plants and lava stay as they are */ bool runs = kind == Render.Kind.Water && water; if (picture != null) { bool across = !runs && (b.Material.UvAnims == null || b.Material.UvAnims.Length == 0), up = across; for (int i = 0; i < b._a.Count && (across || up); i++) { Vector2 at = b._a[i]; across &= at.x > -0.004f && at.x < 1.004f; up &= at.y > -0.004f && at.y < 1.004f; } picture.Once(across, up); }
                 /* the bank of clouds around the mountain ended short of the far mountains, and the sheet below looked through the gap */ if (kind == Render.Kind.Water && n.Equals("bai", System.StringComparison.OrdinalIgnoreCase)) mesh = b.Reach(n, mesh);
-                Material mat = Render.Material(picture, Textures.Get(cpk, dir, b.Material.Lightmap), b.Material.Color, kind, look); if (runs) mat.SetVector("_Scroll", new Vector4(0.01f, 0.015f)); /* the parts of a sky lie one upon the other in the order of the file: far sheet, mountains, clouds */ if (kind == Render.Kind.Sky) { mat.renderQueue += Mathf.Min(pieces.Count, 40) * 2; /* painted mountains hide what lies behind them, such as the corners of a sheet of clouds */ if (n.StartsWith("yj", System.StringComparison.OrdinalIgnoreCase) && (picture == null || picture.Alpha == 0)) mat.SetFloat("_ZWrite", 1); }
-                if ((kind == Render.Kind.Actor || kind == Render.Kind.Object || kind == Render.Kind.Water) && mat.GetFloat("_Cull") == 0 && Render.TwoLayers(b._v, b._i)) mat.SetFloat("_Cull", 2);
+                bool leafy = false, still = b.Material.UvAnims == null || b.Material.UvAnims.Length == 0; Cover cover = !asIs && still && !water && (kind == Render.Kind.World || kind == Render.Kind.Layer || kind == Render.Kind.Object) ? b.Shows(picture, out leafy) : Cover.Unknown; Material mat = Render.Material(picture, Textures.Get(cpk, dir, b.Material.Lightmap), b.Material.Color, kind, look, cover); /* bodies of the ground show only their outer side, plants on it both */ if (kind == Render.Kind.World && !leafy && (cover == Cover.Edges || cover == Cover.Veil) && mat.GetFloat("_ZWrite") > 0.5f) mat.SetFloat("_Cull", 2); if (runs) mat.SetVector("_Scroll", new Vector4(0.01f, 0.015f)); /* the parts of a sky lie one upon the other in the order of the file: far sheet, mountains, clouds */ if (kind == Render.Kind.Sky) { mat.renderQueue += Mathf.Min(pieces.Count, 40) * 2; /* painted mountains hide what lies behind them, such as the corners of a sheet of clouds */ if (n.StartsWith("yj", System.StringComparison.OrdinalIgnoreCase) && (picture == null || picture.Alpha == 0)) mat.SetFloat("_ZWrite", 1); }
+                if ((kind == Render.Kind.Actor || kind == Render.Kind.Object || kind == Render.Kind.Water) && mat.GetFloat("_Cull") == 0 && Render.TwoLayers(b._v, b._i)) mat.SetFloat("_Cull", 2); mat.SetFloat("_Thick", thick);
                 pieces.Add(new Piece { Name = n, Mesh = mesh, Material = mat, Water = water, Flat = flat, Normals = b._normals, UvAnims = b.Material.UvAnims });
             }
             return pieces;
@@ -194,7 +243,7 @@ namespace Pal4.Game
             }
             return root;
         }
-        public static GameObject Create(List<Batch> l, string name, Transform parent, string cpk, string dir, Render.Kind kind, SceneLook look, LoadedTexture replacement = null, Dictionary<string, RwUvAnim> uvDict = null, float grow = 1) => Instantiate(Prepare(l, cpk, dir, kind, look, replacement, grow), name, parent, uvDict);
+        public static GameObject Create(List<Batch> l, string name, Transform parent, string cpk, string dir, Render.Kind kind, SceneLook look, LoadedTexture replacement = null, Dictionary<string, RwUvAnim> uvDict = null, float grow = 1, bool asIs = false) => Instantiate(Prepare(l, cpk, dir, kind, look, replacement, grow, asIs), name, parent, uvDict);
     }
 
     /// Clouds and mist that drift over a flat sheet. The picture moves, the sheet does not: where it ends the clouds were cut off in a straight line, which wide screens show all the more. Here they thin out before the end.

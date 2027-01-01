@@ -44,7 +44,7 @@ namespace Pal4.Game
         /// Many chests name the movement of another kind of chest. A thing has only one, with the name of its model: that one is meant.
         static string Movement(Actor a, string name) { if (a?.Model == null || a.Model.Clip(name) != null) return name; string own = a.Model.Id.TrimStart('@'); return a.Model.Clip(own) != null ? own : name; }
         /// The place it will have in the end. It is saved at the start, so that nothing hangs halfway in a save.
-        void KeepEnd() { Vec3 p = T == null ? V.Data.Position : Space.Back(T.position), r = Turn; int act = 0; for (int i = 0; i < _steps.Count; i++) { Step t = _steps[i]; switch (t.Type) { case Rewind: return; case Move: p = t.V3("move_target_"); break; case Rotate: r = t.V3("rotate_target_"); break; case MoveTurn: p = t.V3("movment_tPos"); r = t.V3("movment_tRot"); break; case Place: p = t.V3("start_pos"); r = t.V3("start_rot"); break; case Act: act = i + 1; break; } } Keep(p, r, act); }
+        void KeepEnd() { Vec3 p = T == null ? V.Data.Position : Space.Back(T.position), r = Turn; int act = 0; for (int i = 0; i < _steps.Count; i++) { Step t = _steps[i]; switch (t.Type) { case Rewind: return; case Move: p = t.V3("move_target_"); break; case Rotate: r = Yawed(r, t.V3("rotate_target_")); break; case MoveTurn: p = t.V3("movment_tPos"); r = Yawed(r, t.V3("movment_tRot")); break; case Place: p = t.V3("start_pos"); r = t.V3("start_rot"); break; case Act: act = i + 1; break; } } Keep(p, r, act); }
 
         // ---- being touched
         public bool Ready => V.Visible && Uses != 0 && V.Research; 
@@ -62,16 +62,18 @@ namespace Pal4.Game
         }
         /// What is inside belongs to the player at once; the news comes piece by piece.
         void Give() { foreach (Step t in _steps) if (t.Type == Item || t.Type == Gear) { int id = (int)t.F("getitem_id"); if (id > 0) G.State.Give(id, t.Type == Gear ? 1 : Mathf.Max(1, (int)t.F("getitem_num", 1))); } else if (t.Type == Money) G.State.Money = Mathf.Clamp(G.State.Money + (int)t.F("getitem_money"), 0, 9999999); }
-        void Begin(List<Step> l, bool back) { foreach (Step t in l) { t.Phase = 0; t.At = t.Ended = 0; } _run = l; _clock = 0; }
+        void Begin(List<Step> l, bool back) { foreach (Step t in l) { t.Phase = 0; t.At = t.Ended = 0; } _run = l; _clock = 0; _led = false; } /* a script has taken it somewhere else in the meantime */ bool _led;
         /// Scripts and other machines show and hide it.
         public void Shown() { Halt(); _stood = false; if (V.Visible && _own.Float(Type == 2 ? "PAL4_GAMEOBJECT_float_auto_touch" : "PAL4_GameObject-machine-auto-touch") != 0) Touch(); }
         /// Everything it holds on to is let go.
         public void Halt() { if (_run != null) foreach (Step t in _run) Leave(t); _run = null; Free(); if (_fx != null) UnityEngine.Object.Destroy(_fx.gameObject); _fx = null; }
-        void Free() { if (_locked && G != null) G.Locked = false; _locked = false; if (_shook && G != null) G.Rig.Shake = Vector3.zero; _shook = false; }
+        void Free() { if (_locked && G != null) G.Locked = false; _locked = false; Still(); }
+        /* the picture shakes beside the steps: how long still, how far and how fast */ float _shakes, _wide, _often; void Still() { if (_shook && G != null) G.Rig.Shake = Vector3.zero; _shook = false; _shakes = 0; }
+        void Shake(float dt) { if (!_shook) return; _shakes -= dt; if (_shakes <= 0) { Still(); return; } float s = Time.time * _often * 2; G.Rig.Shake = new Vector3(Mathf.PerlinNoise(s, 3) - 0.5f, Mathf.PerlinNoise(s, 8) - 0.5f, Mathf.PerlinNoise(s, 13) - 0.5f) * _wide; }
         /// Back to its place in the scene file.
         public void Reset() { Halt(); Put(Space.V(V.Data.Position)); Put(V.Data.Rotation); Keep(V.Data.Position, V.Data.Rotation, 0); }
         /// A script moves it. The original keeps the place where a thing is when the scene is left, whoever has brought it there: a lift that has gone down is not up again at the next visit.
-        public void Moved(Vector3 to) { if (Store && _s.State != null) Keep(Space.Back(to), Turn, Mathf.Max(0, _s.State.Get(_s.Key("machine", V.Data.Name), 0) - 1)); }
+        public void Moved(Vector3 to) { /* a way of its own that it is still on ends there: the gate that a story lets down does not go up again */ if (_run != null) foreach (Step t in _run) if (t.Phase == 1 && (t.Type == Move || t.Type == MoveTurn || t.Type == Roll)) { Leave(t); t.Phase = 2; t.Ended = _clock; _led = true; } if (Store && _s.State != null) Keep(Space.Back(to), Turn, Mathf.Max(0, _s.State.Get(_s.Key("machine", V.Data.Name), 0) - 1)); }
 
         // ---- the steps
         bool Due(int i)
@@ -81,7 +83,7 @@ namespace Pal4.Game
         }
         public void Tick(float dt, bool first = false)
         {
-            if (_fade > 0) { _fade -= dt; if (T != null) T.localScale = Vector3.one * (V.Data.Scale * Mathf.Clamp01(_fade)); if (_fade <= 0) { _s.SetObject(V.Data.Name, false, Store); if (T != null) T.localScale = Vector3.one * V.Data.Scale; } return; }
+            Shake(dt); if (_fade > 0) { _fade -= dt; if (T != null) T.localScale = Vector3.one * (V.Data.Scale * Mathf.Clamp01(_fade)); if (_fade <= 0) { _s.SetObject(V.Data.Name, false, Store); if (T != null) T.localScale = Vector3.one * V.Data.Scale; } return; }
             if (_run == null) return; Actor p = G.Player; bool carried = !first && Type != 10 && T != null && p != null && !G.Leap.Flying && Under(p.transform.position); Vector3 was = T == null ? Vector3.zero : T.position; Quaternion turned = T == null ? Quaternion.identity : T.rotation;
             _clock += dt; bool all = true; List<Step> run = _run; for (int i = 0; i < run.Count; i++)
             {
@@ -91,11 +93,13 @@ namespace Pal4.Game
         }
         /// The way back, the last step first; then everything begins again. Ferries and lava never rest.
         void Rewound() { var l = new List<Step>(); for (int i = _run.Count - 1; i >= 0; i--) { Step t = _run[i]; if (t.Type == Move || t.Type == Rotate || t.Type == MoveTurn || t.Type == Roll || t.Type == Spin || t.Type == Pause || t.Type == Place || t.Type == Act) l.Add(new Step { Type = t.Type, Mode = 1, Wait = t.Wait, Time = t.Time, X = t.X, Back = true, Forth = t }); } Begin(l, true); }
+        /// For the tests: whether it goes anywhere when it is touched.
+        public bool Travels => _steps.Exists(t => t.Type == Move || t.Type == MoveTurn || t.Type == Roll || t.Type == Rotate || t.Type == Spin);
         /// For the tests: how far it has got.
         public string Told => _run == null ? "-" : string.Join(",", _run.ConvertAll(t => t.Type + ":" + t.Phase));
         void Finish()
         {
-            bool back = _run.Count > 0 && _run[0].Back || _run != _steps; _run = null; if (back) { Begin(_steps, false); return; } if (Type != 10 || Uses != 0) KeepNow(); if (_own.Float("PAL4_GameObject-machine-repeat") != 0 && Uses != 0) { Touch(); return; } if (Uses == 0 && Vanishes) _fade = 1; if (_shook) Free();
+            bool back = _run.Count > 0 && _run[0].Back || _run != _steps; _run = null; if (back) { Begin(_steps, false); return; } if (!_led && (Type != 10 || Uses != 0)) KeepNow(); if (_own.Float("PAL4_GameObject-machine-repeat") != 0 && Uses != 0) { Touch(); return; } if (Uses == 0 && Vanishes) _fade = 1;
         }
         void KeepNow() { if (!Store) return; int act = 0; for (int i = 0; i < _steps.Count; i++) if (_steps[i].Type == Act) act = i + 1; bool moves = act > 0; foreach (Step t in _steps) moves |= t.Type == Move || t.Type == Rotate || t.Type == MoveTurn || t.Type == Place; if (moves) Keep(T == null ? V.Data.Position : Space.Back(T.position), Turn, act); }
         void Noise(Step t, string kind) { string s = t.S(kind + "_sound_name"); if (s.Length > 0) G.Sound.Effect(s, 1); string fx = t.S(kind + "_effect_name"); if (fx.Length > 0 && T != null && EffectView.Document(fx) != null) t.Glow = EffectView.Create(fx, T, T.position, T.rotation, 1); }
@@ -104,8 +108,8 @@ namespace Pal4.Game
             t.From = T == null ? Space.V(V.Data.Position) : T.position; t.TurnFrom = Turn; t.Pose = T == null ? Quaternion.identity : T.rotation; switch (t.Type)
             {
                 case Move: t.To = t.Back ? t.Forth.From : Space.V(t.V3("move_target_")); Noise(t, "move"); break;
-                case Rotate: t.TurnTo = t.Back ? t.Forth.TurnFrom : t.V3("rotate_target_"); Noise(t, "rotate"); break;
-                case MoveTurn: t.To = t.Back ? t.Forth.From : Space.V(t.V3("movment_tPos")); t.TurnTo = t.Back ? t.Forth.TurnFrom : t.V3("movment_tRot"); Noise(t, "movment"); break;
+                case Rotate: t.TurnTo = Yawed(t.TurnFrom, t.Back ? t.Forth.TurnFrom : t.V3("rotate_target_")); Noise(t, "rotate"); break;
+                case MoveTurn: t.To = t.Back ? t.Forth.From : Space.V(t.V3("movment_tPos")); t.TurnTo = Yawed(t.TurnFrom, t.Back ? t.Forth.TurnFrom : t.V3("movment_tRot")); Noise(t, "movment"); break;
                 case Roll: t.To = t.Back ? t.Forth.From : t.F("moveAndSelfRot_direct") != 0 && T != null ? t.From + T.forward * t.F("moveAndSelfRot_directDist") : Space.V(t.V3("moveAndSelfRot_target_")); Noise(t, "moveAndSelfRot"); break;
                 case Spin: Noise(t, "even_rotate"); break;
                 case Place: Put(Space.V(t.V3("start_pos"))); Put(t.V3("start_rot")); break;
@@ -119,9 +123,11 @@ namespace Pal4.Game
                 case Switch: _s.SetObject(t.S("active_object_name"), t.F("active_object_ctrl") != 0); break;
                 case TouchOther: { SceneObjectView o = _s.Object(t.S("touch_other_name")); if (o == null) { Debug.LogWarning($"machine {V.Data.Name}: nothing called {t.S("touch_other_name")}"); break; } t.Other = o.Machine; G.Touched(o); break; }
                 case Pause: t.Time = UnityEngine.Random.Range(t.F("time_wait_minval"), t.F("time_wait_maxval")); break;
-                case Quake: _shook = true; break; case Calm: _shook = false; G.Rig.Shake = Vector3.zero; foreach (Step o in _run) if (o.Type == Quake && o.Phase == 1) { o.Phase = 2; o.Ended = _clock; } break;
+                /* as in the original this only sets the camera shaking; the next step does not wait for it */ case Quake: _shook = true; _shakes = t.F("camera_quake_time"); _wide = t.F("camera_quake_amplitude"); _often = Mathf.Clamp(t.F("camera_quake_frequency"), 1, 60); break; case Calm: Still(); break;
             }
         }
+        /// As in the original a thing turns about the upright axis only, and the short way round. Its other two angles stay as they are: from 360 to 0 they would throw it over, and the leader off it.
+        static Vec3 Yawed(Vec3 from, Vec3 to) => new Vec3(from.X, from.Y + Mathf.DeltaAngle(from.Y, to.Y), from.Z);
         static float L(float a, float b, float k) => (1 - k) * a + k * b; static Vec3 L(Vec3 a, Vec3 b, float k) => new Vec3(L(a.X, b.X, k), L(a.Y, b.Y, k), L(a.Z, b.Z, k));
         /// True when the step is over.
         bool Go(Step t, float dt)
@@ -137,7 +143,6 @@ namespace Pal4.Game
                 case Script: { string f = t.S("script_func"); if (t.Wait2 != null) return t.Wait2(); if (f.Length == 0) return true; if (G.Scripts.Beside(_s.World, f)) { if (t.F("script_wait") == 0) return true; t.Wait2 = () => !G.Scripts.Goes(f); return false; } if (G.Scripts.Busy) return false; if (G.Player != null) { G.Player.CancelMove(); G.Player.Play(G.Player.Idle); } if (!G.Scripts.Push(_s.World, f)) { Debug.LogWarning($"machine {V.Data.Name}: no {_s.World}.{f}"); return true; } if (t.F("script_wait") == 0) return true; t.Wait2 = () => !G.Scripts.Busy; return false; }
                 case Item: case Gear: case Money: return t.At > 0.2f && !G.Ui.ToastShown; case Shots: return t.Wait2 == null || t.Wait2();
                 case TouchOther: return t.F("touch_other_wait") == 0 || t.Other == null || !t.Other.Running || !t.Other.V.Visible;
-                case Quake: { float w = t.F("camera_quake_time"), f = Mathf.Clamp(t.F("camera_quake_frequency"), 1, 60), a = t.F("camera_quake_amplitude"), s = Time.time * f * 2; G.Rig.Shake = new Vector3(Mathf.PerlinNoise(s, 3) - 0.5f, Mathf.PerlinNoise(s, 8) - 0.5f, Mathf.PerlinNoise(s, 13) - 0.5f) * a; if (!_shook || t.At >= w) { G.Rig.Shake = Vector3.zero; return true; } return false; }
             }
             return true;
         }
@@ -146,14 +151,14 @@ namespace Pal4.Game
         // ---- its body: ground to stand on, and something to run into
         Collision _shape => V.Shape(); float _size => V.BodySize;
         Collision Shape() => V.Shape(); bool Close(Vector3 p, float more) => V.Close(p, more);
-        /// The highest place of it between two heights.
-        public bool Floor(Vector3 p, float above, float below, out float y) { y = 0; if (Type == 10 || !Close(p, above + below)) return false; float s = T.localScale.x; if (s < 0.01f) return false; Vector3 o = p + Vector3.up * above; float far = (above + below) / s, d = _shape.Ray(T.InverseTransformPoint(o), Quaternion.Inverse(T.rotation) * Vector3.down, far + 0.01f); if (d > far) return false; y = o.y - d * s; return true; }
+        /// The highest place of it between two heights. As in the original only floats are ground: a door that comes up lifts nobody.
+        public bool Floor(Vector3 p, float above, float below, out float y) { y = 0; if (Type != 2 || !Close(p, above + below)) return false; float s = T.localScale.x; if (s < 0.01f) return false; Vector3 o = p + Vector3.up * above; float far = (above + below) / s, d = _shape.Ray(T.InverseTransformPoint(o), Quaternion.Inverse(T.rotation) * Vector3.down, far + 0.01f); if (d > far) return false; y = o.y - d * s; return true; }
         /// Somebody stands on it.
-        bool Under(Vector3 feet) => Floor(feet, 12, 15, out float y) && (!_s.Floor.Floor(feet, 12, 15, out float g) || g <= y + 0.5f);
+        bool Under(Vector3 feet) => Floor(feet, 12, 15, out float y) && (!_s.Floor.Floor(feet, 12, 15, out float g) || g <= y + 0.5f || /* it brings him up to the ground above */ g > feet.y + 3);
         bool Near(Vector3 c, float r, out Vector3 q) => V.Near(c, r, out q);
         void Carry(Actor p, Vector3 was, Quaternion turned)
         {
-            float yaw = Mathf.DeltaAngle(Space.YawOf(turned * Vector3.forward), Space.YawOf(T.rotation * Vector3.forward)); if ((turned * Vector3.forward).y > 0.99f) yaw = 0; Vector3 at = T.position + Space.Yaw(yaw) * (p.transform.position - was); if (Floor(at, 20, 20, out float y)) at.y = y; p.transform.position = at; if (Mathf.Abs(yaw) > 0.001f) p.Face(p.Yaw + yaw);
+            float yaw = Mathf.DeltaAngle(Space.YawOf(turned * Vector3.forward), Space.YawOf(T.rotation * Vector3.forward)); if ((turned * Vector3.forward).y > 0.99f) yaw = 0; Vector3 at = T.position + Space.Yaw(yaw) * (p.transform.position - was); if (Floor(at, 20, 20, out float y)) at.y = y; p.Work.Carried(at - p.transform.position); p.transform.position = at; if (Mathf.Abs(yaw) > 0.001f) p.Face(p.Yaw + yaw);
         }
 
         // ---- the player and it

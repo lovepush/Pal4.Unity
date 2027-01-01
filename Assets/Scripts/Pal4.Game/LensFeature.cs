@@ -3,7 +3,9 @@
 // shots of a story and the fights have somebody in focus as in a film. The idea to look for the speaker first and then for whoever fills the picture most is that of Pal3.Unity
 // (https://github.com/0x7c13/Pal3.Unity), GPL-3.0, Copyright (c) 2026, Jiaqi (0x7c13) Liu.
 
+using Unity.Collections;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.RenderGraphModule.Util;
@@ -28,6 +30,8 @@ namespace Pal4.Game
         public float SharpFrom => 1 / _near.x; public float SharpTo => 1 / _far.x;
         /// For the shader, which counts in one over the distance and in points of a picture of that height.
         public Vector4 Behind(float high) => new Vector4(_far.x, _far.y * high / Mathf.Max(1e-7f, _far.x), _far.y * high, 0); public Vector4 Before(float high) => new Vector4(_near.x, _near.z * high / Mathf.Max(1e-7f, _near.y - _near.x), _near.z * high, 0);
+        /// In a fight everybody from the one who acts to the last one it is meant for is sharp, and so would be all the light between them. The light of a spell gets soft a little sooner on the way from the one who acts: 1 / where it begins, behind and before.
+        public Vector4 Spell { get { if (Mode != View.Fight || Far <= 1) return new Vector4(_far.x, _near.x, 0, 0); return new Vector4(Mathf.Lerp(_far.x, Mathf.Max(_far.x, 1 / (Far * 1.08f + 45)), 0.5f), Mathf.Lerp(_near.x, Mathf.Min(_near.x, 1 / Mathf.Max(12, Far * 0.88f - 25)), 0.5f), 0, 0); } }
         /// Every frame, after the camera has moved.
         public void Aim(Main g, Camera eye, bool want)
         {
@@ -35,11 +39,11 @@ namespace Pal4.Game
             Transform t = eye.transform; bool story = fight != null || g.Rig.Scripted || EffectView.Watched, /* a wall pulls the view of the player nearer at once: no cut */ jump = !On || Quaternion.Angle(_turn, t.rotation) > 30 || (story || Mode >= View.Story) && Vector3.Distance(_at, t.position) > 150; _at = t.position; _turn = t.rotation; Actor who = fight == null && g.Ui.DialogOpen ? Speaker(g, s) : null; if (who != null && (Weight(eye, who) <= 0 || Hidden(eye, who, s))) who = null; Range r; View mode; float to; float wide = Options.Lens == Blur.Full ? 1 : 0.55f;
             /* both sides of a talk stay sharp, whoever speaks: two who answer each other would make the picture swing to and fro. It lasts until nobody has said anything for a moment; the shots of a story take longer between two lines */ if (who != null && who != _now) { _other = _now; _now = who; } if (g.Ui.DialogOpen) _quiet = 0; else if ((_quiet += Time.unscaledDeltaTime) > (story ? 4 : 0.5f)) _now = _other = null;
             float first = float.MaxValue, last = 0; void Keep(Actor a) { if (a == null || Weight(eye, a) <= 0 || Hidden(eye, a, s)) return; float z = Depth(eye, Middle(a)); first = Mathf.Min(first, z); last = Mathf.Max(last, z); } if (fight == null) { Keep(_now); Keep(_other); }
-            if (fight != null)
+            bool acts = false; if (fight != null)
             {
-                /* who acts and whom it is meant for, and while orders are given everybody; the shots of an effect show one of them close by, sometimes nobody */ mode = View.Fight; /* the lowest camera is the usual view of the fight */ bool shot = EffectView.Cameras > 1; Subject = null; Keep(fight.Doer); Keep(fight.MeantFor); if (last > 0) Subject = fight.Doer != null && Weight(eye, fight.Doer) > 0 ? fight.Doer : fight.MeantFor;
-                else { float most = 0; foreach (Actor a in fight.Standing) { float w = Weight(eye, a) * (a == Subject ? 1.35f : 1); if (w > most) { most = w; Subject = a; } if (!shot) Keep(a); } if (shot) Keep(Subject); }
-                to = Subject != null ? Depth(eye, Middle(Subject)) : 420; if (last <= 0) first = last = to; r = new Range { FarFrom = last * 1.08f + 45, Far = 0.021f * wide * (Subject == null ? 0.4f : 1), NearFrom = Mathf.Max(12, first * 0.88f - 25), Near = 0.02f * wide }; r.NearTo = r.NearFrom * 0.35f;
+                /* who acts and whom it is meant for, and while orders are given everybody; the shots of an effect show one of them close by, sometimes nobody */ mode = View.Fight; /* the lowest camera is the usual view of the fight */ bool shot = EffectView.Cameras > 1; Subject = null; void Whole(Actor a) { if (a != null && a.Reach(eye, ref first, ref last) && Subject == null) Subject = a; } Whole(fight.Doer); foreach (Actor a in fight.MeantFor) Whole(a); acts = last > 0;
+                if (!acts) { float most = 0; foreach (Actor a in fight.Standing) { float w = Weight(eye, a) * (a == Subject ? 1.35f : 1); if (w > most) { most = w; Subject = a; } if (!shot) Keep(a); } if (shot) Keep(Subject); }
+                to = Subject != null ? Depth(eye, Middle(Subject)) : 420; if (last <= 0) first = last = to; else to = Mathf.Clamp(to, first, last); r = new Range { FarFrom = last * 1.08f + 45, Far = 0.021f * wide * (Subject == null ? 0.4f : 1), NearFrom = Mathf.Max(12, first * 0.88f - 25), Near = 0.02f * wide }; r.NearTo = r.NearFrom * 0.35f;
             }
             else if (story)
             {
@@ -55,6 +59,7 @@ namespace Pal4.Game
             }
             Mode = mode; Vector3 far = new Vector3(1 / r.FarFrom, r.Far, 0), near = new Vector3(1 / r.NearFrom, 1 / r.NearTo, r.Near);
             /* the eye needs a moment for somebody else, and longer when a talk begins or ends, but not after a cut */ float step = jump ? 1 : 1 - Mathf.Exp((story ? -9 : -4) * Time.unscaledDeltaTime); Far = Mathf.Lerp(Far, to, step); _far = Vector3.Lerp(_far, far, step); _near = Vector3.Lerp(_near, near, step); On = true;
+            /* but whoever acts in a fight is never soft: a leap is quicker than the eye */ if (acts) { _far.x = Mathf.Min(_far.x, 1 / (last * 1.03f + 12)); float close = 1 / Mathf.Max(8, first * 0.95f - 12); if (_near.x < close) { _near.x = close; _near.y = Mathf.Max(_near.y, close * 2); } }
         }
         public static Vector3 Middle(Actor a) => a.transform.position + Vector3.up * a.Height * 0.5f; static float Depth(Camera eye, Vector3 p) => -eye.worldToCameraMatrix.MultiplyPoint3x4(p).z;
         /// Whoever is large and near the middle of a shot, and not somebody else at every step.
@@ -66,7 +71,7 @@ namespace Pal4.Game
         /// Behind a wall: neither the head nor the body can be seen.
         static bool Hidden(Camera eye, Actor a, SceneView s) { Vector3 from = eye.transform.position; return s.Solid.Covers(from, Middle(a)) && s.Solid.Covers(from, a.transform.position + Vector3.up * a.Height * 0.93f); }
         /// The portrait beside the words carries the number of the model: 103A is somebody who looks like 103.
-        static Actor Speaker(Main g, SceneView s)
+        internal static Actor Speaker(Main g, SceneView s)
         {
             string face = g.Speaker; int n = 0; while (!string.IsNullOrEmpty(face) && n < face.Length && char.IsDigit(face[n])) n++; if (n == 0) return null; string id = face.Substring(0, n); for (int i = 0; i < 4; i++) if (g.IsFace(i, id)) return g.PlayerNow(i);
             foreach (SceneNpcView v in s.Npcs) if (v.Visible && !v.Far && v.Actor != null && v.Actor.Model != null && v.Actor.Model.Id == id) return v.Actor; return null;
@@ -82,13 +87,25 @@ namespace Pal4.Game
 
     public sealed class LensFeature : ScriptableRendererFeature
     {
-        Pass _pass; Material _paint; bool _missing;
+        /// Effects have a picture of their own while there is a lens: they are not in the picture of the depths, and with everything else they would get as soft as whatever lies behind them. The renderers with this mark are left out at first (Pal4Scene.shader) and laid over the finished picture afterwards.
+        const uint Mark = 1u << 6; static readonly int SoftId = Shader.PropertyToID("_Apart"), ApartId = Shader.PropertyToID("_PalApart");
+        /// How soft it may get out of focus: 0 is always sharp, 1 as soft as anything else at that distance; between the two a sharp core is left. The halo comes on top of that, around light that has to stay sharp.
+        public static void Apart(Renderer r, float soft, float halo = 0, bool spell = false) { r.renderingLayerMask |= Mark; if (r.sharedMaterial != null) r.sharedMaterial.SetVector(SoftId, new Vector4(1, soft, halo, spell ? 1 : 0)); }
+        public static void Among(Renderer r) { r.renderingLayerMask &= ~Mark; if (r.sharedMaterial != null) r.sharedMaterial.SetVector(SoftId, Vector4.zero); }
+        /* for the tests, the first one: as if they had no picture of their own */ public static bool Plain; public static bool Stands(Renderer r) => (r.renderingLayerMask & Mark) != 0; public static float Softness(Renderer r) => r.sharedMaterial != null ? r.sharedMaterial.GetVector(SoftId).y : 0; public static int Pictures { get; private set; }
+        Pass _pass; Aside _aside; Material _paint; bool _missing;
         public override void Create() { CoreUtils.Destroy(_paint); _paint = null; _pass = null; _missing = false; }
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData data)
         {
             Visuals v = Visuals.Instance; if (v == null || v.Eye != data.cameraData.camera || !v.Focus.On || _missing) return;
             if (_paint == null) { var sh = Resources.Load<Shader>("Shaders/Pal4Lens"); if (sh == null || !sh.isSupported) { _missing = true; Debug.LogWarning("[lens] not possible here"); return; } _paint = CoreUtils.CreateEngineMaterial(sh); _pass = new Pass(_paint); }
-            _pass.At = v.Focus; renderer.EnqueuePass(_pass);
+            _pass.At = v.Focus; _pass.Lit = GlareFeature.Lit && !Plain; if (_pass.Lit) { renderer.EnqueuePass(_aside ??= new Aside()); Pictures++; } renderer.EnqueuePass(_pass);
+        }
+        /// Tells the scene to leave the effects out until the lens draws them.
+        sealed class Aside : ScriptableRenderPass
+        {
+            sealed class Nothing { } public Aside() { renderPassEvent = RenderPassEvent.BeforeRenderingOpaques; }
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frame) { using (var b = graph.AddUnsafePass<Nothing>("Effects aside", out _)) { b.AllowPassCulling(false); b.AllowGlobalStateModification(true); b.SetRenderFunc(static (Nothing x, UnsafeGraphContext c) => c.cmd.SetGlobalVector(ApartId, new Vector4(1, 0, 0, 0))); } }
         }
         protected override void Dispose(bool disposing) { CoreUtils.Destroy(_paint); _paint = null; }
 
@@ -114,12 +131,14 @@ namespace Pal4.Game
 
         sealed class Pass : ScriptableRenderPass
         {
-            /* as they stand in the shader */ const int Half = 0, Little = 1, Tile = 2, Widen = 3, Back = 4, Front = 5, Close = 6, Whole = 7; static readonly int HalfId = Shader.PropertyToID("_PalLensHalf"), HalfSizeId = Shader.PropertyToID("_PalLensHalf_TexelSize"), LittleId = Shader.PropertyToID("_PalLensSmall"), TileId = Shader.PropertyToID("_PalLensTile"), BackId = Shader.PropertyToID("_PalLensBack"), NearId = Shader.PropertyToID("_PalLensNear"), LensId = Shader.PropertyToID("_PalLens"), FrontId = Shader.PropertyToID("_PalLensFront"), LookId = Shader.PropertyToID("_PalLensLook"), ShapeId = Shader.PropertyToID("_PalLensShape"), SumId = Shader.PropertyToID("_PalLensSum");
-            readonly Material _m; public Focus At; readonly Vector4[] _points = new Vector4[128]; int _count, _made = -1;
+            /* as they stand in the shader */ const int Half = 0, Little = 1, Tile = 2, Widen = 3, Back = 4, Front = 5, Close = 6, Whole = 7, Shrink = 8, Tell = 9, Discs = 10; static readonly int HalfId = Shader.PropertyToID("_PalLensHalf"), HalfSizeId = Shader.PropertyToID("_PalLensHalf_TexelSize"), LittleId = Shader.PropertyToID("_PalLensSmall"), TileId = Shader.PropertyToID("_PalLensTile"), BackId = Shader.PropertyToID("_PalLensBack"), NearId = Shader.PropertyToID("_PalLensNear"), LensId = Shader.PropertyToID("_PalLens"), FrontId = Shader.PropertyToID("_PalLensFront"), LookId = Shader.PropertyToID("_PalLensLook"), ShapeId = Shader.PropertyToID("_PalLensShape"), SumId = Shader.PropertyToID("_PalLensSum");
+            static readonly int OwnId = Shader.PropertyToID("_PalLensOwn"), WithId = Shader.PropertyToID("_PalLensApart"), HazeSizeId = Shader.PropertyToID("_PalHazeSize"), ReachId = Shader.PropertyToID("_PalHazeReach"), TellId = Shader.PropertyToID("_PalHazeTell"), HazeFarId = Shader.PropertyToID("_PalHazeFar"), HazeNearId = Shader.PropertyToID("_PalHazeNear"), ApartFarId = Shader.PropertyToID("_PalApartFar"), ApartNearId = Shader.PropertyToID("_PalApartNear"), SpellId = Shader.PropertyToID("_PalApartSpell"), FromId = Shader.PropertyToID("_PalHazeFrom"), PlaceId = Shader.PropertyToID("_BlitScaleBias"); static readonly int[] PartIds = { Shader.PropertyToID("_PalHazeA"), Shader.PropertyToID("_PalHazeB"), Shader.PropertyToID("_PalHazeC"), Shader.PropertyToID("_PalHazeD") };
+            static readonly ShaderTagId Scene = new ShaderTagId("UniversalForward"), Haze = new ShaderTagId("Pal4Haze"); static readonly MaterialPropertyBlock Block = new MaterialPropertyBlock(); sealed class Drawn { public RendererListHandle Solid, Thin; public Vector4 Mode, Far, Near, Spell, Size; } sealed class Painted { public Material M; public int Part; public Vector4 Size, Reach; public readonly TextureHandle[] From = new TextureHandle[4]; public TextureHandle Tell; }
+            readonly Material _m; public Focus At; /* there are effects */ public bool Lit; readonly Vector4[] _points = new Vector4[128]; int _count, _made = -1;
             public Pass(Material m) { _m = m; renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing; requiresIntermediateTexture = true; ConfigureInput(ScriptableRenderPassInput.Depth); }
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frame)
             {
-                var cam = frame.Get<UniversalCameraData>(); var res = frame.Get<UniversalResourceData>(); TextureHandle source = res.activeColorTexture, depth = res.cameraDepthTexture; if (!source.IsValid() || !depth.IsValid() || res.isActiveTargetBackBuffer) return;
+                var cam = frame.Get<UniversalCameraData>(); var res = frame.Get<UniversalResourceData>(); TextureHandle source = res.activeColorTexture, depth = res.cameraDepthTexture; if (!source.IsValid() || !depth.IsValid() || res.isActiveTargetBackBuffer) { if (Lit && source.IsValid()) Effects(graph, frame, source, false); return; }
                 int w = cam.cameraTargetDescriptor.width, h = cam.cameraTargetDescriptor.height, hw = Mathf.Max(1, (w + 1) / 2), hh = Mathf.Max(1, (h + 1) / 2), want = (int)Options.LensShape * 2 + (Options.Lens == Blur.Full ? 1 : 0);
                 if (want != _made || _m.GetFloat(SumId) <= 0) { _made = want; _count = Points(Options.LensShape, Options.Lens == Blur.Full, _points); float sum = 1; for (int i = 0; i < _count; i++) sum += _points[i].w; _m.SetVectorArray(ShapeId, _points); _m.SetFloat(SumId, sum); }
                 _m.SetVector(LensId, At.Behind(hh)); _m.SetVector(FrontId, At.Before(hh)); _m.SetVector(LookId, new Vector4(Options.Swirl ? 1 : 0, Options.Vignette ? 0.62f : 0, _count, (float)w / h)); _m.SetVector(HalfSizeId, new Vector4(1f / hw, 1f / hh, hw, hh));
@@ -128,8 +147,48 @@ namespace Pal4.Game
                 TextureHandle Step(TextureHandle from, int part, int pass, string name, int id, params TextureHandle[] reads) { TextureHandle to = Small(part, name); using (var p = graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(from, to, _m, pass), name, true)) { foreach (TextureHandle r in reads) p.UseTexture(r); if (id != 0) p.SetGlobalTextureAfterPass(to, id); } return to; }
                 TextureHandle half = Step(source, 2, Half, "Lens half", HalfId, depth), small = Step(half, 4, Little, "Lens small", LittleId), tile = Step(Step(small, 16, Tile, "Lens squares", 0), 16, Widen, "Lens reach", TileId);
                 TextureHandle back = Step(Step(half, 2, Back, "Lens behind", 0, small), 2, Close, "Lens behind closed", BackId), front = Step(Step(half, 2, Front, "Lens before", 0, small, tile), 2, Close, "Lens before closed", NearId);
-                using (var p = graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(source, done, _m, Whole), "Lens", true)) { p.UseTexture(depth); p.UseTexture(back); p.UseTexture(front); } res.cameraColor = done;
+                TextureHandle own = default, far = default, near = default; _m.SetFloat(WithId, Lit ? 1 : 0); _m.SetVector(FromId, new Vector4(At.Spell.x, Spread(hh).far.y, 0, 0)); if (Lit)
+                {
+                    TextureDesc d = res.activeDepthTexture.GetDescriptor(graph); d.format = GraphicsFormat.R8G8B8A8_UNorm; d.bindTextureMS = false; d.clearBuffer = true; d.clearColor = Color.clear; d.filterMode = FilterMode.Point; d.name = "Effects apart"; own = graph.CreateTexture(d); Effects(graph, frame, own, true); Light(graph, frame, full, depth, w, h, out far, out near);
+                }
+                using (var p = graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(source, done, _m, Whole), "Lens", true)) { p.UseTexture(depth); p.UseTexture(back); p.UseTexture(front); if (Lit) { p.UseTexture(own); p.UseTexture(far); p.UseTexture(near); } } res.cameraColor = done;
             }
+            /// How far the light of an effect is spread behind and before the sharp part. Light is worth more of it than a wall: it is what a lens makes pictures of its opening from. The last number is the smaller of the two circles.
+            (Vector4 far, Vector4 near) Spread(int high) { Vector4 a = At.Behind(high), b = At.Before(high); const float More = 1.35f; a.y *= More; a.z *= More; b.y *= More; b.z *= More; a.w = Mathf.Max(1.5f, a.z * 0.3f); b.w = Mathf.Max(1.5f, b.z * 0.3f); return (a, b); }
+            /// The effects by themselves, behind whatever stands before them; or, if there can be no lens, where they would have been.
+            void Effects(RenderGraph graph, ContextContainer frame, TextureHandle to, bool apart)
+            {
+                var cam = frame.Get<UniversalCameraData>(); var res = frame.Get<UniversalResourceData>(); var data = frame.Get<UniversalRenderingData>(); using (var b = graph.AddRasterRenderPass<Drawn>("Effects apart", out Drawn d))
+                {
+                    RendererListHandle List(RenderQueueRange which)
+                    {
+                        DrawingSettings draw = RenderingUtils.CreateDrawingSettings(Scene, data, cam, frame.Get<UniversalLightData>(), SortingCriteria.CommonTransparent); var p = new RendererListParams(data.cullResults, draw, new FilteringSettings(which, cam.camera.cullingMask, Mark)); if (!apart) return graph.CreateRendererList(p);
+                        /* everything comes with its own share in it already */ var over = new RenderTargetBlendState(ColorWriteMask.All, BlendMode.One, BlendMode.OneMinusSrcAlpha, BlendMode.One, BlendMode.OneMinusSrcAlpha); p.tagValues = new NativeArray<ShaderTagId>(1, Allocator.Temp) { [0] = ShaderTagId.none }; p.stateBlocks = new NativeArray<RenderStateBlock>(1, Allocator.Temp) { [0] = new RenderStateBlock(RenderStateMask.Blend) { blendState = new BlendState { blendState0 = over } } }; p.isPassTagName = false; return graph.CreateRendererList(p);
+                    }
+                    /* solid ones first, as in the scene */ d.Solid = List(RenderQueueRange.opaque); d.Thin = List(RenderQueueRange.transparent); (d.Far, d.Near) = Spread(Mathf.Max(1, (cam.cameraTargetDescriptor.height + 1) / 2)); d.Spell = At.Spell; d.Mode = new Vector4(apart ? 2 : 0, 0, 0, 0);
+                    b.UseRendererList(d.Solid); b.UseRendererList(d.Thin); b.UseAllGlobalTextures(true); b.SetRenderAttachment(to, 0); b.SetRenderAttachmentDepth(res.activeDepthTexture, AccessFlags.ReadWrite); b.AllowPassCulling(false); b.AllowGlobalStateModification(true); if (apart) b.SetGlobalTextureAfterPass(to, OwnId);
+                    b.SetRenderFunc(static (Drawn x, RasterGraphContext c) => { c.cmd.SetGlobalVector(ApartFarId, x.Far); c.cmd.SetGlobalVector(ApartNearId, x.Near); c.cmd.SetGlobalVector(SpellId, x.Spell); c.cmd.SetGlobalVector(ApartId, x.Mode); c.cmd.DrawRendererList(x.Solid); c.cmd.DrawRendererList(x.Thin); c.cmd.SetGlobalVector(ApartId, Vector4.zero); });
+                }
+            }
+            /// What is spread of them, as pictures of the opening. The same number of lines whatever the picture has.
+            void Light(RenderGraph graph, ContextContainer frame, TextureDesc full, TextureHandle depth, int w, int h, out TextureHandle far, out TextureHandle near)
+            {
+                var cam = frame.Get<UniversalCameraData>(); var data = frame.Get<UniversalRenderingData>(); int hw = Mathf.Max(1, (w + 1) / 2), hh = Mathf.Max(1, (h + 1) / 2), lines = Mathf.Max(8, Mathf.Min(hh / 2, Visuals.Thrifty ? 180 : 270)), row = Mathf.Max(8, Mathf.RoundToInt((float)lines * w / h)); (Vector4 a, Vector4 z) = Spread(hh); float part = (float)lines / hh; Vector4 One(int x, int y) => new Vector4(1f / x, 1f / y, x, y); var reach = new Vector4(a.w, a.z, z.w, z.z) * part;
+                TextureHandle Make(int x, int y, GraphicsFormat f, string name, bool clear) { TextureDesc d = full; d.sizeMode = TextureSizeMode.Explicit; d.width = x; d.height = y; d.format = f; d.filterMode = FilterMode.Bilinear; d.wrapMode = TextureWrapMode.Clamp; d.clearBuffer = clear; d.clearColor = Color.clear; d.name = name; return graph.CreateTexture(d); }
+                var light = new TextureHandle[4]; var small = new TextureHandle[4]; for (int i = 0; i < 4; i++) { light[i] = Make(hw, hh, GraphicsFormat.R8G8B8A8_UNorm, "Haze " + i, true); small[i] = Make(row, lines, GraphicsFormat.R16G16B16A16_SFloat, "Haze small " + i, false); }
+                using (var b = graph.AddRasterRenderPass<Drawn>("Haze", out Drawn d))
+                {
+                    DrawingSettings draw = RenderingUtils.CreateDrawingSettings(Haze, data, cam, frame.Get<UniversalLightData>(), SortingCriteria.CommonTransparent); d.Thin = graph.CreateRendererList(new RendererListParams(data.cullResults, draw, new FilteringSettings(RenderQueueRange.all, cam.camera.cullingMask, Mark))); d.Far = a; d.Near = z; d.Spell = At.Spell; d.Size = One(hw, hh);
+                    b.UseRendererList(d.Thin); b.UseTexture(depth); for (int i = 0; i < 4; i++) b.SetRenderAttachment(light[i], i); b.AllowGlobalStateModification(true); b.SetRenderFunc(static (Drawn x, RasterGraphContext c) => { c.cmd.SetGlobalVector(HazeSizeId, x.Size); c.cmd.SetGlobalVector(ApartFarId, x.Far); c.cmd.SetGlobalVector(ApartNearId, x.Near); c.cmd.SetGlobalVector(SpellId, x.Spell); c.cmd.DrawRendererList(x.Thin); });
+                }
+                void Step(string name, int pass, TextureHandle[] from, Vector4 size, TextureHandle tell, params TextureHandle[] to)
+                {
+                    using (var b = graph.AddRasterRenderPass<Painted>(name, out Painted d)) { d.M = _m; d.Part = pass; d.Size = size; d.Reach = reach; d.Tell = tell; for (int i = 0; i < 4; i++) { d.From[i] = from[i]; b.UseTexture(from[i]); } if (tell.IsValid()) b.UseTexture(tell); for (int i = 0; i < to.Length; i++) b.SetRenderAttachment(to[i], i); if (pass == Discs) { b.SetGlobalTextureAfterPass(to[0], HazeFarId); b.SetGlobalTextureAfterPass(to[1], HazeNearId); } b.SetRenderFunc(static (Painted x, RasterGraphContext c) => Paint(x, c)); }
+                }
+                TextureHandle told = Make((row + 7) / 8, (lines + 7) / 8, GraphicsFormat.R8G8B8A8_UNorm, "Haze told", false); far = Make(row, lines, GraphicsFormat.R16G16B16A16_SFloat, "Haze behind", false); near = Make(row, lines, GraphicsFormat.R16G16B16A16_SFloat, "Haze before", false);
+                Step("Haze small", Shrink, light, One(hw, hh), default, small); Step("Haze told", Tell, small, One(row, lines), default, told); Step("Haze discs", Discs, small, One(row, lines), told, far, near);
+            }
+            static void Paint(Painted x, RasterGraphContext c) { Block.Clear(); for (int i = 0; i < 4; i++) Block.SetTexture(PartIds[i], x.From[i]); if (x.Tell.IsValid()) Block.SetTexture(TellId, x.Tell); Block.SetVector(PlaceId, new Vector4(1, 1, 0, 0)); Block.SetVector(HazeSizeId, x.Size); Block.SetVector(ReachId, x.Reach); c.cmd.DrawProcedural(Matrix4x4.identity, x.M, x.Part, MeshTopology.Triangles, 3, 1, Block); }
         }
     }
 }

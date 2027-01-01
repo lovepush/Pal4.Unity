@@ -72,7 +72,7 @@ namespace Pal4.Core
         struct Frame { public CsbFunction F; public int Pc, Fp, Sp; }
         const int StackSize = 16384;
         readonly ModuleState _m; readonly int[] _shared; readonly IScriptHost _host; readonly Cell[] _st = new Cell[StackSize]; int _sp = StackSize, _fp = StackSize, _pc; CsbFunction _f; readonly Stack<Frame> _frames = new Stack<Frame>();
-        Cell _temp; Str _obj; uint _ret; Func<bool> _wait; public bool Finished { get; private set; } public readonly string Entry; public string Module; public bool Waiting => _wait != null;
+        Cell _temp; Str _obj; uint _ret; Func<bool> _wait; bool _atOnce; readonly List<Func<bool>> _held = new List<Func<bool>>(); public bool Finished { get; private set; } public readonly string Entry; public string Module; public bool Waiting => _wait != null;
         public string Where => $"{_f?.Name}@{Math.Max(0, _pc - 1)}";
 
         public ScriptContext(ModuleState m, string entry, int[] shared, IScriptHost host)
@@ -128,7 +128,9 @@ namespace Pal4.Core
             }
             if (!GameFunctions.All.TryGetValue(id, out GameFunction g)) throw new ScriptException("unknown service " + id);
             var a2 = new object[g.Args.Length]; for (int i = 0; i < a2.Length; i++) switch (g.Args[i]) { case ArgType.Int: a2[i] = PopI(); break; case ArgType.Bool: a2[i] = (PopN() & 255) != 0; break; case ArgType.Float: a2[i] = PopF(); break; case ArgType.Double: a2[i] = PopD(); break; default: a2[i] = Text(Pop()).V; break; }
-            Service = g.Name; object r = _host.Invoke(new ScriptArgs { Id = id, Values = a2 }, out _wait);
+            Service = g.Name; object r = _host.Invoke(new ScriptArgs { Id = id, Values = a2 }, out Func<bool> wait);
+            /* between giIMMBegin and giIMMEnd everything begins in the same picture, as in the original, and is waited for together afterwards: a thing and its light fly side by side, not one after the other */
+            if (id == 55) _atOnce = true; else if (id == 56) _atOnce = false; if (wait != null) _held.Add(wait); if (!_atOnce && _held.Count > 0) _wait = () => { _held.RemoveAll(x => x()); return _held.Count == 0; };
             switch (g.Result) { case 'i': _ret = (uint)Convert.ToInt32(r ?? 0); break; case 'b': _ret = r is bool x && x ? 1u : 0u; break; case 'f': _ret = Bits(Convert.ToSingle(r ?? 0f)); break; case 's': _obj = new Str { V = r as string ?? "" }; break; }
         }
         /// What was asked of the game last.

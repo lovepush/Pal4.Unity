@@ -97,7 +97,7 @@ namespace Pal4.Game
             {
                 On = on; if (on && _light == null) { _light = new GameObject("sun").AddComponent<Light>(); _light.transform.SetParent(transform, false); _light.type = LightType.Directional; _light.intensity = 1; _light.shadows = LightShadows.Soft; _light.shadowStrength = 1; _light.shadowBias = 0.4f; _light.shadowNormalBias = 0; var d = _light.GetUniversalAdditionalLightData(); d.usePipelineSettings = false; d.softShadowQuality = SoftShadowQuality.High; }
                 if (_light != null) { _light.enabled = on; _light.transform.rotation = Quaternion.Euler(Look.Pitch, Look.Yaw, 0); } _scene.Sunny = on; if (!on) Plain();
-            }
+            } /* clouds before the sun: its shadows grow pale */ if (on) _light.shadowStrength = 1 - 0.9f * WeatherView.Dull;
             Shader.SetGlobalVector(ShadeId, on ? new Vector4(Look.Shade.r, Look.Shade.g, Look.Shade.b, 1) : Vector4.zero); if (!on) return; Shader.SetGlobalVector(DimId, new Vector4(Dim(Look.Shade.r, Look.Lit.r), Dim(Look.Shade.g, Look.Lit.g), Dim(Look.Shade.b, Look.Lit.b), 0)); if (!Ground.Ready) return;
             _turn++; Main g = Main.Instance; if (g != null) for (int i = 0; i < 4; i++) { Actor a = g.PlayerNow(i); if (a != null && a.Visible) Body(a, i); } int k = 4; foreach (SceneNpcView v in _scene.Npcs) if (v.Actor != null && v.Visible && !v.Far) Body(v.Actor, k++); foreach (SceneMonsterView v in _scene.Monsters) if (v.Actor != null && v.Visible && !v.Far) Body(v.Actor, k++);
             if (!_things) { _things = true; foreach (SceneObjectView v in _scene.Objects) if (v.Object != null && v.Data.Type != 8 && v.Data.Type != 6) Thing(v.Object); }

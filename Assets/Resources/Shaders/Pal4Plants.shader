@@ -53,7 +53,7 @@ Shader "Pal4/Plants"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Pal4Mist.hlsl"
-            float4 _SunShade;
+            float4 _SunShade; TEXTURE2D_X(_PalContactTex); float4 _PalContact; // where a foot stands (ContactFeature.cs)
             struct V { float4 p : SV_POSITION; half3 c : COLOR; half3 e : TEXCOORD0; float3 w : TEXCOORD1; float3 n : TEXCOORD2; half4 m : TEXCOORD3; };
             #if defined(_PAL4_STONE)
             TEXTURE2D(_Mineral); SAMPLER(sampler_Mineral);
@@ -66,7 +66,7 @@ Shader "Pal4/Plants"
             #endif
             V vert(A i)
             {
-                Plant q = _Plants[i.id]; float3 up, n; V o; o.w = Sway(Stand(i, q, up, n), q, i.c.a, _WindWay.w); o.p = TransformWorldToHClip(o.w); /* blades are small and lie over each other: once for each corner is enough */ o.m = Before(o.w);
+                Plant q = _Plants[i.id]; float3 up, n; V o; o.w = Sway(Stand(i, q, up, n), q, i.c.a, _WindWay.w); o.p = TransformWorldToHClip(o.w); /* blades are small and lie over each other: once for each corner is enough */ o.m = Before(o.w); { /* the fog of the place lies behind the mist */ float left = FogLeft(o.p.w); o.m.rgb += _PalFogColor.rgb * ((1.0 - left) * o.m.a); o.m.a *= left; }
                 float4 ground = Four(q.ground), light = Four(q.light); float own = i.own.x, bright = dot(i.c.rgb, float3(0.3, 0.59, 0.11)) / max(i.own.y, 0.05);
                 /* leaves: the colour of the ground, the shades of the model, and a little of its own green; petals keep theirs */ float level = dot(ground.rgb, float3(0.3, 0.59, 0.11)); bright = lerp(1.0, bright, 0.8); float3 leaf = lerp(ground.rgb * bright, i.c.rgb * (level / max(i.own.y, 0.05)), 0.3) * lerp(0.80, 1.10, light.w), petal = i.c.rgb * lerp(0.72, 0.92, light.w);
                 #if defined(_PAL4_STONE)
@@ -85,6 +85,7 @@ Shader "Pal4/Plants"
                 #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE)
                 if (_SunShade.w > 0.5) { half gone = 1.0 - lerp(MainLightRealtimeShadow(TransformWorldToShadowCoord(i.w)), 1.0, GetMainLightShadowFade(i.w)); r *= lerp(1.0, min(1.0, _SunShade.rgb / max(i.e, 0.01)), gone * 0.92); }
                 #endif
+                UNITY_BRANCH if (_PalContact.w > 0.5) r *= 1.0 - 0.5 * SAMPLE_TEXTURE2D_X_LOD(_PalContactTex, sampler_PointClamp, GetNormalizedScreenSpaceUV(i.p), 0).g * _PalContact.y;
                 return half4(r * i.m.a + i.m.rgb, 1);
             }
             ENDHLSL

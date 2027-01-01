@@ -17,14 +17,11 @@ namespace Pal4.Game
     public sealed class LayoutView : MonoBehaviour
     {
         readonly Dictionary<string, RectTransform> _at = new Dictionary<string, RectTransform>(StringComparer.OrdinalIgnoreCase); readonly Dictionary<string, Text> _texts = new Dictionary<string, Text>(StringComparer.OrdinalIgnoreCase); public readonly Dictionary<string, Button> Buttons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase); public readonly Dictionary<string, ListView> Lists = new Dictionary<string, ListView>(StringComparer.OrdinalIgnoreCase); readonly Dictionary<string, float> _full = new Dictionary<string, float>(); readonly Dictionary<string, (RectTransform box, string h, string v, Vector2 size)> _aligned = new Dictionary<string, (RectTransform, string, string, Vector2)>(StringComparer.OrdinalIgnoreCase); Ui _ui;
-        public static LayoutView Open(Ui ui, Transform stage, string file)
+        public static LayoutView Open(Ui ui, Transform stage, string file) => Open(ui, stage, file, 0);
+        /// The same window with its frame and its text drawn wider or narrower, or higher.
+        public static LayoutView Open(Ui ui, Transform stage, string file, float wider, float higher = 0)
         {
-            Atlas.Window w = Atlas.Layout(file); if (w == null) { Debug.LogWarning("layout missing: " + file); return null; } RectTransform r = Ui.Box("window " + file, stage); Ui.Place(r, 0, 0, 800, 600); var v = r.gameObject.AddComponent<LayoutView>(); v._ui = ui; v.Build(w, r); v.Settle(file); Edges.Spread(v, file, w, v._made); v._made.Clear(); return v;
-        }
-        /// The same window with its frame and its text drawn wider or narrower.
-        public static LayoutView Open(Ui ui, Transform stage, string file, float wider)
-        {
-            Atlas.Window w = Atlas.Layout(file); if (w == null) return Open(ui, stage, file); Atlas.Window c = w.Children.Count > 0 ? w.Children[0] : null; Rect a = w.Area, b = c?.Area ?? default; try { w.Area = new Rect(a.x - wider / 2, a.y, a.width + wider, a.height); if (c != null) c.Area = new Rect(b.x, b.y, b.width + wider, b.height); return Open(ui, stage, file); } finally { w.Area = a; if (c != null) c.Area = b; }
+            Atlas.Window w = Atlas.Layout(file); if (w == null) { Debug.LogWarning("layout missing: " + file); return null; } if (wider != 0 || higher != 0) { /* the layout is read anew each time, so this is only for the window that is built here */ Rect a = w.Area; w.Area = new Rect(a.x - wider / 2, a.y, a.width + wider, a.height + higher); if (w.Children.Count > 0) { Atlas.Window c = w.Children[0]; Rect b = c.Area; c.Area = new Rect(b.x, b.y, b.width + wider, b.height + higher); } } RectTransform r = Ui.Box("window " + file, stage); Ui.Place(r, 0, 0, 800, 600); var v = r.gameObject.AddComponent<LayoutView>(); v._ui = ui; v.Build(w, r); v.Settle(file); Edges.Spread(v, file, w, v._made); v._made.Clear(); return v;
         }
         static bool Off(Atlas.Window w, string k) => w.P.TryGetValue(k, out string v) && v.Equals("False", StringComparison.OrdinalIgnoreCase);
         static bool Top(Atlas.Window w) => w.P.TryGetValue("AlwaysOnTop", out string v) && v.Equals("True", StringComparison.OrdinalIgnoreCase);
@@ -115,6 +112,8 @@ namespace Pal4.Game
         /// Brings a control in front of its neighbours.
         public void Front(string n) { RectTransform r = At(n); if (r != null) r.SetAsLastSibling(); }
         public void Fade(string n, float alpha) { RectTransform r = At(n); if (r == null) return; CanvasGroup g = r.GetComponent<CanvasGroup>(); if (g == null) g = r.gameObject.AddComponent<CanvasGroup>(); g.alpha = alpha; }
+        /// Colours a picture without changing its outline.
+        public void Tint(string n, Color c) { Picture p = Drawn(n); if (p != null && p.sprite != null && p.color != c) p.color = c; } public Color? TintOf(string n) => Drawn(n)?.color; Picture Drawn(string n) { RectTransform r = _aligned.TryGetValue(n, out var a) ? a.box : At(n); return r == null ? null : r.GetComponent<Picture>(); }
         /// Extra text inside a control that has none in the layout; a second call replaces it.
         public void Note(string n, string s, float x, float y, float w, float h, int size, Color c) { RectTransform r = At(n); if (r == null) return; Transform old = r.Find("note"); Text t = old != null ? old.GetComponent<Text>() : null; if (t == null) { t = _ui.Label(r, x, y, w, h, size, TextAnchor.MiddleCenter); t.gameObject.name = "note"; Destroy(t.GetComponent<Shadow>()); t.horizontalOverflow = HorizontalWrapMode.Overflow; } t.transform.SetAsLastSibling(); t.color = c; t.text = s; }
         /// Shortens a bar to a share of its original width.

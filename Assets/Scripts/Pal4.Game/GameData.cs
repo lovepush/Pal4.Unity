@@ -52,7 +52,7 @@ namespace Pal4.Game
 
     public sealed class LoadedTexture
     {
-        public Texture2D Texture; public int Alpha; bool _asked;
+        public Texture2D Texture; public int Alpha; /* only for pictures with soft places */ public AlphaMap Map; bool _asked; /* only for pictures of effects: how much of it is lines and edges and not a soft spot; as a light, and by what it covers */ public Vector2 Lines;
         /// Whoever shows a picture just once must not see its other end come in at the border (a white line where a bank of clouds should fade away); as soon as somebody repeats it, it repeats for all.
         public void Once(bool across, bool up)
         {
@@ -63,7 +63,21 @@ namespace Pal4.Game
     /// Decodes on worker threads, uploads on the main thread, keeps what the current scene uses.
     public static class Textures
     {
-        sealed class Pending { public Image Image; public Blocks Blocks; public byte[] Encoded; public int Alpha; }
+        sealed class Pending { public Image Image; public Blocks Blocks; public byte[] Encoded; public int Alpha; public AlphaMap Map; public Vector2 Lines; }
+        static bool Effect(string key) => key.IndexOf(@"|tex\", StringComparison.Ordinal) > 0;
+        /// What is left of a picture when its own blur is taken away, as a part of the whole. A spot of light keeps about a tenth, a sword or a rune much more.
+        static Vector2 Strokes(byte[] c, int w, int h)
+        {
+            const int N = 64, R = 4; var v = new float[N * N]; var up = new float[(N + 1) * (N + 1)]; Vector2 r = default; if (w < 1 || h < 1 || c.Length < w * h * 4) return r;
+            for (int way = 0; way < 2; way++)
+            {
+                float sum = 0, off = 0; for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) { int x0 = x * w / N, x1 = Math.Max(x0 + 1, (x + 1) * w / N), y0 = y * h / N, y1 = Math.Max(y0 + 1, (y + 1) * h / N); long all = 0; for (int b = y0; b < y1; b++) for (int a = x0; a < x1; a++) { int i = (b * w + a) * 4; all += way == 1 ? c[i + 3] * 255 : Math.Max(c[i], Math.Max(c[i + 1], c[i + 2])) * c[i + 3]; } sum += v[y * N + x] = all / (65025f * (x1 - x0) * (y1 - y0)); }
+                for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) up[(y + 1) * (N + 1) + x + 1] = v[y * N + x] + up[y * (N + 1) + x + 1] + up[(y + 1) * (N + 1) + x] - up[y * (N + 1) + x];
+                for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) { int x0 = Math.Max(0, x - R), x1 = Math.Min(N, x + R + 1), y0 = Math.Max(0, y - R), y1 = Math.Min(N, y + R + 1); off += Math.Abs(v[y * N + x] - (up[y1 * (N + 1) + x1] - up[y0 * (N + 1) + x1] - up[y1 * (N + 1) + x0] + up[y0 * (N + 1) + x0]) / ((2 * R + 1) * (2 * R + 1))); }
+                r[way] = sum < 0.5f ? 0 : off / sum;
+            }
+            return r;
+        }
         static readonly Dictionary<string, LoadedTexture> Cache = new Dictionary<string, LoadedTexture>(); static readonly ConcurrentDictionary<string, Pending> Ready = new ConcurrentDictionary<string, Pending>();
         public static readonly HashSet<string> Missing = new HashSet<string>();
         static string Key(string cpk, string dir, string name) => (cpk + "|" + dir + name).ToLowerInvariant();
@@ -82,7 +96,7 @@ namespace Pal4.Game
         {
             if (string.IsNullOrEmpty(name)) return; string k = Key(cpk, dir, name); lock (Cache) if (Cache.ContainsKey(k)) return; if (Ready.ContainsKey(k)) return;
             byte[] b = Find(cpk, dir, name); if (b == null) return; var p = new Pending(); try { p.Image = Image.Decode(b); } catch (Exception e) when (!(e is OutOfMemoryException)) { Debug.LogWarning($"texture {k}: {e.Message}"); return; }
-            if (p.Image == null) p.Encoded = b; else { p.Alpha = Image.AlphaKind(p.Image.Rgba); if (_blocks) p.Blocks = Blocks.From(b, p.Image); } Ready[k] = p;
+            if (p.Image == null) p.Encoded = b; else { p.Alpha = Image.AlphaKind(p.Image.Rgba); if (p.Alpha == 2) p.Map = new AlphaMap(p.Image.Rgba, p.Image.Width, p.Image.Height); if (Effect(k)) p.Lines = Strokes(p.Image.Rgba, p.Image.Width, p.Image.Height); if (_blocks) p.Blocks = Blocks.From(b, p.Image); } Ready[k] = p;
         }
         public static LoadedTexture Get(string cpk, string dir, string name, bool mips = true)
         {
@@ -93,18 +107,18 @@ namespace Pal4.Game
         public static void Slanted() { lock (Cache) foreach (LoadedTexture t in Cache.Values) if (t?.Texture != null) t.Texture.anisoLevel = Options.Slant; }
         static LoadedTexture Upload(Pending p, string name, bool mips)
         {
-            Texture2D t; int alpha = p.Alpha; if (p.Blocks != null && mips) { Blocks b = p.Blocks; t = new Texture2D(b.Width, b.Height, b.Alpha ? TextureFormat.DXT5 : TextureFormat.DXT1, b.Levels, false) { name = name, wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = Options.Slant }; t.LoadRawTextureData(b.Data); t.Apply(false, true); return new LoadedTexture { Texture = t, Alpha = alpha }; }
+            Texture2D t; int alpha = p.Alpha; AlphaMap map = p.Map; Vector2 lines = p.Lines; bool effect = Effect(name); if (p.Blocks != null && (mips || effect)) { Blocks b = p.Blocks; t = new Texture2D(b.Width, b.Height, b.Alpha ? TextureFormat.DXT5 : TextureFormat.DXT1, mips ? b.Levels : 1, false) { name = name, wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = Options.Slant }; t.LoadRawTextureData(b.Data); t.Apply(false, true); return new LoadedTexture { Texture = t, Alpha = alpha, Map = map, Lines = lines }; }
             if (p.Image != null) { t = new Texture2D(p.Image.Width, p.Image.Height, TextureFormat.RGBA32, mips); t.SetPixelData(p.Image.Rgba, 0); }
-            else { t = new Texture2D(2, 2, TextureFormat.RGBA32, mips); if (!t.LoadImage(p.Encoded)) { UnityEngine.Object.Destroy(t); return null; } alpha = t.format == TextureFormat.RGB24 ? 0 : Image.AlphaKind(ToBytes(t.GetPixels32(0))); }
+            else { t = new Texture2D(2, 2, TextureFormat.RGBA32, mips); if (!t.LoadImage(p.Encoded)) { UnityEngine.Object.Destroy(t); return null; } if (effect) lines = Strokes(ToBytes(t.GetPixels32(0)), t.width, t.height); if (t.format == TextureFormat.RGB24) alpha = 0; else { byte[] b = ToBytes(t.GetPixels32(0)); alpha = Image.AlphaKind(b); if (alpha == 2) map = new AlphaMap(b, t.width, t.height); } }
             t.name = name; t.wrapMode = TextureWrapMode.Repeat; t.filterMode = FilterMode.Trilinear; t.anisoLevel = Options.Slant; t.Apply(mips, false);
             // Phones have far less memory for uncompressed scene textures than a PC.
-            if (Application.isMobilePlatform && mips && t.width % 4 == 0 && t.height % 4 == 0) t.Compress(false); t.Apply(false, true); return new LoadedTexture { Texture = t, Alpha = alpha };
+            if (Application.isMobilePlatform && mips && t.width % 4 == 0 && t.height % 4 == 0) t.Compress(false); t.Apply(false, true); return new LoadedTexture { Texture = t, Alpha = alpha, Map = map, Lines = lines };
         }
-        static byte[] ToBytes(Color32[] c) { var b = new byte[c.Length * 4]; for (int i = 0; i < c.Length; i++) b[i * 4 + 3] = c[i].a; return b; }
-        /// Drops scene textures; keep decides by cache key.
+        static byte[] ToBytes(Color32[] c) { var b = new byte[c.Length * 4]; for (int i = 0; i < c.Length; i++) { b[i * 4] = c[i].r; b[i * 4 + 1] = c[i].g; b[i * 4 + 2] = c[i].b; b[i * 4 + 3] = c[i].a; } return b; }
+        /// Forgets scene textures; keep decides by cache key. Nothing is destroyed here: what stands outside the scene (the place behind the menu, a thing in a hand) still shows some of them. Resources.UnloadUnusedAssets, which every change of place runs next, takes those that nobody shows.
         public static void Release(Func<string, bool> keep)
         {
-            lock (Cache) { var dead = new List<string>(); foreach (var k in Cache) if (!keep(k.Key)) { dead.Add(k.Key); if (k.Value != null) UnityEngine.Object.Destroy(k.Value.Texture); } foreach (string d in dead) Cache.Remove(d); } Ready.Clear();
+            lock (Cache) { var dead = new List<string>(); foreach (string k in Cache.Keys) if (!keep(k)) dead.Add(k); foreach (string d in dead) Cache.Remove(d); } Ready.Clear();
         }
     }
 }

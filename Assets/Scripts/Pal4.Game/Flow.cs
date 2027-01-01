@@ -13,7 +13,7 @@ namespace Pal4.Game
     public sealed class FlowFace : MonoBehaviour
     {
         static readonly Regex Names = new Regex("^pb\\d{2}$", RegexOptions.IgnoreCase); public static bool Is(string texture) => Names.IsMatch(System.IO.Path.GetFileNameWithoutExtension(texture ?? "")); static Shader _shader;
-        Renderer _r; Material _plain, _wet, _mist; Mesh _mesh; GameObject _spray, _twin; Vector2 _run; float _speed; Vector3 _size; public int Puffs { get; private set; } public bool On { get; private set; } public Bounds Bounds => _r.bounds; public float Speed => _speed; public Vector3 Size => _size;
+        Renderer _r; Material _plain, _wet, _mist, _pale; Texture2D _paleSkin; Mesh _mesh; GameObject _spray, _twin; Vector2 _run; float _speed; Vector3 _size; public int Puffs { get; private set; } public bool On { get; private set; } public Bounds Bounds => _r.bounds; public float Speed => _speed; public Vector3 Size => _size; /* a fluid runs in its place (Fluid.cs) */ public bool Covered { get; private set; } internal void Cover(bool on) { if (Covered == on) return; Covered = on; Apply(); }
 
         /// Only what really runs: the same pictures also lie still on some pools.
         internal bool Begin(List<RwUvAnim> anims)
@@ -35,7 +35,13 @@ namespace Pal4.Game
         public void Apply()
         {
             bool on = Visuals.Water; if (on && _wet == null) { if (_shader == null) _shader = Resources.Load<Shader>("Shaders/Pal4Flow"); if (_shader == null || !_shader.isSupported) on = false; else { _wet = new Material(_shader); _wet.SetTexture("_MainTex", _plain.GetTexture("_MainTex")); _wet.SetTexture("_LightTex", _plain.GetTexture("_LightTex")); foreach (string n in new[] { "_Color", "_Saturation" }) _wet.SetVector(n, _plain.GetVector(n)); _wet.SetVector("_Run", new Vector4(_run.x, _run.y, _speed)); _wet.SetVector("_Size", _size); _wet.SetShaderPassEnabled("SRPDefaultUnlit", false); _wet.renderQueue = 2910; Mesh plain = GetComponent<MeshFilter>().sharedMesh; _mesh = Along(plain); GetComponent<MeshFilter>().sharedMesh = _mesh; } }
-            On = on; _r.sharedMaterial = on ? _wet : _plain; /* it looks at the picture behind it, which the mirrors do not have */ gameObject.layer = on ? 4 : 0; if (on && _twin == null) { _twin = new GameObject("in the mirror") { layer = 3 }; _twin.transform.SetParent(transform, false); _twin.AddComponent<MeshFilter>().sharedMesh = _mesh; var r = _twin.AddComponent<MeshRenderer>(); r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false; r.sharedMaterial = _plain; } if (_twin != null) _twin.SetActive(on); if (on && _spray == null) Spray(); if (_spray != null) _spray.SetActive(on);
+            On = on; _r.forceRenderingOff = Covered; _r.sharedMaterial = on ? _wet : _plain; /* it looks at the picture behind it, which the mirrors do not have */ gameObject.layer = on ? 4 : 0; if (on && _twin == null) { _twin = new GameObject("in the mirror") { layer = 3 }; _twin.transform.SetParent(transform, false); _twin.AddComponent<MeshFilter>().sharedMesh = _mesh; var r = _twin.AddComponent<MeshRenderer>(); r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false; r.sharedMaterial = _plain; } if (_twin != null) { _twin.SetActive(on); _twin.GetComponent<MeshRenderer>().sharedMaterial = on && Covered ? Pale() : _plain; } if (on && _spray == null && !Covered) Spray(); if (_spray != null) _spray.SetActive(on && !Covered);
+        }
+        /// The mirrors show the picture of the original also where a fluid runs; as white as that one.
+        Material Pale()
+        {
+            if (_pale != null) return _pale; Texture t = _plain.GetTexture("_MainTex"); if (t == null) return _plain; int w = Mathf.Min(256, t.width), h = Mathf.Min(256, t.height); RenderTexture r = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32), was = RenderTexture.active; Graphics.Blit(t, r); RenderTexture.active = r; _paleSkin = new Texture2D(w, h, TextureFormat.RGBA32, true) { name = t.name + " pale", wrapMode = t.wrapMode }; _paleSkin.ReadPixels(new Rect(0, 0, w, h), 0, 0); RenderTexture.active = was; RenderTexture.ReleaseTemporary(r);
+            Color32[] p = _paleSkin.GetPixels32(); float most = 1; foreach (Color32 c in p) most = Mathf.Max(most, c.r + c.g + c.b); for (int i = 0; i < p.Length; i++) { float l = Mathf.Lerp(0.5f, 1, (p[i].r + p[i].g + p[i].b) / most) * 255; p[i] = new Color32((byte)(l * 0.86f), (byte)(l * 0.95f), (byte)l, p[i].a); } _paleSkin.SetPixels32(p); _paleSkin.Apply(true, true); _pale = new Material(_plain); _pale.SetTexture("_MainTex", _paleSkin); return _pale;
         }
         /// The pictures begin anew at many borders of the surface. The threads must not: so every corner is told how far across and along the water it lies, counted on from its neighbours, and how level the water is around it.
         Mesh Along(Mesh of)
@@ -82,11 +88,11 @@ namespace Pal4.Game
             _mist = new Material(_shader) { renderQueue = 2990 }; _mist.SetShaderPassEnabled("UniversalForward", false); _mist.SetColor("_Color", Tone()); r.sharedMaterial = _mist;
         }
         /// White by day, and as dim as its water at night.
-        Color Tone()
+        internal Color Tone()
         {
             Texture t = _plain.GetTexture("_MainTex"); if (t == null) return Color.white; RenderTexture small = RenderTexture.GetTemporary(8, 8, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear), was = RenderTexture.active; Graphics.Blit(t, small); RenderTexture.active = small; var c = new Texture2D(8, 8, TextureFormat.RGBA32, false); c.ReadPixels(new Rect(0, 0, 8, 8), 0, 0); RenderTexture.active = was; RenderTexture.ReleaseTemporary(small); Color sum = Color.black; foreach (Color x in c.GetPixels()) sum += x / 64; Destroy(c);
             float top = Mathf.Max(sum.r, Mathf.Max(sum.g, sum.b)); if (top < 0.02f) return new Color(0.2f, 0.22f, 0.26f, 1); Color own = Color.Lerp(sum / top, Color.white, 0.65f) * Mathf.Min(1, top * 1.12f + 0.04f); own.a = 1; return own;
         }
-        void OnDestroy() { if (_wet != null) Destroy(_wet); if (_mist != null) Destroy(_mist); if (_mesh != null) Destroy(_mesh); if (_spray != null) Destroy(_spray.GetComponent<MeshFilter>().sharedMesh); }
+        void OnDestroy() { if (_wet != null) Destroy(_wet); if (_mist != null) Destroy(_mist); if (_pale != null) Destroy(_pale); if (_paleSkin != null) Destroy(_paleSkin); if (_mesh != null) Destroy(_mesh); if (_spray != null) Destroy(_spray.GetComponent<MeshFilter>().sharedMesh); }
     }
 }

@@ -37,7 +37,7 @@ namespace Pal4.Game
                 Transform l = s.transform.Find(layer); if (l == null) continue; foreach (MeshRenderer r in l.GetComponentsInChildren<MeshRenderer>(true))
                 {
                     if (r.GetComponent<WaterFace>() != null) continue; var d = new Vector4(-1, 0, -1, 0); if (light != null && light.Of(r.name, out SurfaceKind a)) { d.x = (int)a; d.y = Mathf.Min(1, light.Strength); } if (finer != null && finer.Of(r.name, out SurfaceKind b)) { d.z = (int)b; d.w = Mathf.Min(1, finer.Strength); } if (d.x < 0 && d.z < 0) continue; bool any = false;
-                    foreach (Material m in Of(r)) { if (m == null || !m.HasProperty(DetailId) || m.GetFloat("_ZWrite") < 0.5f) continue; m.SetVector(DetailId, d); m.EnableKeyword("_PAL4_DETAIL"); _done.Add(m); any = true; } if (!any) continue; if (d.x >= 0) Lit++; if (d.z >= 0) Finer++;
+                    foreach (Material m in Of(r)) { if (m == null || !m.HasProperty(DetailId) || !Render.Solid(m)) continue; m.SetVector(DetailId, d); m.EnableKeyword("_PAL4_DETAIL"); _done.Add(m); any = true; } if (!any) continue; if (d.x >= 0) Lit++; if (d.z >= 0) Finer++;
                 }
             }
             Debug.Log($"[surfaces] {s.World}/{s.Scene}: {Finer} finer, {Lit} with light on the material");

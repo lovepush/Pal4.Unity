@@ -16,7 +16,7 @@ namespace Pal4.Game
     public sealed class SaveList
     {
         public const int Size = 10; const float Left = 2, Top = 24, Wide = 602, Bar = 32; readonly float _high, _pitch, _w, _h; readonly LayoutView _v; readonly ListView _l; readonly string _button, _mask, _label; readonly Main _g = Main.Instance; readonly RectTransform _page, _thumb; readonly Picture[] _marks = new Picture[Size]; readonly Texture2D[] _shots = new Texture2D[Size]; readonly bool[] _used = new bool[Size]; readonly float _up, _track, _length; readonly Picture[] _knob = new Picture[3];
-        int _at = -1; bool _save; float _scroll, _grip; public Action Loaded; public int Page { get; private set; } public int Selected => _at; public float Scroll => _scroll; float Most => Mathf.Max(0, Size * _pitch - _high);
+        int _at = -1; bool _save; float _scroll, _grip; public Action Loaded; /* what has to happen before a save is written */ public Action Saving; public int Page { get; private set; } public int Selected => _at; public float Scroll => _scroll; float Most => Mathf.Max(0, Size * _pitch - _high);
         public SaveList(LayoutView v, ListView l, string button, string mask, string label)
         {
             _v = v; _l = l; _button = button; _mask = mask; _label = label; for (int i = 0; i < 10; i++) v.Recast(button + i, _g.Ui.Song); Text on = v.Recast(label, _g.Ui.Song); if (on != null) on.alignment = TextAnchor.MiddleCenter;
@@ -60,21 +60,21 @@ namespace Pal4.Game
         public void Pick()
         {
             if (_at < 0) return; int slot = Page * Size + _at; bool used = GameState.At(slot); if (!_save && !used) { _g.Ui.Toast(_g.Say(111, "目前无法使用"), 2); return; } string q = _save ? used ? _g.Text("GameString", 109) ?? "确定要覆盖这个进度吗？" : _g.Text("GameString", 231) ?? "确定要储存进度吗？" : _g.Text("GameString", 229) ?? "确定要读取这个进度吗？";
-            _g.Ui.Ask(q, 0); _g.MenuDone(k => { if (k != 0) return; if (_save) { if (_g.SaveGame(slot)) { float y = _scroll; Turn(Page, _at); To(y); } } else if (_g.LoadGame(slot)) Loaded?.Invoke(); });
+            _g.Ui.Ask(q, 0); _g.MenuDone(k => { if (k != 0) return; if (_save) { Saving?.Invoke(); if (_g.SaveGame(slot)) { float y = _scroll; Turn(Page, _at); To(y); } } else if (_g.LoadGame(slot)) Loaded?.Invoke(); });
         }
         public void Tick(Controls c) { if (_l == null) return; if (c.Left) Turn(Page - 1, 0); else if (c.Right) Turn(Page + 1, 0); if (c.Up && _at > 0) Select(_at - 1); if (c.Down && _at < Size - 1) Select(_at + 1); if (c.Confirm) Pick(); }
     }
     /// Takes the pointer for a card or for the ground of the list.
-    public sealed class CardArea : MonoBehaviour, IPointerEnterHandler, IPointerClickHandler, IScrollHandler, IBeginDragHandler, IDragHandler
+    public sealed class CardArea : MonoBehaviour, IPointerEnterHandler, IPointerMoveHandler, IPointerClickHandler, IScrollHandler, IBeginDragHandler, IDragHandler
     {
-        public Action<bool> Enter; public Action Click; public Action<float> Wheel, Pull; public void OnPointerEnter(PointerEventData e) => Enter?.Invoke(true); public void OnPointerClick(PointerEventData e) { if (!e.dragging && e.button == PointerEventData.InputButton.Left) Click?.Invoke(); } public void OnScroll(PointerEventData e) { if (e.scrollDelta.y != 0) Wheel?.Invoke(e.scrollDelta.y); } public void OnBeginDrag(PointerEventData e) { } public void OnDrag(PointerEventData e) => Pull?.Invoke(e.delta.y);
+        public Action<bool> Enter; public Action Click; public Action<float> Wheel, Pull; Arrival _a; public void OnPointerEnter(PointerEventData e) { if (_a.Counts(e, true)) Enter?.Invoke(true); } public void OnPointerMove(PointerEventData e) { if (_a.Counts(e, false)) Enter?.Invoke(true); } public void OnPointerClick(PointerEventData e) { if (!e.dragging && e.button == PointerEventData.InputButton.Left) Click?.Invoke(); } public void OnScroll(PointerEventData e) { if (e.scrollDelta.y != 0) Wheel?.Invoke(e.scrollDelta.y); } public void OnBeginDrag(PointerEventData e) { } public void OnDrag(PointerEventData e) => Pull?.Invoke(e.delta.y);
     }
 
     /// Saving at a save point.
     public sealed class SaveWindow : GameWindow
     {
         SaveList _s; public SaveList Saves => _s; protected override float Dim => 0.6f;
-        protected override void Build() { LayoutView v = LayoutView.Open(Ui, Stage, "saveWindow"); if (v == null) { Close(); return; } v.Click("BtnClose", Close); v.Lists.TryGetValue("List", out ListView l); if (l != null) { l.transform.parent.SetAsLastSibling(); l.transform.SetAsLastSibling(); } _s = new SaveList(v, l, "BtnLoad", "ImgSelectMask", "StaticMask"); _s.Show(true); }
+        public Action Saving; protected override void Build() { LayoutView v = LayoutView.Open(Ui, Stage, "saveWindow"); if (v == null) { Close(); return; } v.Click("BtnClose", Close); v.Lists.TryGetValue("List", out ListView l); if (l != null) { l.transform.parent.SetAsLastSibling(); l.transform.SetAsLastSibling(); } _s = new SaveList(v, l, "BtnLoad", "ImgSelectMask", "StaticMask") { Saving = Saving }; _s.Show(true); }
         public override void Tick(Controls c) { if (c.Cancel || c.Menu) Close(); else _s?.Tick(c); }
     }
     /// Loading from the title.

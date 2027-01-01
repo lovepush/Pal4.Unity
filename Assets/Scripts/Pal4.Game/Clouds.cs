@@ -48,7 +48,7 @@ namespace Pal4.Game
     public sealed class SceneClouds : MonoBehaviour
     {
         static readonly Dictionary<string, CloudsFile> Files = new Dictionary<string, CloudsFile>(); static readonly System.Text.RegularExpressions.Regex Skies = new System.Text.RegularExpressions.Regex("^(yun|tiankong)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        SceneView _scene; string _key = ""; int _turn; readonly List<(Renderer r, Material was, Material now)> _domes = new List<(Renderer, Material, Material)>(); readonly List<GameObject> _lands = new List<GameObject>(); readonly List<Texture2D> _made = new List<Texture2D>(); public CloudsFile File { get; private set; } public bool On => File != null && isActiveAndEnabled; public bool Skyey => File != null && File.Cover > 0; public int Domes => _domes.Count; public float Took { get; private set; }
+        SceneView _scene; string _key = ""; int _turn; readonly List<(Renderer r, Material was, Material now)> _domes = new List<(Renderer, Material, Material)>(); readonly List<GameObject> _lands = new List<GameObject>(); readonly List<Texture2D> _made = new List<Texture2D>(); public CloudsFile File { get; private set; } public bool On => File != null && isActiveAndEnabled; public bool Skyey => File != null && File.Cover > 0; public int Domes => _domes.Count; /* how far away the painted sky is; 0: there is none */ public float Far => _domes.Count == 0 ? 0 : _wide; public float Took { get; private set; }
         public Color Lit { get; private set; } public Color Shade { get; private set; } public Color Haze { get; private set; } public Vector3 Sun { get; private set; } public float Drift { get; private set; } /* how high the lower ground lies where one can walk */ public float Level { get; private set; }
 
         public IEnumerator Look(SceneView s)
@@ -63,7 +63,7 @@ namespace Pal4.Game
                     var p = new SceneGround.Picture(); IEnumerator copy = SceneGround.Copy(t, 1024, p); bool more = copy.MoveNext(); if (more && !s.Done) UnityEngine.Rendering.AsyncGPUReadback.WaitAllRequests(); while (more && copy.MoveNext()) yield return null; if (turn != _turn) yield break; if (p.Px == null) continue; Task<(Color32[], float[], Color32[])> job = Task.Run(() => Calm(p.Px, p.W, p.H, f.Calm, f.Ground)); while (!job.IsCompleted) yield return null; if (turn != _turn) yield break; if (job.IsFaulted) { Debug.LogWarning("[clouds] " + job.Exception.GetBaseException().Message); continue; }
                     var calm = new Texture2D(p.W, p.H, TextureFormat.RGBA32, true) { name = "calm sky", wrapMode = t.wrapMode, filterMode = FilterMode.Bilinear }; calm.SetPixels32(job.Result.Item1); calm.Apply(true, true); _made.Add(calm); Texture2D land = null; if (job.Result.Item3 != null) { land = new Texture2D(p.W, p.H, TextureFormat.RGBA32, true) { name = "land in the sky", wrapMode = t.wrapMode, filterMode = FilterMode.Bilinear }; land.SetPixels32(job.Result.Item3); land.Apply(true, true); _made.Add(land); } pictures[t] = c = (calm, job.Result.Item2, land);
                 }
-                /* the largest dome gives the colours */ if (own == null || r.bounds.size.magnitude > _largest) { own = c.tones; _largest = r.bounds.size.magnitude; }
+                /* the largest dome gives the colours */ if (own == null || r.bounds.size.magnitude > _largest) { own = c.tones; _largest = r.bounds.size.magnitude; _wide = Mathf.Max(r.bounds.extents.x, r.bounds.extents.z); }
                 ready.Add((r, was, c.calm, c.land));
             }
             /* all of them change in one picture */ foreach (var (r, was, calm, land) in ready)
@@ -74,7 +74,7 @@ namespace Pal4.Game
             Color Of(float[] given, int at, Color usual) => given != null ? new Color(given[0], given[1], given[2]) : own != null ? new Color(own[at], own[at + 1], own[at + 2]) : usual; Lit = Of(f.Lit, 0, Color.white); Shade = Of(f.Shade, 3, new Color(0.62f, 0.7f, 0.82f)); Haze = Of(f.MistColor, 6, new Color(0.8f, 0.85f, 0.88f));
             if (f.Misty) Level = Lower(s); SunLook sun = SunLook.Of(s.Place); Sun = -(Quaternion.Euler(sun?.Pitch ?? f.SunPitch, sun?.Yaw ?? f.SunYaw, 0) * Vector3.forward); /* every place has its own piece of the sky, the same each time */ if (Drift == 0) { uint h = 2166136261; foreach (char c in s.Place) h = (h ^ c) * 16777619; Drift = 1 + h % 5000; } File = f; Took = Time.realtimeSinceStartup - from; Debug.Log($"[clouds] {s.Place}: {_domes.Count} skies, light {Lit}, shade {Shade}, haze {Haze}, {Took * 1000:0} ms");
         }
-        float _largest;
+        float _largest, _wide;
         static float Lower(SceneView s) { var l = new List<(float y, float a)>(); float all = 0; foreach (var t in s.Floor.Pieces()) { float a = Vector3.Cross(t.b - t.a, t.c - t.a).magnitude; if (a < 1) continue; l.Add(((t.a.y + t.b.y + t.c.y) / 3, a)); all += a; } if (l.Count == 0) return 0; l.Sort((x, y) => x.y.CompareTo(y.y)); float n = 0; foreach (var (y, a) in l) if ((n += a) >= all * 0.25f) return y; return l[l.Count - 1].y; }
         /// Takes the painted clouds out: every row gets the colour of its clear parts. Also tells the colours of light, shade and haze.
         static (Color32[], float[], Color32[]) Calm(Color32[] c, int w, int h, float share, float ground)

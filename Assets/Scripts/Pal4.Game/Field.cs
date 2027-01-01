@@ -13,7 +13,7 @@ namespace Pal4.Game
     public sealed class Leap
     {
         const float Gravity = 588, Deep = 600, Fill = 0.4f; readonly Main _g; public Leap(Main g) { _g = g; }
-        float _power, _range, _high, _top; bool _charging, _landing, _lost, _walls, _suppress; Vector3 _from, _v; Actor _mark; LayoutView _bar; RectTransform _layer; Picture _dark, _arrow; readonly Sprite[] _hints = new Sprite[3]; public Vector3 Highest { get; private set; } public Vector3 Start => _from;
+        float _power, _range, _high, _top; bool _charging, _landing, _lost, _walls, _suppress; Vector3 _from, _v; Actor _mark; LayoutView _bar; RectTransform _layer; Picture _dark, _arrow; readonly Sprite[] _hints = new Sprite[3]; public Vector3 Highest { get; private set; } public Vector3 Start => _from; /* the arrow where the leap will end, for the tests */ public Actor Mark => _mark;
         public bool Flying { get; private set; } public bool Charging => _charging; public bool Inside { get; private set; } /* a script allows it everywhere in this place, not only in the marked areas */ public bool Always;
         /// Weak, middle and strong leaps: how far and how high.
         static void Strength(float p, out float range, out float high) { if (p > 0.8f && p < 1) { range = 240; high = 20; } else if (p > 0.5f && p < 0.8f) { range = 160; high = 15; } else { range = 100; high = 15; } }
@@ -117,7 +117,7 @@ namespace Pal4.Game
                 if (t.Kind == 0 || t.Kind == 2) foreach (SceneMonsterView m in _g.Scene.Monsters)
                 {
                     if (!m.Visible || m.Actor == null) continue; float d = Vector3.Distance(m.Actor.transform.position, t.At); if (t.Kind == 2) { if (d <= 150) m.Dazed = Lasts; continue; } if (d > 40) continue;
-                    t.Left = 0; m.Pause = Held; m.Chasing = false; m.Actor.CancelMove(); if (!m.Actor.Play("C01")) m.Actor.Play("Z01"); Debug.Log("[snare] holds " + m.Data.Name); break;
+                    t.Left = 0; _g.Scene.Wild.Hold(m, Held); Debug.Log("[snare] holds " + m.Data.Name); break;
                 }
                 t.Left -= dt; if (t.Left <= 0) { if (t.Glow != null) UnityEngine.Object.Destroy(t.Glow.gameObject); t.Glow = null; if (t.Body == null) _on.RemoveAt(i); else t.Fade = 1; _g.Hud.Look(); }
             }

@@ -47,7 +47,7 @@ namespace Pal4.Game
         public void Look(SceneView s)
         {
             _scene = s; var todo = new List<Layer>(); foreach (Layer l in _layers) { string key = ""; ScatterFile f = SceneSurfaces.Ask(l.Target, s, Files[(int)l.Kind], t => ScatterFile.Parse(t, l.Kind), ref key); if (key.Length > 0) key += s.Shape; if (key == l.Key) continue; l.Key = key; l.File = f; l.Turn++; l.Crowd?.Dispose(); l.Crowd = null; l.Count = 0; if (f != null) todo.Add(l); }
-            if (todo.Count == 0 || !SystemInfo.supportsInstancing || SystemInfo.maxGraphicsBufferSize < 1 << 20 || !Paint()) return; s.Jobs++; StartCoroutine(Run(s, todo, todo.Select(l => l.Turn).ToArray()));
+            if (todo.Count == 0 || !SystemInfo.supportsInstancing || SystemInfo.maxGraphicsBufferSize < 1 << 20 || !Paint()) return; s.Beside("scatter", Run(s, todo, todo.Select(l => l.Turn).ToArray()));
         }
         public void Again() { if (_scene != null && isActiveAndEnabled) Look(_scene); }
         static bool Paint()
@@ -57,9 +57,9 @@ namespace Pal4.Game
         }
         IEnumerator Run(SceneView s, List<Layer> todo, int[] turns)
         {
-            float from = Time.realtimeSinceStartup; try { ScatterShapes.Read(); } catch (InvalidDataException e) { Debug.LogWarning("[scatter] " + e.Message); s.Jobs--; yield break; } var g = new SceneGround(); string[] grounds = { "ground", "moss", "earth", "shore", "slate" }; /* as they are now: a layer switched off meanwhile has none any more */ var files = todo.Select(l => l.File).ToArray(); bool In(string n, params string[] lists) => files.Any(f => lists.Any(k => f.Is(k, n)));
+            float from = Time.realtimeSinceStartup; try { ScatterShapes.Read(); } catch (InvalidDataException e) { Debug.LogWarning("[scatter] " + e.Message); yield break; } var g = new SceneGround(); string[] grounds = { "ground", "moss", "earth", "shore", "slate" }; /* as they are now: a layer switched off meanwhile has none any more */ var files = todo.Select(l => l.File).ToArray(); bool In(string n, params string[] lists) => files.Any(f => lists.Any(k => f.Is(k, n)));
             yield return g.Read(s, n => In(n, "ground", "moss", "earth", "shore", "slate", "trees", "needles", "walls", "cliffs"));
-            Task<Crowd.Order[]> job = Task.Run(() => { g.Sort(n => In(n, grounds), n => In(n, "trees", "needles"), n => In(n, "needles")); var got = new Crowd.Order[todo.Count]; Parallel.For(0, got.Length, new ParallelOptions { MaxDegreeOfParallelism = Mathf.Max(1, Environment.ProcessorCount / 2) }, i => got[i] = Crowd.Sort(todo[i].Grow(g, files[i]), 100)); return got; }); while (!job.IsCompleted) yield return null; s.Jobs--;
+            Task<Crowd.Order[]> job = Task.Run(() => { g.Sort(n => In(n, grounds), n => In(n, "trees", "needles"), n => In(n, "needles")); var got = new Crowd.Order[todo.Count]; Parallel.For(0, got.Length, new ParallelOptions { MaxDegreeOfParallelism = Mathf.Max(1, Environment.ProcessorCount / 2) }, i => got[i] = Crowd.Sort(todo[i].Grow(g, files[i]), 100)); return got; }); while (!job.IsCompleted) yield return null;
             if (job.IsFaulted) { Debug.LogException(job.Exception.GetBaseException()); yield break; } for (int i = 0; i < todo.Count; i++) { Layer l = todo[i]; if (l.Turn != turns[i] || job.Result[i] == null) continue; l.Crowd = new Crowd(job.Result[i], ScatterShapes.Read(), l.Kind == ScatterKind.Stones ? _stone : _paint, l.Sight, l.Least, l.Kind == ScatterKind.Understory || l.Kind == ScatterKind.Borders); l.Count = job.Result[i].Count; }
             Took = Time.realtimeSinceStartup - from; Debug.Log($"[scatter] {s.World}/{s.Scene}: {string.Join(", ", todo.Select(l => l.Count + " " + l.Kind))}, {g.Trees.Count} trees, {g.Things.Count} things, {Took * 1000:0} ms");
         }
