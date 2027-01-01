@@ -35,13 +35,13 @@
 
 ## Release Status
 
-点击版本号下载。Windows：解压 ZIP 后运行 `Pal4Unity.exe`，第一次启动时选择自己的仙剑四游戏目录即可；安卓：安装 APK 后导入游戏数据，方法见[如何在终端设备上运行游戏](#如何在终端设备上运行游戏)。[发布记录](https://github.com/lovepush/Pal4.Unity/releases)
+点击版本号下载。Windows：解压 ZIP 后运行 `Pal4Unity.exe`，第一次启动时选择自己的仙剑四游戏目录即可；安卓：安装 APK 后打开「仙剑四·复刻版」，导入游戏数据，方法见[如何在终端设备上运行游戏](#如何在终端设备上运行游戏)。[发布记录](https://github.com/lovepush/Pal4.Unity/releases)
 
 想自己编译的话，方法见[如何编译](#如何编译)。
 
 | 游戏版本 | Windows x64 | Android |
 | --- | :---: | :---: |
-| 仙剑奇侠传四 | [v1.1.4 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.4-alpha/Pal4.Unity-v1.1.4-alpha-Windows-x64.zip) | [v1.1.4 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.4-alpha/Pal4.Unity-v1.1.4-alpha-Android-arm64.apk)（64 位，安卓 8.0 以上） |
+| 仙剑奇侠传四 | [v2.0.0 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v2.0.0-alpha/Pal4.Unity-v2.0.0-alpha-Windows-x64.zip) | [v2.0.0 Alpha 下载](https://github.com/lovepush/Pal4.Unity/releases/download/v2.0.0-alpha/Pal4.Unity-v2.0.0-alpha-Android-arm64.apk)（64 位，安卓 8.0 以上） |
 
 ## 如何运行项目
 使用 [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) 指定的 Unity 版本（6000.7.1f1）打开项目。项目使用 Unity 6.7 / URP 17.7。

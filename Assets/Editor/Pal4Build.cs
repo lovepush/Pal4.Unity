@@ -20,7 +20,7 @@ public static class Pal4Build
     [MenuItem("PAL4/Prepare project")]
     public static void Prepare()
     {
-        PlayerSettings.companyName = "Pal4Unity"; PlayerSettings.productName = "Pal4Unity"; PlayerSettings.bundleVersion = "1.1.4 Alpha"; PlayerSettings.colorSpace = ColorSpace.Gamma; PlayerSettings.runInBackground = true; PlayerSettings.SplashScreen.show = false; /* the game opens with its own two pages */ PlayerSettings.defaultScreenWidth = 1280; PlayerSettings.defaultScreenHeight = 720; PlayerSettings.fullScreenMode = FullScreenMode.Windowed; PlayerSettings.resizableWindow = true; PlayerSettings.gcIncremental = true;
+        PlayerSettings.companyName = "Pal4Unity"; PlayerSettings.productName = "Pal4Unity"; PlayerSettings.bundleVersion = "2.0.0 Alpha"; PlayerSettings.colorSpace = ColorSpace.Gamma; PlayerSettings.runInBackground = true; PlayerSettings.SplashScreen.show = false; /* the game opens with its own two pages */ PlayerSettings.defaultScreenWidth = 1280; PlayerSettings.defaultScreenHeight = 720; PlayerSettings.fullScreenMode = FullScreenMode.Windowed; PlayerSettings.resizableWindow = true; PlayerSettings.gcIncremental = true;
         /* Avoid Unity 6 D3D12 + SplitJobs + FlipModel windowed flicker (black/white frame drops affecting 3D + Overlay UI); keep D3D12 as fallback (-force-d3d12). */
         PlayerSettings.graphicsJobs = false; PlayerSettings.useFlipModelSwapchain = false; PlayerSettings.allowHDRDisplaySupport = false; PlayerSettings.useHDRDisplay = false;
         PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneWindows64, false); PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneWindows64, new[] { GraphicsDeviceType.Direct3D11, GraphicsDeviceType.Direct3D12 });
@@ -82,8 +82,16 @@ public static class Pal4Build
 #if UNITY_ANDROID
         PhoneIcon();
 #endif
-        NamedBuildTarget t = NamedBuildTarget.Android; PlayerSettings.SetApplicationIdentifier(t, "com.pal4unity.game"); PlayerSettings.SetScriptingBackend(t, ScriptingImplementation.IL2CPP); PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64; PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26; PlayerSettings.Android.bundleVersionCode = 20; /* the picture turns with the telephone, but never upright */ PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation; PlayerSettings.allowedAutorotateToPortrait = PlayerSettings.allowedAutorotateToPortraitUpsideDown = false; PlayerSettings.allowedAutorotateToLandscapeLeft = PlayerSettings.allowedAutorotateToLandscapeRight = true; PlayerSettings.Android.renderOutsideSafeArea = true; PlayerSettings.Android.optimizedFramePacing = false; /* it halves 60 frames to 30 on a screen of 120 Hz */ PlayerSettings.Android.predictiveBackSupport = false; /* the way back comes as the escape key */
-        /* PAL4_STATS=1: a build that can measure (-load) */ PlayerSettings.enableFrameTimingStats = Environment.GetEnvironmentVariable("PAL4_STATS") == "1"; PlayerSettings.SetManagedStrippingLevel(t, ManagedStrippingLevel.Low); EditorUserBuildSettings.buildAppBundle = false; Build(BuildTarget.Android, Out("Build/Pal4Unity.apk"));
+        NamedBuildTarget t = NamedBuildTarget.Android; PlayerSettings.SetApplicationIdentifier(t, "com.pal4unity.game"); PlayerSettings.SetScriptingBackend(t, ScriptingImplementation.IL2CPP); PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64; PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26; PlayerSettings.Android.bundleVersionCode = 21; /* the picture turns with the telephone, but never upright */ PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation; PlayerSettings.allowedAutorotateToPortrait = PlayerSettings.allowedAutorotateToPortraitUpsideDown = false; PlayerSettings.allowedAutorotateToLandscapeLeft = PlayerSettings.allowedAutorotateToLandscapeRight = true; PlayerSettings.Android.renderOutsideSafeArea = true; PlayerSettings.Android.optimizedFramePacing = false; /* it halves 60 frames to 30 on a screen of 120 Hz */ PlayerSettings.Android.predictiveBackSupport = false; /* the way back comes as the escape key */
+        /* PAL4_STATS=1: a build that can measure (-load) */ PlayerSettings.enableFrameTimingStats = Environment.GetEnvironmentVariable("PAL4_STATS") == "1"; PlayerSettings.SetManagedStrippingLevel(t, ManagedStrippingLevel.Low); EditorUserBuildSettings.buildAppBundle = false;
+        // Keep the desktop product name and save location unchanged after building the APK.
+        string desktopName = PlayerSettings.productName;
+        try
+        {
+            PlayerSettings.productName = "仙剑四·复刻版";
+            Build(BuildTarget.Android, Out("Build/Pal4Unity.apk"));
+        }
+        finally { PlayerSettings.productName = desktopName; AssetDatabase.SaveAssets(); }
     }
     /// Unattended play test in the editor; needs no window. Same arguments as the player: -autotest <folder> ...
     public static void Play() { Prepare(); EditorSceneManager.OpenScene(ScenePath); EditorApplication.EnterPlaymode(); }

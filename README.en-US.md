@@ -35,13 +35,13 @@ Note: This is a fan project and is not affiliated with the rights holders of The
 
 ## Release Status
 
-Click the version to download the ZIP, unpack it, run `Pal4Unity.exe` and select your own game folder on the first start. [Release history](https://github.com/lovepush/Pal4.Unity/releases)
+On Windows, unpack the ZIP, run `Pal4Unity.exe` and select your game folder. On Android, install the APK and open **仙剑四·复刻版** to import your game data. [Release history](https://github.com/lovepush/Pal4.Unity/releases)
 
 To build the game yourself, see [How to build](#how-to-build).
 
 | Game | Windows x64 | Android |
 | --- | :---: | :---: |
-| Sword and Fairy 4 | [Download v1.1.4 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.4-alpha/Pal4.Unity-v1.1.4-alpha-Windows-x64.zip) | [Download v1.1.4 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v1.1.4-alpha/Pal4.Unity-v1.1.4-alpha-Android-arm64.apk) (64-bit, Android 8.0 or later) |
+| Sword and Fairy 4 | [Download v2.0.0 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v2.0.0-alpha/Pal4.Unity-v2.0.0-alpha-Windows-x64.zip) | [Download v2.0.0 Alpha](https://github.com/lovepush/Pal4.Unity/releases/download/v2.0.0-alpha/Pal4.Unity-v2.0.0-alpha-Android-arm64.apk) (64-bit, Android 8.0 or later) |
 
 ## How to run the project
 Open the project with the Unity version specified in [ProjectVersion.txt](ProjectSettings/ProjectVersion.txt) (6000.7.1f1). The project uses Unity 6.7 / URP 17.7.
